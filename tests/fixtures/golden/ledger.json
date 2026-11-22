@@ -1,0 +1,68 @@
+{
+  "project": "金样例",
+  "source": "tests/fixtures/golden",
+  "total_chars": 1615,
+  "chars_per_episode": 3000,
+  "chapters": [
+    {
+      "num": 1,
+      "title": "祠堂撕婚",
+      "chars": 570,
+      "episode": 1,
+      "events": "撕婚书，照片现世"
+    },
+    {
+      "num": 2,
+      "title": "照片背面",
+      "chars": 524,
+      "episode": 2,
+      "events": "查照片来历，夜探西厢"
+    },
+    {
+      "num": 3,
+      "title": "夜袭",
+      "chars": 521,
+      "episode": 3,
+      "events": "打退夜袭，祠堂里族谱失踪"
+    }
+  ],
+  "episodes_done": [
+    1,
+    2,
+    3
+  ],
+  "big_beats": [
+    3
+  ],
+  "characters": [
+    {
+      "name": "林晚",
+      "role": "林家长女",
+      "relation": "主角",
+      "voice": "短句、硬，不解释"
+    },
+    {
+      "name": "陆时衍",
+      "role": "陆家家主",
+      "relation": "对手兼同盟",
+      "voice": "冷、快，句短"
+    }
+  ],
+  "foreshadows": [
+    {
+      "planted_ch": 1,
+      "text": "照片背面的字迹",
+      "resolved_ep": 2
+    }
+  ],
+  "open_questions": [],
+  "emotion_beats": [],
+  "must_keep_scenes": [],
+  "outfit_events": [],
+  "refs_read": [
+    {
+      "section": "references/h3-video-prompt.md#三、六段式模板（Full-Reference · 照这个顺序写，不可调换）",
+      "at": "2026-10-26 04:35"
+    }
+  ]
+}

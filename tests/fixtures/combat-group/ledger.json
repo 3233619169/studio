@@ -1,0 +1,57 @@
+{
+  "project": "群战样例",
+  "source": "tests/fixtures/combat-group",
+  "total_chars": 1200,
+  "chars_per_episode": 3000,
+  "chapters": [
+    {
+      "num": 1,
+      "title": "血战破门",
+      "chars": 1200,
+      "episode": 1,
+      "events": "刀客破门，祠堂与院墙两场群战"
+    }
+  ],
+  "episodes_done": [
+    1
+  ],
+  "big_beats": [
+    1
+  ],
+  "characters": [
+    {
+      "name": "林晚",
+      "role": "林家长女",
+      "relation": "主角",
+      "voice": "短句、硬，不解释"
+    },
+    {
+      "name": "陆时衍",
+      "role": "陆家家主",
+      "relation": "主角",
+      "voice": "冷、快，句短"
+    },
+    {
+      "name": "沈砺",
+      "role": "破门刀客",
+      "relation": "对手",
+      "voice": "哑、狠，一句一顿"
+    },
+    {
+      "name": "唐九",
+      "role": "外院弟子",
+      "relation": "盟友",
+      "voice": "急、直，喘着说"
+    }
+  ],
+  "foreshadows": [
+    {
+      "planted_ch": 1,
+      "text": "门缝塞进来的湿纸",
+      "resolved_ep": null
+    }
+  ],
+  "open_questions": [],
+  "emotion_beats": [],
+  "must_keep_scenes": []
+}

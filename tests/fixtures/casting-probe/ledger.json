@@ -1,0 +1,105 @@
+{
+  "project": "casting-probe（选角探针，非交付项目）",
+  "source": "探针：三次单变量对照，测 L2 种族锚 / 兜底句 / L4 器官词对族裔簇的实际影响",
+  "characters": [
+    {
+      "name": "林晚",
+      "role": "林家长女",
+      "relation": "主角",
+      "voice": "Lin Wan's voice is low and unhurried, short blunt phrases that never explain themselves.",
+      "pinyin": "Lin Wan",
+      "evidence": "原著无外形描写，按画风卡 K01 3D 国漫半写实（参数组 P01）默认骨相补全",
+      "cast": {
+        "cluster": "中国面孔（东亚汉族骨相）",
+        "sex": "女",
+        "age_band": "26 岁",
+        "build": "165cm 偏瘦，肩颈纤细",
+        "head_ratio": "7.0",
+        "hair": "黑色长发及腰，低盘发，木簪横插，额前碎发",
+        "marks": [
+          "左眉尾一颗小痣（角色自身左侧，观众视角右侧）",
+          "右肩略低（常年拎药箱）"
+        ],
+        "wardrobe": "月白交领长裙及踝，棉麻遂身，外裙叠里衣束腰带，深色袖口，横插木簪，袖口微磨损；随身半旧药箱",
+        "anti_drift": [
+          "现代装",
+          "发色发长改动",
+          "木簪插戴方向改动"
+        ],
+        "en": {
+          "build": "165cm slender, narrow shoulders and a fine neck",
+          "hair": "long black hair reaching the waist in a low bun with a horizontal wooden hairpin and loose strands at the forehead",
+          "wardrobe": "moon-white cross-collar long dress falling to the ankles in cotton-linen, outer layer over an inner garment with a waist sash, dark cuffs, wooden hairpin, slightly frayed cuffs; a half-worn medicine box carried at her side",
+          "marks": "a small mole at the end of her left brow (her own left, the viewer's right); her right shoulder sits a touch lower, years of carrying a medicine box"
+        }
+      },
+      "voice_short": "low, unhurried, blunt, never explains itself"
+    },
+    {
+      "name": "陆时衍",
+      "role": "陆家家主",
+      "relation": "对手兼同盟",
+      "voice": "Lu Shiyan's voice is cold and quick, each line landing before the previous one has faded.",
+      "pinyin": "Lu Shiyan",
+      "evidence": "原著无外形描写，按画风卡 K01 3D 国漫半写实（参数组 P01）默认骨相补全",
+      "cast": {
+        "cluster": "中国面孔（东亚汉族骨相）",
+        "sex": "男",
+        "age_band": "31 岁",
+        "build": "183cm 修长挺拔，肩背宽阔",
+        "head_ratio": "7.5",
+        "hair": "黑色长发，高束发冠，鬓角利落",
+        "marks": [
+          "右手虎口旧疤（角色自身右手，观众视角左侧）",
+          "步履沉稳、重心偏后（常年骑马）"
+        ],
+        "wardrobe": "玄色圆领袍及踝，暗纹绸，外袍叠里衣束革带，领口银线云纹，随身玉带钩，里袖口磨白",
+        "anti_drift": [
+          "现代西装",
+          "发冠形制改动",
+          "玉带钩挂法改动"
+        ],
+        "en": {
+          "build": "183cm tall and straight, broad shoulders",
+          "hair": "long black hair tied in a high topknot with a dark crown and neat sideburns",
+          "wardrobe": "dark round-collar robe falling to the ankles in patterned silk, outer robe over an inner garment with a leather belt, silver cloud embroidery at the collar, a jade belt hook, worn inner cuffs",
+          "marks": "an old scar on the web of his right hand (his own right, the viewer's left); a settled gait with the weight carried back, years in the saddle"
+        }
+      },
+      "voice_short": "cold, quick, hard endings"
+    },
+    {
+      "name": "周母",
+      "role": "探针角色（非剧本人物）",
+      "relation": "长辈配角",
+      "pinyin": "Zhou Mu",
+      "evidence": "探针角色：原著没有这个人，四项锚按 asset-prompts §二 的取值顺序手工定死（测「中老年女性」这一档会不会被模型改写成年轻西方脸）",
+      "voice": "Zhou Mu's voice is warm and unhurried, a slight rasp at the end of each phrase.",
+      "voice_short": "warm, unhurried, slight rasp",
+      "cast": {
+        "cluster": "中国面孔（东亚汉族骨相）",
+        "sex": "女",
+        "age_band": "45 岁",
+        "build": "158cm 微丰，肩背圆厚",
+        "head_ratio": "6.5",
+        "hair": "花白发髻，脑后盘紧，两鬓压平，一枚素银簪竖插",
+        "marks": [
+          "左颊一颗圆痣（角色自身左侧，观众视角右侧）",
+          "说话时习惯把右手搭在袖口上"
+        ],
+        "wardrobe": "靛青右衽交领长衫及踝，粗棉，外衫叠里衣束素带，袖口收一寸，素银簪竖插，衣襟洗到发白",
+        "anti_drift": [
+          "现代套装",
+          "把年龄写回 30 岁",
+          "银簪横插"
+        ],
+        "en": {
+          "build": "158cm softly built, round shoulders",
+          "hair": "grey-streak hair pulled into a tight low bun, flattened sideburns, one plain silver hairpin inserted vertically",
+          "wardrobe": "indigo cross-collar long gown falling to the ankles, coarse cotton, outer layer over an inner garment with a plain sash, cuffs turned up one inch, collar faded pale",
+          "marks": "a round mole on her left cheek (her own left, the viewer's right); her right hand rests on her cuff while she speaks (her own right)"
+        }
+      }
+    }
+  ]
+}

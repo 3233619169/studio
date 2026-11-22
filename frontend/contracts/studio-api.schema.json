@@ -1,0 +1,468 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://novel-to-short-drama.local/contracts/studio-api.schema.json",
+  "title": "StudioApiContracts",
+  "type": "object",
+  "properties": {
+    "pipelineManifest": { "$ref": "#/$defs/PipelineManifest" },
+    "episodeContract": { "$ref": "#/$defs/EpisodeContract" },
+    "runStateResponse": { "$ref": "#/$defs/RunStateWireResponse" },
+    "paidPreview": { "$ref": "#/$defs/PaidPreview" }
+  },
+  "required": ["pipelineManifest", "episodeContract", "runStateResponse", "paidPreview"],
+  "additionalProperties": false,
+  "$defs": {
+    "StringMap": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "UnknownObject": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "LockValue": {
+      "type": "object",
+      "properties": {
+        "key": { "type": "string" },
+        "label": { "type": "string" },
+        "required": { "type": "boolean" },
+        "fixed": { "type": "string" },
+        "choices": { "type": "array", "items": { "type": "string" } },
+        "ask": { "type": "string" },
+        "value": { "type": "string" },
+        "status": { "type": "string" },
+        "reason": { "type": "string" }
+      },
+      "required": ["key", "label", "required", "ask", "value", "status", "reason"],
+      "additionalProperties": false
+    },
+    "StageSpec": {
+      "type": "object",
+      "properties": {
+        "key": { "type": "string" },
+        "no": { "type": "string" },
+        "title": { "type": "string" },
+        "kind": { "enum": ["command", "authoring"] },
+        "do": { "type": "string" },
+        "commands": { "type": "array", "items": { "type": "string" } },
+        "inputs_hard": { "type": "array", "items": { "type": "string" } },
+        "inputs_soft": { "type": "array", "items": { "type": "string" } },
+        "produces": { "type": "array", "items": { "type": "string" } },
+        "gates": { "type": "array", "items": { "type": "string" } },
+        "read_key": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["key", "no", "title", "kind", "do", "commands", "inputs_hard", "inputs_soft", "produces", "gates", "read_key"],
+      "additionalProperties": false
+    },
+    "StageState": {
+      "type": "object",
+      "properties": {
+        "key": { "type": "string" },
+        "no": { "type": "string" },
+        "title": { "type": "string" },
+        "kind": { "type": "string" },
+        "do": { "type": "string" },
+        "status": { "enum": ["done", "ready", "blocked", "stale"] },
+        "reason": { "type": "string" },
+        "missing": { "type": "array", "items": { "type": "string" } },
+        "commands": { "type": "array", "items": { "type": "string" } },
+        "produces": { "type": "array", "items": { "type": "string" } },
+        "gates": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["key", "no", "title", "kind", "do", "status", "reason", "missing", "commands", "produces", "gates"],
+      "additionalProperties": false
+    },
+    "PipelineNumbers": {
+      "type": "object",
+      "properties": {
+        "ep_seconds": { "type": "number" },
+        "shot_total_seconds": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+        "shot_min": { "type": "number" },
+        "shot_seconds": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+        "segment_seconds": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+        "segment_shots": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+        "speech_chars": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+        "speech_rate": { "type": "number" },
+        "speech_min_ratio": { "type": "number" },
+        "speech_max_ratio": { "type": "number" }
+      },
+      "required": ["ep_seconds", "shot_total_seconds", "shot_min", "shot_seconds", "segment_seconds", "segment_shots", "speech_chars", "speech_rate", "speech_min_ratio", "speech_max_ratio"],
+      "additionalProperties": false
+    },
+    "StyleCard": {
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "name": { "type": "string" },
+        "base": { "type": "string" },
+        "prototype": { "type": "string" },
+        "combat": { "type": "string" },
+        "vfx": { "type": "string" },
+        "slots": { "$ref": "#/$defs/StringMap" },
+        "h3_opening": { "type": "string" },
+        "asset_core_zh": { "type": "string" },
+        "asset_sentence": { "type": "string" },
+        "asset_template": { "type": "string" }
+      },
+      "required": ["code", "name", "base", "prototype", "combat", "vfx", "slots", "h3_opening", "asset_core_zh", "asset_sentence", "asset_template"],
+      "additionalProperties": false
+    },
+    "StyleGroup": {
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "card": { "type": "string" },
+        "label": { "type": "string" },
+        "genre": { "type": "string" },
+        "combat": { "type": "string" },
+        "baseline": { "type": "boolean" },
+        "slots": { "$ref": "#/$defs/StringMap" },
+        "h3_opening": { "type": "string" },
+        "asset_prompts": {
+          "type": "object",
+          "properties": {
+            "character": { "type": "string" },
+            "scene": { "type": "string" },
+            "prop": { "type": "string" }
+          },
+          "required": ["character", "scene", "prop"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["code", "card", "label", "genre", "combat", "baseline", "slots", "h3_opening", "asset_prompts"],
+      "additionalProperties": false
+    },
+    "StyleModel": {
+      "type": "object",
+      "properties": {
+        "source": { "type": "string" },
+        "cards": { "type": "array", "items": { "$ref": "#/$defs/StyleCard" } },
+        "groups": { "type": "array", "items": { "$ref": "#/$defs/StyleGroup" } },
+        "base_to_card": { "type": "object", "additionalProperties": { "type": "string" } },
+        "migration": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": { "card": { "type": "string" }, "group": { "type": "string" } },
+            "required": ["card", "group"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["source", "cards", "groups", "base_to_card", "migration"],
+      "additionalProperties": false
+    },
+    "SlotSpecEntry": {
+      "type": "object",
+      "properties": {
+        "key": { "type": "string" },
+        "required": { "type": "boolean" },
+        "label": { "type": "string" },
+        "hint": { "type": "string" },
+        "budget": { "type": ["number", "null"] },
+        "options": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["key", "required", "label", "hint", "budget", "options"],
+      "additionalProperties": false
+    },
+    "PipelineManifest": {
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "spec_version": { "type": "string" },
+        "stage_order": { "type": "array", "items": { "type": "string" } },
+        "gates": { "type": "array", "items": { "type": "string" } },
+        "stages": { "type": "array", "items": { "$ref": "#/$defs/StageSpec" } },
+        "locks": { "type": "array", "items": { "$ref": "#/$defs/LockValue" } },
+        "blocking_locks": { "type": "array", "items": { "type": "string" } },
+        "numbers": { "$ref": "#/$defs/PipelineNumbers" },
+        "styles": { "$ref": "#/$defs/StyleModel" },
+        "slots": { "type": "array", "items": { "$ref": "#/$defs/SlotSpecEntry" } },
+        "slot_placeholder": { "type": "string" },
+        "runs": { "type": "object", "additionalProperties": { "type": "string" } },
+        "read_slices": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["ok", "spec_version", "stage_order", "gates", "stages", "locks", "blocking_locks", "numbers", "styles", "slots", "slot_placeholder", "runs", "read_slices"],
+      "additionalProperties": false
+    },
+    "RunStateWire": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "string" },
+        "is_running": { "type": "boolean" },
+        "agent_source": { "type": "string" },
+        "action": { "type": "string" },
+        "stage": { "type": "string" },
+        "current_step": { "type": "string" },
+        "progress_percent": { "type": "number" },
+        "updated_at": { "type": "number" },
+        "running": { "type": "boolean" },
+        "agent": { "type": "string" },
+        "step": { "type": "string" },
+        "progress": { "type": "number" }
+      },
+      "additionalProperties": false
+    },
+    "RunStateWireResponse": {
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "project": { "type": "string" },
+        "state": { "$ref": "#/$defs/RunStateWire" }
+      },
+      "required": ["ok", "project", "state"],
+      "additionalProperties": false
+    },
+    "EpisodeArtifacts": {
+      "type": "object",
+      "properties": {
+        "script": { "type": "string" },
+        "script_exists": { "type": "boolean" },
+        "fidelity": { "type": "string" },
+        "fidelity_exists": { "type": "boolean" },
+        "model": { "type": "string" },
+        "model_exists": { "type": "boolean" },
+        "model_lock": { "type": "string" },
+        "model_lock_exists": { "type": "boolean" },
+        "prompts": { "type": "string" },
+        "prompts_exists": { "type": "boolean" },
+        "package": { "type": "string" },
+        "package_exists": { "type": "boolean" },
+        "style_lock": { "type": "string" },
+        "style_lock_exists": { "type": "boolean" },
+        "wiring": { "type": "string" },
+        "wiring_exists": { "type": "boolean" },
+        "ledger": { "type": "string" },
+        "ledger_exists": { "type": "boolean" }
+      },
+      "required": ["script", "script_exists", "fidelity", "fidelity_exists", "model", "model_exists", "model_lock", "model_lock_exists", "prompts", "prompts_exists", "package", "package_exists", "style_lock", "style_lock_exists", "wiring", "wiring_exists", "ledger", "ledger_exists"],
+      "additionalProperties": false
+    },
+    "StyleLockState": {
+      "type": "object",
+      "properties": {
+        "base": { "type": "string" },
+        "card": { "type": "string" },
+        "style_block": { "type": "string" },
+        "asset_sentence": { "type": "string" },
+        "ok": { "type": "boolean" }
+      },
+      "required": ["base", "card", "style_block", "asset_sentence", "ok"],
+      "additionalProperties": false
+    },
+    "DialogueBudget": {
+      "type": "object",
+      "properties": { "min": { "type": "number" }, "max": { "type": "number" } },
+      "required": ["min", "max"],
+      "additionalProperties": false
+    },
+    "EpisodeContractStats": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "shots_count": { "type": "integer" },
+        "dialogue_chars": { "type": "integer" },
+        "script_chars": { "type": "integer" },
+        "duration_seconds": { "type": "number" },
+        "scenes": { "type": "integer" },
+        "hooks": { "type": "integer" },
+        "speech_seconds": { "type": "number" },
+        "dialogue_ratio": { "type": "number" },
+        "dialogue_budget": { "$ref": "#/$defs/DialogueBudget" },
+        "is_dialogue_valid": { "type": "boolean" }
+      },
+      "required": ["shots_count", "dialogue_chars", "script_chars", "duration_seconds", "scenes", "hooks", "dialogue_budget", "is_dialogue_valid"],
+      "additionalProperties": false
+    },
+    "ModelShotStatus": {
+      "type": "object",
+      "properties": {
+        "no": { "type": ["integer", "string"] },
+        "filled": { "type": "integer" },
+        "required": { "type": "integer" },
+        "gaps": { "type": "array", "items": { "type": "string" } },
+        "subject": { "type": "string" }
+      },
+      "required": ["no", "filled", "required", "gaps", "subject"],
+      "additionalProperties": false
+    },
+    "EpisodeModelView": {
+      "type": "object",
+      "properties": {
+        "exists": { "type": "boolean" },
+        "error": { "type": "string" },
+        "segments": { "type": "array", "items": { "$ref": "#/$defs/UnknownObject" } },
+        "shots": { "type": "array", "items": { "$ref": "#/$defs/ModelShotStatus" } },
+        "missing": { "type": "array", "items": { "type": "string" } },
+        "missing_total": { "type": "integer" },
+        "compiled": { "type": "boolean" },
+        "episode": { "type": "integer" }
+      },
+      "required": ["exists", "error", "segments", "shots", "missing", "missing_total"],
+      "additionalProperties": false
+    },
+    "GateDiagnosticLocation": {
+      "type": "object",
+      "properties": {
+        "episode": { "type": ["integer", "null"] },
+        "segment": { "type": ["integer", "null"] },
+        "shot": { "type": ["integer", "null"] },
+        "file": { "type": ["string", "null"] },
+        "line": { "type": ["integer", "null"] },
+        "block": { "type": ["integer", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "GateDiagnostic": {
+      "type": "object",
+      "properties": {
+        "gate": { "type": "string" },
+        "level": { "enum": ["FAIL", "WARN", "WAIVED", "SKIPPED"] },
+        "code": { "type": "string" },
+        "message": { "type": "string" },
+        "hint": { "type": "string" },
+        "id": { "type": "string" },
+        "location": { "$ref": "#/$defs/GateDiagnosticLocation" }
+      },
+      "required": ["gate", "level", "code", "message"],
+      "additionalProperties": false
+    },
+    "EpisodeGateSummary": {
+      "type": "object",
+      "properties": {
+        "FAIL": { "type": "integer" },
+        "WARN": { "type": "integer" },
+        "WAIVED": { "type": "integer" },
+        "SKIPPED": { "type": "integer" },
+        "total": { "type": "integer" }
+      },
+      "required": ["FAIL", "WARN", "WAIVED", "SKIPPED", "total"],
+      "additionalProperties": false
+    },
+    "EpisodeGateCoverage": {
+      "type": "object",
+      "additionalProperties": { "enum": ["executed", "skipped", "excluded", "deferred"] }
+    },
+    "EpisodeGateStatus": {
+      "type": "object",
+      "properties": {
+        "gate": { "type": "string" },
+        "status": { "type": "string" },
+        "fail": { "type": "integer" },
+        "warn": { "type": "integer" },
+        "waived": { "type": "integer" },
+        "skipped": { "type": "integer" },
+        "passed": { "type": "boolean" }
+      },
+      "required": ["gate", "status", "fail", "warn", "waived", "skipped", "passed"],
+      "additionalProperties": false
+    },
+    "EpisodeGateResponse": {
+      "type": "object",
+      "properties": {
+        "version": { "type": "string" },
+        "tool": { "type": "string" },
+        "generated_at": { "type": "string" },
+        "project": { "type": "string" },
+        "episode": { "type": "integer" },
+        "profile": { "type": "string" },
+        "source": { "type": "string" },
+        "status": { "type": "string" },
+        "blocking": { "type": "boolean" },
+        "input_hash": { "type": "string" },
+        "summary": { "$ref": "#/$defs/EpisodeGateSummary" },
+        "diagnostics": { "type": "array", "items": { "$ref": "#/$defs/GateDiagnostic" } },
+        "coverage": { "$ref": "#/$defs/EpisodeGateCoverage" },
+        "ok": { "type": "boolean" },
+        "gates": { "type": "array", "items": { "$ref": "#/$defs/EpisodeGateStatus" } }
+      },
+      "required": ["version", "tool", "generated_at", "project", "episode", "summary", "diagnostics", "coverage", "ok", "gates"],
+      "additionalProperties": false
+    },
+    "EpisodeContract": {
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "project": { "type": "string" },
+        "episode": { "type": "integer" },
+        "meta": { "$ref": "#/$defs/UnknownObject" },
+        "title": { "type": "string" },
+        "style": {
+          "type": "object",
+          "properties": {
+            "lock": { "$ref": "#/$defs/StyleLockState" },
+            "style": { "type": "string" }
+          },
+          "required": ["lock", "style"],
+          "additionalProperties": false
+        },
+        "locks": { "type": "array", "items": { "$ref": "#/$defs/LockValue" } },
+        "blocking_locks": { "type": "array", "items": { "type": "string" } },
+        "artifacts": { "$ref": "#/$defs/EpisodeArtifacts" },
+        "stages": { "type": "array", "items": { "$ref": "#/$defs/StageState" } },
+        "current_stage": { "type": ["string", "null"] },
+        "stats": { "$ref": "#/$defs/EpisodeContractStats" },
+        "model": { "$ref": "#/$defs/EpisodeModelView" },
+        "numbers": { "$ref": "#/$defs/PipelineNumbers" },
+        "gates": { "$ref": "#/$defs/EpisodeGateResponse" }
+      },
+      "required": ["ok", "project", "episode", "meta", "title", "style", "locks", "blocking_locks", "artifacts", "stages", "current_stage", "stats", "model", "numbers"],
+      "additionalProperties": false
+    },
+    "PaidAction": {
+      "type": "string",
+      "enum": ["asset-image", "shot-video", "segment-video", "tts", "asset-prompts-batch"],
+      "description": "与服务端 PAID_PLANNERS 一一对应"
+    },
+    "PaidProblem": {
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "message": { "type": "string" },
+        "fix": { "type": "string" }
+      },
+      "required": ["code", "message", "fix"],
+      "additionalProperties": false
+    },
+    "PaidWorkOrder": {
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string" },
+        "unit": { "type": "string" },
+        "count": { "type": "integer" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/UnknownObject" } }
+      },
+      "additionalProperties": false
+    },
+    "PaidCost": {
+      "type": "object",
+      "properties": {
+        "estimated_cny": { "type": ["number", "null"], "description": "按 token 计费的动作为 null：不编造单价" },
+        "basis": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "PaidPreview": {
+      "type": "object",
+      "description": "/api/paid/preview 的单条与整批响应共用此形状：整批只有 ok/action/cost/drama 加 batch 计数，逐条工单在 previews 里",
+      "properties": {
+        "ok": { "type": "boolean" },
+        "action": { "$ref": "#/$defs/PaidAction" },
+        "params": { "$ref": "#/$defs/UnknownObject" },
+        "problems": { "type": "array", "items": { "$ref": "#/$defs/PaidProblem" } },
+        "work_order": { "$ref": "#/$defs/PaidWorkOrder" },
+        "cost": { "$ref": "#/$defs/PaidCost" },
+        "confirm_token": { "type": "string" },
+        "token_expires_at": { "type": "number" },
+        "token_ttl_sec": { "type": "number" },
+        "batch": { "type": "boolean" },
+        "count": { "type": "integer" },
+        "blocked_count": { "type": "integer" },
+        "previews": { "type": "array", "items": { "$ref": "#/$defs/PaidPreview" } },
+        "drama": { "type": "string" },
+        "error": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

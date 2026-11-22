@@ -1,0 +1,22 @@
+{
+  "episode": 3,
+  "compiled_at": "2026-10-31 17:16:28",
+  "tool": "drama_core",
+  "version": "3.6.0",
+  "model": "model/ep-003.json",
+  "inputs": {
+    "scripts/ep-001-003.md": "949420f4075c433ee5d6d31aead26ee6aa600536d20acfcba16188ca553dcffb",
+    "03-画风锁.md": "b990387759a3360e8a4bd8ebc56653d7c7c7cbbbedcea93c99db9e028b3f4019",
+    "04-素材接线单.md": "335bb5cf15fe474998c511b69fb33aaa464c5e2653a2ab2e03648a656c2acfe4",
+    "assets/人物提示词.md": "36c7f4fb654900085cf7e9523758209fe7896993327423e0fafe27279a95f811",
+    "assets/场景提示词.md": "5363668157fe8c9652fe1bcb0d092ea196a3b5f6f6677d9122006e22fb073411",
+    "assets/道具提示词.md": "9115d4d4346ae857e3ce61783aa62f97fe16348f39b3e7b9060f660af8e0874f",
+    "model/ep-003.json": "6f2a7fbdc3052d980e0304f88d2c66146c3d0b0ce5faa3885eb1d5a62e2f1f63"
+  },
+  "prompt_sha256": "beea79219131c9ee27502e62418f76694f25e05aa6570965b83de9147de4bf9f",
+  "chars": 18451,
+  "gate": {
+    "FAIL": 0,
+    "WARN": 0
+  }
+}

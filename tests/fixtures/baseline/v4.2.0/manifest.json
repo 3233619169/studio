@@ -1,0 +1,53 @@
+{
+  "baseline": "v4.2.0",
+  "frozen_at": "2026-10-31T12:00:27Z",
+  "source": "tests/fixtures/golden",
+  "dirs": [
+    "scripts",
+    "model",
+    "prompts"
+  ],
+  "files": {
+    "scripts/ep-001-003.md": {
+      "sha256": "949420f4075c433ee5d6d31aead26ee6aa600536d20acfcba16188ca553dcffb",
+      "bytes": 8858
+    },
+    "model/ep-001.json": {
+      "sha256": "8976cb83525ed9abc9e2335e4877b35f2c35586123a12b9c8cc3c3b021da868e",
+      "bytes": 24256
+    },
+    "model/ep-001.lock.json": {
+      "sha256": "2d21dde2be1a2051ca27e0a04326620f37acc81668cf1d138133f2badf3d7c36",
+      "bytes": 987
+    },
+    "model/ep-002.json": {
+      "sha256": "bbd2c7a35685dd30898545329a1a9f43130fbe64befc2f1ae703480476b6f84f",
+      "bytes": 24764
+    },
+    "model/ep-002.lock.json": {
+      "sha256": "be0db8010d1fe071f1a0443b6c2295afc4866af5b5777d448463be0d5562ab49",
+      "bytes": 987
+    },
+    "model/ep-003.json": {
+      "sha256": "cec6657cc8c8c22549e1d526bc3199f884254986ba0e6bbd4d8cf7697eab2075",
+      "bytes": 12309
+    },
+    "model/ep-003.lock.json": {
+      "sha256": "74a5e2495f1552f3f2ecd3577b015ae537e908c3a9e1427adad027422dee4987",
+      "bytes": 987
+    },
+    "prompts/ep-001.md": {
+      "sha256": "05b75e4aeb466fdd6a2bd3522720a3e84fac6e9073a91cdb1cf1df2a70ceb9dc",
+      "bytes": 21843
+    },
+    "prompts/ep-002.md": {
+      "sha256": "4034c311993da96627ddb58f23e33429bcd2e68c269c40c57882f69c86f33192",
+      "bytes": 20959
+    },
+    "prompts/ep-003.md": {
+      "sha256": "beea79219131c9ee27502e62418f76694f25e05aa6570965b83de9147de4bf9f",
+      "bytes": 19383
+    }
+  },
+  "note": "只冻结校验和，不复制产物；任何 prompts/model/scripts 变更都会在 e2e 里被比对出来"
+}

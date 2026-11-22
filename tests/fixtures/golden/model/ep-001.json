@@ -1,0 +1,667 @@
+{
+  "_help": "只填判断位：每段 summary/sound/music 各一句；每镜填 subject/facing/start/change/stop/background（+段末 end_frame，选填 prop/light_delta/intent）。景别·机位·运镜·秒数已从剧本派生在 _context.segments[].shots[] 里，照抄不用管。voiceover 的每个键只填一条**英文声音描述名词短语**（如 `A low, hoarse male voice`），不写台词、不写整句——台词行的官方骨架（口型态与闭口证据）由代码拼。填完跑 `drama.py apply --project <项目> --episode 1`。不要在 prompts/ep-001.md 里改——那是编译产物，重编译会覆盖。",
+  "episode": 1,
+  "segments": [
+    3,
+    2,
+    3,
+    2,
+    3,
+    2
+  ],
+  "allow_dissolve": false,
+  "summary": {
+    "1": "A woman waits below the stone steps of an ancestral hall with a wedding booklet in both hands, a man walking down to meet her.",
+    "2": "Close on her thumb creasing the booklet, then he takes it and tears it in half in front of her.",
+    "3": "Paper scraps fall on her shoe; she bends, picks one up, and a photograph slides out of its lining.",
+    "4": "He lifts the photograph above her reach while fire climbs the genealogy book behind him.",
+    "5": "Ash drifts between them; he hides the photograph, then backs against the doorframe as she presses her demand.",
+    "6": "He reads the writing on the back of the photograph, then hands it to her and leaves up the steps."
+  },
+  "shots": {
+    "1": {
+      "subject": "CHR-001",
+      "facing": "center",
+      "start": "stands at the foot of the steps with the wedding booklet held in both hands",
+      "change": "her knuckles whiten as the paper edge presses into her palm",
+      "stop": "she holds the booklet level at her waist, both feet flat on the flagstone",
+      "background": "Open hall doors above a fan of worn stone steps, no one else in frame",
+      "prop": "intact booklet -> held flat, edges beginning to bow",
+      "light_delta": "",
+      "end_frame": "",
+      "intent": "人小门大、纸在手：先讲清她有事相求",
+      "voiceover": ""
+    },
+    "2": {
+      "subject": "CHR-002",
+      "facing": "profile_right",
+      "start": "walks down from the doorway, both hands loose at his sides",
+      "change": "his hem swings across one step and settles as he takes the next",
+      "stop": "he stops two steps above her, shoulders square to the hall",
+      "background": "A stone censer sits at the foot of the steps under a dim eave",
+      "prop": "none",
+      "light_delta": "",
+      "end_frame": "",
+      "intent": "他居高临下，脚步不停即态度",
+      "voiceover": ""
+    },
+    "3": {
+      "subject": "CHR-001",
+      "facing": "left_third",
+      "start": "lifts her eyes from the booklet to his face",
+      "change": "pulls the booklet half a span toward her chest",
+      "stop": "her thumb presses flat on the fold and her chin comes up",
+      "background": "The red-lacquered doorframe blurs out of focus at frame right",
+      "prop": "intact booklet -> pulled close to her chest",
+      "light_delta": "",
+      "end_frame": "She holds the booklet against her chest, chin up, eyes on him at frame left.",
+      "intent": "抬眼=反抗开始，收纸=防备",
+      "voiceover": ""
+    },
+    "4": {
+      "subject": "CHR-001",
+      "facing": "center",
+      "start": "presses her thumb down on the corner of the booklet",
+      "change": "a pale crease opens along the fold and the paper fibre lifts",
+      "stop": "the crease stays white against the red cover",
+      "background": "Only her moon-white sleeve and a blurred stone step sit behind the paper",
+      "prop": "intact booklet -> creased white along the fold",
+      "light_delta": "",
+      "end_frame": "",
+      "intent": "一场退婚在她手上留下第一道痕",
+      "voiceover": ""
+    },
+    "5": {
+      "subject": "CHR-002",
+      "facing": "profile_left",
+      "start": "reaches across and takes the booklet out of her hands",
+      "change": "tears it once down the middle, the halves parting in his fists",
+      "stop": "the two halves hang apart at chest height, edges ragged",
+      "background": "The open hall doors and the censer stand behind his shoulder",
+      "prop": "intact booklet -> torn in two halves",
+      "light_delta": "",
+      "end_frame": "He holds the two torn halves apart at chest height; her hand is still open below.",
+      "intent": "当众撕，不留退路；一镜只演这一件事",
+      "voiceover": ""
+    },
+    "6": {
+      "subject": "CHR-001",
+      "facing": "center",
+      "start": "stands still as paper scraps drift down onto the toe of her shoe",
+      "change": "one scrap slides off the leather and settles on the flagstone",
+      "stop": "her shoe stays planted, scraps resting against the toe",
+      "background": "Flagstones and the hem of her skirt fill the frame edges",
+      "prop": "none",
+      "light_delta": "",
+      "end_frame": "",
+      "intent": "她不躲：比台词更硬的反应",
+      "voiceover": ""
+    },
+    "7": {
+      "subject": "CHR-001",
+      "facing": "center",
+      "start": "bends at the waist and picks one torn scrap off the flagstone",
+      "change": "a photograph slides out of the scrap's lining and tips onto the step",
+      "stop": "she freezes half-bent, the opened scrap still in her fingers",
+      "background": "Torn paper lies along the step edge, a dark robe hem turning away",
+      "prop": "torn scrap -> opened, photograph exposed",
+      "light_delta": "",
+      "end_frame": "",
+      "intent": "钩子的物理来源：照片是捡来的，不是拿出来的",
+      "voiceover": ""
+    },
+    "8": {
+      "subject": "CHR-001",
+      "facing": "center",
+      "start": "tips the photograph toward the daylight, thumb under its curled corner",
+      "change": "ink covers half the boy's face; a line of writing runs along the back edge",
+      "stop": "the photograph holds still between her fingers",
+      "background": "A boy kneels before the hall doors, half his face painted over in ink",
+      "prop": "photograph -> turned to show writing along its back",
+      "light_delta": "",
+      "end_frame": "The photograph rests flat in her fingers, writing side up, face half inked out.",
+      "intent": "信息量最大的一镜：涂脸+背字同框",
+      "voiceover": ""
+    },
+    "9": {
+      "subject": "CHR-002",
+      "facing": "center",
+      "start": "turns back and lifts the photograph above her reach",
+      "change": "his wrist locks at shoulder height as she rises onto her toes",
+      "stop": "the photograph stays pinned high, her fingertips short of it",
+      "background": "The hall doorway rises behind them, its threshold in shadow",
+      "prop": "photograph -> lifted out of her reach",
+      "light_delta": "",
+      "end_frame": "",
+      "intent": "权力关系的可见化：高度差",
+      "voiceover": ""
+    },
+    "10": {
+      "subject": "CHR-002",
+      "facing": "profile_left",
+      "start": "turns on his heel, his hem sweeping the candle stand at the step edge",
+      "change": "the stand tips over, flame runs up the open genealogy and its pages curl",
+      "stop": "he halts with his back to the fire, pages curling behind him",
+      "background": "A bronze candle stand lies on its side, flame climbing the open book",
+      "prop": "genealogy book -> pages curling under flame",
+      "light_delta": "the fire behind him warms the rim of the frame",
+      "end_frame": "He stands with his back to the burning genealogy, pages curling black behind him.",
+      "intent": "族谱被烧：祖宗的账本先烧起来",
+      "voiceover": ""
+    },
+    "11": {
+      "subject": "CHR-002",
+      "facing": "right_third",
+      "start": "stops mid-step as the wind lifts paper ash between them",
+      "change": "his head turns and his eyes come level with hers",
+      "stop": "he stands still, ash drifting past his shoulder",
+      "background": "Grey ash crosses the empty space between the steps and the doors",
+      "prop": "none",
+      "light_delta": "",
+      "end_frame": "",
+      "intent": "他第一次正眼看她",
+      "voiceover": ""
+    },
+    "12": {
+      "subject": "CHR-002",
+      "facing": "center",
+      "start": "moves the photograph from one hand to the other",
+      "change": "his wrist turns the paper away as her fingers reach the edge",
+      "stop": "the photograph settles behind his hip, out of her reach",
+      "background": "Her outstretched fingers blur at the frame's left edge",
+      "prop": "photograph -> shifted to his far hand, away from her",
+      "light_delta": "",
+      "end_frame": "",
+      "intent": "躲的不是手，是她要的答案",
+      "voiceover": ""
+    },
+    "13": {
+      "subject": "CHR-002",
+      "facing": "profile_right",
+      "start": "steps back half a pace, one heel finding the raised threshold",
+      "change": "his shoulders meet the doorframe and stop there",
+      "stop": "he holds against the frame, chin lowered",
+      "background": "Carved door leaves and a hanging plaque fill the frame behind him",
+      "prop": "none",
+      "light_delta": "",
+      "end_frame": "He stands backed against the doorframe, chin lowered, photograph hidden at his hip.",
+      "intent": "退无可退：门框替他接住这一步",
+      "voiceover": ""
+    },
+    "14": {
+      "subject": "CHR-002",
+      "facing": "center",
+      "start": "lowers his eyes to the photograph in his hand",
+      "change": "his thumb drags across the handwriting on its back",
+      "stop": "his thumb rests on the last stroke and stays there",
+      "background": "A blurred lantern glow sits at the top of frame",
+      "prop": "photograph -> back turned up, thumb on the writing",
+      "light_delta": "",
+      "end_frame": "",
+      "intent": "他认得这笔迹——她自己说出来前，他已承认",
+      "voiceover": ""
+    },
+    "15": {
+      "subject": "CHR-002",
+      "facing": "center",
+      "start": "draws the photograph from his sleeve and holds it out to her",
+      "change": "her fingers close on it as he turns for the steps",
+      "stop": "he stops on the second step as her hem catches the brass bell",
+      "background": "The brass bell at the railing tips and swings",
+      "prop": "photograph -> passed into her hand",
+      "light_delta": "",
+      "end_frame": "She stands with the photograph in hand; the brass bell swings above the railing.",
+      "intent": "集末钩子前最后一个动作：交照片+裙角带铃",
+      "voiceover": ""
+    }
+  },
+  "sound": {
+    "1": "Wind moves along the stone steps; cloth shifts as she settles her weight; steps come down and stop.",
+    "2": "Paper creaks under a thumb; cloth rips down the middle in one pull and the halves flap once.",
+    "3": "Scraps scrape the flagstone; a photograph slides stiff out of the lining; her breath stops.",
+    "4": "A wrist locks high above her; the candle stand knocks over and flame takes the pages with a soft rush.",
+    "5": "Ash drifts and settles; boots scrape back along flagstone and a shoulder meets the doorframe.",
+    "6": "Paper creaks once under his thumb; the brass bell rings short above the railing."
+  },
+  "music": {
+    "1": "A single low string holds under the wind, no rhythm.",
+    "2": "The string cuts off on the tear and leaves silence.",
+    "3": "A dry percussion tick marks her hand finding the photograph.",
+    "4": "Low strings climb slowly as the fire catches.",
+    "5": "The strings thin to one held note as he backs into the frame.",
+    "6": "The held note ends on the bell."
+  },
+  "voiceover": {},
+  "_compiled": {
+    "at": "2026-10-31 17:16:28",
+    "sha256": "05b75e4aeb466fdd6a2bd3522720a3e84fac6e9073a91cdb1cf1df2a70ceb9dc",
+    "segments": 6,
+    "gated": true
+  },
+  "_context": {
+    "script": "scripts/ep-001-003.md",
+    "style": "3D CG stylized semi-realistic render; cool-neutral palette with cold blue-grey shadows; soft frontal key for portraits, golden rim light reserved for night shots only; 35-85mm lens range, shallow depth of field on close-ups; matte skin shading, subsurface scattering; restrained particle effects, no glowing text, no watermark.",
+    "cast": [
+      "林晚",
+      "陆时衍"
+    ],
+    "voices": [],
+    "segments": [
+      {
+        "index": 1,
+        "duration": 15,
+        "scene": "SCN-001",
+        "subjects": [
+          {
+            "code": "CHR-001",
+            "label": "林晚",
+            "asset": "林晚"
+          },
+          {
+            "code": "CHR-002",
+            "label": "陆时衍",
+            "asset": "陆时衍"
+          },
+          {
+            "code": "SCN-001",
+            "label": "陆家祠堂",
+            "asset": "祠堂"
+          }
+        ],
+        "shots": [
+          {
+            "no": 1,
+            "place": "陆家祠堂",
+            "dur": 4.0,
+            "size": "大全景",
+            "angle": "平视",
+            "move": "pushes in at slow speed",
+            "lens_mm": 35,
+            "script_action": "祠堂门口，石阶一路铺到门前。林晚捧着婚书站在台阶下，指节泛白。",
+            "dialogue": []
+          },
+          {
+            "no": 2,
+            "place": "陆家祠堂",
+            "dur": 5.0,
+            "size": "中景",
+            "angle": "平视",
+            "move": "holds a static shot",
+            "lens_mm": 50,
+            "script_action": "陆时衍从台阶上走下来，脚步没停，目光越过她肩头。",
+            "dialogue": []
+          },
+          {
+            "no": 3,
+            "place": "陆家祠堂",
+            "dur": 6.0,
+            "size": "近景",
+            "angle": "平视",
+            "move": "tracks the subject",
+            "lens_mm": 85,
+            "script_action": "林晚抬眼，婚书往胸前收了半分。",
+            "dialogue": [
+              {
+                "speaker": "陆时衍",
+                "tone": "",
+                "line": "婚书带来就好，签了它，我们两清。"
+              },
+              {
+                "speaker": "林晚",
+                "tone": "",
+                "line": "陆家退婚，连一句交代都没有？"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "index": 2,
+        "duration": 10,
+        "scene": "SCN-001",
+        "subjects": [
+          {
+            "code": "CHR-001",
+            "label": "林晚",
+            "asset": "林晚"
+          },
+          {
+            "code": "CHR-002",
+            "label": "陆时衍",
+            "asset": "陆时衍"
+          },
+          {
+            "code": "SCN-001",
+            "label": "陆家祠堂",
+            "asset": "祠堂"
+          }
+        ],
+        "shots": [
+          {
+            "no": 4,
+            "place": "陆家祠堂",
+            "dur": 6.0,
+            "size": "特写",
+            "angle": "平视",
+            "move": "holds a slightly shaky handheld frame",
+            "lens_mm": 85,
+            "script_action": "婚书边角被她的拇指压出一道白痕。",
+            "dialogue": [
+              {
+                "speaker": "陆时衍",
+                "tone": "",
+                "line": "交代就是这纸婚书写错了名字。"
+              },
+              {
+                "speaker": "林晚",
+                "tone": "",
+                "line": "错了名字，还是错了人？"
+              }
+            ]
+          },
+          {
+            "no": 5,
+            "place": "陆家祠堂",
+            "dur": 4.0,
+            "size": "中景",
+            "angle": "平视",
+            "move": "trucks sideways",
+            "lens_mm": 50,
+            "script_action": "他从她手里抽走婚书，当着她的面撕成两半。",
+            "dialogue": [
+              {
+                "speaker": "陆时衍",
+                "tone": "",
+                "line": "都错了。"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "index": 3,
+        "duration": 15,
+        "scene": "SCN-001",
+        "subjects": [
+          {
+            "code": "CHR-001",
+            "label": "林晚",
+            "asset": "林晚"
+          },
+          {
+            "code": "CHR-002",
+            "label": "陆时衍",
+            "asset": "陆时衍"
+          },
+          {
+            "code": "SCN-001",
+            "label": "陆家祠堂",
+            "asset": "祠堂"
+          }
+        ],
+        "shots": [
+          {
+            "no": 6,
+            "place": "陆家祠堂",
+            "dur": 6.0,
+            "size": "特写",
+            "angle": "high-angle",
+            "move": "pushes in at slow speed",
+            "lens_mm": 85,
+            "script_action": "纸屑落在她鞋面上。她没有躲，只是盯着那两半纸。",
+            "dialogue": []
+          },
+          {
+            "no": 7,
+            "place": "陆家祠堂",
+            "dur": 5.0,
+            "size": "全景",
+            "angle": "平视",
+            "move": "holds a static shot",
+            "lens_mm": 35,
+            "script_action": "他把碎纸丢在台阶边，转身要走。林晚弯腰捡起一片，发现夹层里滑出一张照片。",
+            "dialogue": []
+          },
+          {
+            "no": 8,
+            "place": "陆家祠堂",
+            "dur": 4.0,
+            "size": "特写",
+            "angle": "平视",
+            "move": "pushes in at slow speed",
+            "lens_mm": 85,
+            "script_action": "照片正面是祠堂前的少年，脸被墨涂掉一半；背面有一行字。",
+            "dialogue": [
+              {
+                "speaker": "陆时衍",
+                "tone": "",
+                "line": "别碰那东西。"
+              },
+              {
+                "speaker": "林晚",
+                "tone": "",
+                "line": "背面这行字，是你的笔迹。"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "index": 4,
+        "duration": 12,
+        "scene": "SCN-001",
+        "subjects": [
+          {
+            "code": "CHR-001",
+            "label": "林晚",
+            "asset": "林晚"
+          },
+          {
+            "code": "CHR-002",
+            "label": "陆时衍",
+            "asset": "陆时衍"
+          },
+          {
+            "code": "SCN-001",
+            "label": "陆家祠堂",
+            "asset": "祠堂"
+          }
+        ],
+        "shots": [
+          {
+            "no": 9,
+            "place": "陆家祠堂",
+            "dur": 6.0,
+            "size": "中景",
+            "angle": "平视",
+            "move": "holds a slightly shaky handheld frame",
+            "lens_mm": 50,
+            "script_action": "他回身夺照片，照片举到她够不到的高度。",
+            "dialogue": [
+              {
+                "speaker": "林晚",
+                "tone": "",
+                "line": "陆时衍，字是死的，人是活的。我要一个说法。"
+              }
+            ]
+          },
+          {
+            "no": 10,
+            "place": "陆家祠堂",
+            "dur": 6.0,
+            "size": "全景",
+            "angle": "平视",
+            "move": "arcs around the subject",
+            "lens_mm": 35,
+            "script_action": "他转身时衣角扫翻台阶边的烛台，火苗窜上族谱，纸页卷起来。",
+            "dialogue": [
+              {
+                "speaker": "林晚",
+                "tone": "",
+                "line": "族谱烧了，你的名字也会烧掉吗？"
+              },
+              {
+                "speaker": "陆时衍",
+                "tone": "",
+                "line": "烧不掉的，都刻在碑上。"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "index": 5,
+        "duration": 15,
+        "scene": "SCN-001",
+        "subjects": [
+          {
+            "code": "CHR-001",
+            "label": "林晚",
+            "asset": "林晚"
+          },
+          {
+            "code": "CHR-002",
+            "label": "陆时衍",
+            "asset": "陆时衍"
+          },
+          {
+            "code": "SCN-001",
+            "label": "陆家祠堂",
+            "asset": "祠堂"
+          }
+        ],
+        "shots": [
+          {
+            "no": 11,
+            "place": "陆家祠堂",
+            "dur": 5.0,
+            "size": "中景",
+            "angle": "平视",
+            "move": "pulls out at slow speed",
+            "lens_mm": 50,
+            "script_action": "风把纸灰卷到两人中间。他停下来，正眼看她。",
+            "dialogue": [
+              {
+                "speaker": "陆时衍",
+                "tone": "",
+                "line": "你想要什么说法？"
+              },
+              {
+                "speaker": "林晚",
+                "tone": "",
+                "line": "三年前的事，一个字都不许改。"
+              }
+            ]
+          },
+          {
+            "no": 12,
+            "place": "陆家祠堂",
+            "dur": 5.0,
+            "size": "近景",
+            "angle": "平视",
+            "move": "holds a slightly shaky handheld frame",
+            "lens_mm": 85,
+            "script_action": "他把照片换到另一只手，避开她伸来的指尖。",
+            "dialogue": [
+              {
+                "speaker": "陆时衍",
+                "tone": "",
+                "line": "改过的人是我，不是我父亲。"
+              },
+              {
+                "speaker": "林晚",
+                "tone": "（心声）",
+                "line": "他避开的不是我的手。"
+              }
+            ]
+          },
+          {
+            "no": 13,
+            "place": "陆家祠堂",
+            "dur": 5.0,
+            "size": "中景",
+            "angle": "平视",
+            "move": "trucks sideways",
+            "lens_mm": 50,
+            "script_action": "他后退半步，背抵住祠堂门框。",
+            "dialogue": [
+              {
+                "speaker": "林晚",
+                "tone": "",
+                "line": "那你就把照片背面的话，当着族人的面念出来。"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "index": 6,
+        "duration": 11,
+        "scene": "SCN-001",
+        "subjects": [
+          {
+            "code": "CHR-001",
+            "label": "林晚",
+            "asset": "林晚"
+          },
+          {
+            "code": "CHR-002",
+            "label": "陆时衍",
+            "asset": "陆时衍"
+          },
+          {
+            "code": "SCN-001",
+            "label": "陆家祠堂",
+            "asset": "祠堂"
+          }
+        ],
+        "shots": [
+          {
+            "no": 14,
+            "place": "陆家祠堂",
+            "dur": 5.0,
+            "size": "中近景",
+            "angle": "平视",
+            "move": "pushes in at slow speed",
+            "lens_mm": 50,
+            "script_action": "他低头看照片，指腹压过背面的字。",
+            "dialogue": [
+              {
+                "speaker": "陆时衍",
+                "tone": "",
+                "line": "念出来，陆家就没有回头路了。"
+              },
+              {
+                "speaker": "林晚",
+                "tone": "",
+                "line": "我没有想回头。"
+              }
+            ]
+          },
+          {
+            "no": 15,
+            "place": "陆家祠堂",
+            "dur": 6.0,
+            "size": "特写",
+            "angle": "平视",
+            "move": "pulls out at slow speed",
+            "lens_mm": 85,
+            "script_action": "他把袖中照片抽出来，递到她手里，转身走上台阶。她转身时裙角带倒栏杆边的铜铃。",
+            "dialogue": [
+              {
+                "speaker": "陆时衍",
+                "tone": "",
+                "line": "祠堂开门之前，把字条烧了。"
+              },
+              {
+                "speaker": "林晚",
+                "tone": "",
+                "line": "烧了字条，烧不了字。"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

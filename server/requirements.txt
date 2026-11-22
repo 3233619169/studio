@@ -1,0 +1,12 @@
+# novel-to-short-drama 后端依赖 — Python 3.15.2
+# 2026-11-21 从 Python 3.8.6 迁移（3.8/3.9 已删除，见 memory: python-315-migration）
+# 安装: python -m pip install -r server/requirements.txt
+# pytest 仅门禁/测试使用
+fastapi==0.165.0
+httpx==0.28.1
+json_repair==0.64.9
+Pillow==13.0.0
+pydantic==2.14.4
+python-multipart==0.0.34
+pytest==9.2.0
+uvicorn==0.54.0

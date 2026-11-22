@@ -1,0 +1,346 @@
+{
+  "base_to_card": {
+    "2D 手绘（厚涂）": "K02",
+    "2D 手绘（赛璐璐）": "K05",
+    "3D CG": "K01",
+    "水墨二维": "K03",
+    "真人实拍": "K04"
+  },
+  "gates": [
+    "preflight",
+    "script",
+    "fidelity",
+    "consistency",
+    "assets",
+    "h3",
+    "content",
+    "delivery"
+  ],
+  "lock_keys": [
+    "track",
+    "aspect",
+    "style_base",
+    "style_card",
+    "seam",
+    "style_lock"
+  ],
+  "numbers": {
+    "ep_seconds": 90.0,
+    "segment_seconds": [
+      4.0,
+      15.0
+    ],
+    "segment_shots": [
+      2,
+      5
+    ],
+    "shot_min": 20,
+    "shot_seconds": [
+      1.5,
+      6.0
+    ],
+    "shot_total_seconds": [
+      78.0,
+      120.0
+    ],
+    "speech_chars": [
+      122,
+      304
+    ],
+    "speech_max_ratio": 0.75,
+    "speech_min_ratio": 0.3,
+    "speech_rate": 4.5
+  },
+  "runs": {
+    "apply": "stage3-apply",
+    "check": "stage2-check",
+    "init": "stage0-init",
+    "package": "stage5-package",
+    "preflight": "stage1-preflight",
+    "record": "stage4-record",
+    "scaffold": "stage3-scaffold"
+  },
+  "slot_placeholder": "{{TODO_",
+  "slots": [
+    {
+      "budget": null,
+      "key": "subject",
+      "options": [],
+      "required": true
+    },
+    {
+      "budget": null,
+      "key": "facing",
+      "options": [
+        "left_third",
+        "right_third",
+        "center",
+        "profile_left",
+        "profile_right",
+        "back",
+        "over_shoulder"
+      ],
+      "required": true
+    },
+    {
+      "budget": 24,
+      "key": "start",
+      "options": [],
+      "required": true
+    },
+    {
+      "budget": 24,
+      "key": "change",
+      "options": [],
+      "required": true
+    },
+    {
+      "budget": 24,
+      "key": "stop",
+      "options": [],
+      "required": true
+    },
+    {
+      "budget": 20,
+      "key": "background",
+      "options": [],
+      "required": true
+    },
+    {
+      "budget": null,
+      "key": "prop",
+      "options": [],
+      "required": false
+    },
+    {
+      "budget": 14,
+      "key": "light_delta",
+      "options": [],
+      "required": false
+    },
+    {
+      "budget": 20,
+      "key": "intent",
+      "options": [],
+      "required": false
+    },
+    {
+      "budget": 24,
+      "key": "end_frame",
+      "options": [],
+      "required": false
+    }
+  ],
+  "stage_order": [
+    "init",
+    "preflight",
+    "write",
+    "check",
+    "scaffold",
+    "apply",
+    "record",
+    "package"
+  ],
+  "stages": [
+    {
+      "gates": [],
+      "key": "init",
+      "kind": "command",
+      "no": "0",
+      "produces": [
+        "ledger.json",
+        "drama_meta.json",
+        "03-画风锁.md",
+        "04-素材接线单.md"
+      ]
+    },
+    {
+      "gates": [
+        "preflight"
+      ],
+      "key": "preflight",
+      "kind": "command",
+      "no": "1",
+      "produces": []
+    },
+    {
+      "gates": [
+        "script",
+        "fidelity"
+      ],
+      "key": "write",
+      "kind": "authoring",
+      "no": "2",
+      "produces": [
+        "scripts/ep-N.md",
+        "fidelity/ep-N.json"
+      ]
+    },
+    {
+      "gates": [
+        "script",
+        "fidelity",
+        "consistency",
+        "assets"
+      ],
+      "key": "check",
+      "kind": "command",
+      "no": "3",
+      "produces": [
+        "docs/warn-ledger.md"
+      ]
+    },
+    {
+      "gates": [
+        "preflight"
+      ],
+      "key": "scaffold",
+      "kind": "command",
+      "no": "4",
+      "produces": [
+        "model/ep-N.json"
+      ]
+    },
+    {
+      "gates": [
+        "h3",
+        "content"
+      ],
+      "key": "apply",
+      "kind": "command",
+      "no": "5",
+      "produces": [
+        "prompts/ep-N.md",
+        "model/ep-N.lock.json"
+      ]
+    },
+    {
+      "gates": [
+        "preflight",
+        "script",
+        "fidelity",
+        "consistency",
+        "assets",
+        "h3",
+        "content",
+        "delivery"
+      ],
+      "key": "record",
+      "kind": "command",
+      "no": "6",
+      "produces": [
+        "ledger.json"
+      ]
+    },
+    {
+      "gates": [
+        "delivery"
+      ],
+      "key": "package",
+      "kind": "command",
+      "no": "7",
+      "produces": [
+        "deliver/ep-N-package.zip"
+      ]
+    }
+  ],
+  "style_cards": [
+    {
+      "base": "3D CG",
+      "code": "K01",
+      "name": "3D 国漫半写实"
+    },
+    {
+      "base": "2D 手绘（厚涂）",
+      "code": "K02",
+      "name": "2D 国漫厚涂"
+    },
+    {
+      "base": "水墨二维",
+      "code": "K03",
+      "name": "水墨写意 3D"
+    },
+    {
+      "base": "真人实拍",
+      "code": "K04",
+      "name": "真人写实"
+    },
+    {
+      "base": "2D 手绘（赛璐璐）",
+      "code": "K05",
+      "name": "2D 赛璐璐"
+    }
+  ],
+  "style_groups": [
+    {
+      "baseline": true,
+      "card": "K01",
+      "code": "P01"
+    },
+    {
+      "baseline": false,
+      "card": "K01",
+      "code": "P02"
+    },
+    {
+      "baseline": false,
+      "card": "K01",
+      "code": "P11"
+    },
+    {
+      "baseline": true,
+      "card": "K02",
+      "code": "P12"
+    },
+    {
+      "baseline": true,
+      "card": "K03",
+      "code": "P13"
+    },
+    {
+      "baseline": true,
+      "card": "K04",
+      "code": "P06"
+    },
+    {
+      "baseline": false,
+      "card": "K04",
+      "code": "P03"
+    },
+    {
+      "baseline": false,
+      "card": "K04",
+      "code": "P04"
+    },
+    {
+      "baseline": false,
+      "card": "K04",
+      "code": "P05"
+    },
+    {
+      "baseline": false,
+      "card": "K04",
+      "code": "P07"
+    },
+    {
+      "baseline": false,
+      "card": "K04",
+      "code": "P08"
+    },
+    {
+      "baseline": false,
+      "card": "K04",
+      "code": "P09"
+    },
+    {
+      "baseline": false,
+      "card": "K04",
+      "code": "P10"
+    },
+    {
+      "baseline": true,
+      "card": "K05",
+      "code": "P14"
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyright/
+.coverage
+htmlcov/
+
+# Runtime / local state
+.tmp/
+.tmp*
+.bak*
+*.bak*
+*.log
+*.out
+.env
+.env.*
+!.env.example
+.studio/
+.studio_workspace_state.json
+studio_config.json
+
+# User projects are data, not source
+projects/
+
+# Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+dist/
+
+# Agent / IDE runtime debris
+.arts/
+.codeartsdoer/
+.laoli-ref/
+.opencode/
+.resultverify/
+.screenshots/
+.superpowers/
+.trae/
+.trae-html-share-packages/
+.workbuddy/
+.zcode/
+.agent_history/
+.office-claw/
+agents/
+coding_memory/
+context/
+memory/
+messages/
+todo/
+
+# Skill packaging artifacts (removed in P1)
+skills/
+.install-manifest.json
+.merkle-snapshot.json
+PORTING.md
+
+# OS
+.DS_Store
+Thumbs.db

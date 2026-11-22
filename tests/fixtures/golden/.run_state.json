@@ -1,0 +1,10 @@
+{
+  "project_id": "golden",
+  "is_running": false,
+  "agent_source": "Headless-Agent",
+  "action": "cmd_next",
+  "stage": "CLI Pipeline: cmd_next",
+  "current_step": "cmd_next 闭环执行成功",
+  "progress_percent": 100,
+  "updated_at": 1795230636.8619337
+}

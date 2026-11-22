@@ -1,0 +1,13 @@
+{
+  "schema_version": 2,
+  "plan_id": "plan-golden-legacy-60",
+  "revision": 1,
+  "status": "ready",
+  "target_seconds": 60,
+  "episode_count": 3,
+  "episodes": [
+    {"ep": 1, "episode_id": "EP-001", "title": "祠堂撕婚", "target_seconds": 60},
+    {"ep": 2, "episode_id": "EP-002", "title": "门后铜钥匙", "target_seconds": 60},
+    {"ep": 3, "episode_id": "EP-003", "title": "族谱夹层", "target_seconds": 60}
+  ]
+}
