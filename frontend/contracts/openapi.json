@@ -363,6 +363,90 @@
         "title": "DeleteDramaRequest",
         "type": "object"
       },
+      "DictionaryDetailResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "dictionary": {
+            "$ref": "#/components/schemas/DictionaryItem"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "project_dir": {
+            "title": "Project Dir",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "dictionary",
+          "project_dir"
+        ],
+        "title": "DictionaryDetailResponse",
+        "type": "object"
+      },
+      "DictionaryItem": {
+        "additionalProperties": true,
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "category_name": {
+            "title": "Category Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {},
+            "title": "Items",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "category",
+          "category_name"
+        ],
+        "title": "DictionaryItem",
+        "type": "object"
+      },
+      "DictionaryListResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "dictionaries": {
+            "items": {
+              "$ref": "#/components/schemas/DictionaryItem"
+            },
+            "title": "Dictionaries",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "project_dir": {
+            "title": "Project Dir",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "dictionaries",
+          "project_dir"
+        ],
+        "title": "DictionaryListResponse",
+        "type": "object"
+      },
       "DramaCreateResponse": {
         "additionalProperties": true,
         "properties": {
@@ -1863,6 +1947,67 @@
         "title": "PreviewCompiledRequest",
         "type": "object"
       },
+      "PromptDetailResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "project_dir": {
+            "title": "Project Dir",
+            "type": "string"
+          },
+          "prompt": {
+            "additionalProperties": true,
+            "title": "Prompt",
+            "type": "object"
+          }
+        },
+        "required": [
+          "ok",
+          "prompt",
+          "project_dir"
+        ],
+        "title": "PromptDetailResponse",
+        "type": "object"
+      },
+      "PromptListResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "categories": {
+            "items": {},
+            "title": "Categories",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "project_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Dir"
+          },
+          "prompts": {
+            "items": {},
+            "title": "Prompts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok",
+          "prompts"
+        ],
+        "title": "PromptListResponse",
+        "type": "object"
+      },
       "RecompilePromptsRequest": {
         "description": "只重编译提示词产物，不重写 storyboard 真源（画幅/画风变更用）。",
         "properties": {
@@ -2568,6 +2713,31 @@
         "title": "StudioTaskListResponse",
         "type": "object"
       },
+      "StyleDetailResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "project_dir": {
+            "title": "Project Dir",
+            "type": "string"
+          },
+          "style": {
+            "additionalProperties": true,
+            "title": "Style",
+            "type": "object"
+          }
+        },
+        "required": [
+          "ok",
+          "style",
+          "project_dir"
+        ],
+        "title": "StyleDetailResponse",
+        "type": "object"
+      },
       "StyleLockInfo": {
         "additionalProperties": true,
         "properties": {
@@ -2624,6 +2794,48 @@
           "style_lock"
         ],
         "title": "StyleSetResponse",
+        "type": "object"
+      },
+      "StylesResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "config_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Path"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "project_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Dir"
+          },
+          "styles": {
+            "additionalProperties": true,
+            "title": "Styles",
+            "type": "object"
+          }
+        },
+        "required": [
+          "ok",
+          "styles"
+        ],
+        "title": "StylesResponse",
         "type": "object"
       },
       "SwitchDramaRequest": {
@@ -4448,9 +4660,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Dictionaries Api Dictionaries Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DictionaryListResponse"
                 }
               }
             },
@@ -4509,9 +4719,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Dictionary Detail Api Dictionaries  Dict Id  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DictionaryDetailResponse"
                 }
               }
             },
@@ -4562,9 +4770,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Dictionary Override Api Dictionaries  Dict Id  Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DictionaryDetailResponse"
                 }
               }
             },
@@ -4615,9 +4821,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Dictionary Override Api Dictionaries  Dict Id  Put",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DictionaryDetailResponse"
                 }
               }
             },
@@ -4677,9 +4881,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Reset Dictionary Override Api Dictionaries  Dict Id  Reset Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DictionaryDetailResponse"
                 }
               }
             },
@@ -4763,11 +4965,6 @@
         },
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
             "description": "Successful Response"
           },
           "422": {
@@ -4851,11 +5048,6 @@
         },
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
             "description": "Successful Response"
           },
           "422": {
@@ -6353,9 +6545,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Prompts And Dictionaries Api Prompts Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PromptListResponse"
                 }
               }
             },
@@ -6502,9 +6692,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Prompt Detail Api Prompts  Prompt Id  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PromptDetailResponse"
                 }
               }
             },
@@ -6555,9 +6743,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Prompt Override Api Prompts  Prompt Id  Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PromptDetailResponse"
                 }
               }
             },
@@ -6608,9 +6794,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Prompt Override Api Prompts  Prompt Id  Put",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PromptDetailResponse"
                 }
               }
             },
@@ -6670,9 +6854,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Reset Prompt Override Api Prompts  Prompt Id  Reset Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PromptDetailResponse"
                 }
               }
             },
@@ -7215,11 +7397,6 @@
         },
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
             "description": "Successful Response"
           },
           "422": {
@@ -7421,11 +7598,6 @@
         ],
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
             "description": "Successful Response"
           },
           "422": {
@@ -7797,11 +7969,6 @@
         },
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
             "description": "Successful Response"
           },
           "422": {
@@ -7837,11 +8004,6 @@
         },
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
             "description": "Successful Response"
           },
           "422": {
@@ -8183,9 +8345,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Styles Endpoint Api Styles Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/StylesResponse"
                 }
               }
             },
@@ -8304,9 +8464,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Style Detail Endpoint Api Styles  Card Code  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/StyleDetailResponse"
                 }
               }
             },
@@ -8357,9 +8515,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Style Override Endpoint Api Styles  Card Code  Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/StyleDetailResponse"
                 }
               }
             },
@@ -8410,9 +8566,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Style Override Endpoint Api Styles  Card Code  Put",
-                  "type": "object"
+                  "$ref": "#/components/schemas/StyleDetailResponse"
                 }
               }
             },
@@ -8472,9 +8626,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Reset Style Override Endpoint Api Styles  Card Code  Reset Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/StyleDetailResponse"
                 }
               }
             },
@@ -8964,11 +9116,6 @@
         ],
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
             "description": "Successful Response"
           },
           "422": {
@@ -9001,11 +9148,6 @@
         ],
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
             "description": "Successful Response"
           },
           "422": {

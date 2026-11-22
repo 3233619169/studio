@@ -688,6 +688,39 @@ export interface components {
       /** Paths */
       paths?: string[] | null;
     };
+    /** DictionaryDetailResponse */
+    DictionaryDetailResponse: {
+      dictionary: components["schemas"]["DictionaryItem"];
+      /** Ok */
+      ok: boolean;
+      /** Project Dir */
+      project_dir: string;
+      [key: string]: unknown;
+    };
+    /** DictionaryItem */
+    DictionaryItem: {
+      /** Category */
+      category: string;
+      /** Category Name */
+      category_name: string;
+      /** Id */
+      id: string;
+      /** Items */
+      items?: unknown[];
+      /** Name */
+      name: string;
+      [key: string]: unknown;
+    };
+    /** DictionaryListResponse */
+    DictionaryListResponse: {
+      /** Dictionaries */
+      dictionaries: components["schemas"]["DictionaryItem"][];
+      /** Ok */
+      ok: boolean;
+      /** Project Dir */
+      project_dir: string;
+      [key: string]: unknown;
+    };
     /** DramaCreateResponse */
     DramaCreateResponse: {
       /** Name */
@@ -1254,6 +1287,30 @@ export interface components {
        */
       target_model?: string;
     };
+    /** PromptDetailResponse */
+    PromptDetailResponse: {
+      /** Ok */
+      ok: boolean;
+      /** Project Dir */
+      project_dir: string;
+      /** Prompt */
+      prompt: {
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    };
+    /** PromptListResponse */
+    PromptListResponse: {
+      /** Categories */
+      categories?: unknown[];
+      /** Ok */
+      ok: boolean;
+      /** Project Dir */
+      project_dir?: string | null;
+      /** Prompts */
+      prompts: unknown[];
+      [key: string]: unknown;
+    };
     /**
      * RecompilePromptsRequest
      * @description 只重编译提示词产物，不重写 storyboard 真源（画幅/画风变更用）。
@@ -1512,6 +1569,18 @@ export interface components {
       tasks: components["schemas"]["StudioTask"][];
       [key: string]: unknown;
     };
+    /** StyleDetailResponse */
+    StyleDetailResponse: {
+      /** Ok */
+      ok: boolean;
+      /** Project Dir */
+      project_dir: string;
+      /** Style */
+      style: {
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    };
     /** StyleLockInfo */
     StyleLockInfo: {
       /** Base */
@@ -1531,6 +1600,20 @@ export interface components {
       /** Ok */
       ok: boolean;
       style_lock: components["schemas"]["StyleLockInfo"];
+      [key: string]: unknown;
+    };
+    /** StylesResponse */
+    StylesResponse: {
+      /** Config Path */
+      config_path?: string | null;
+      /** Ok */
+      ok: boolean;
+      /** Project Dir */
+      project_dir?: string | null;
+      /** Styles */
+      styles: {
+        [key: string]: unknown;
+      };
       [key: string]: unknown;
     };
     /** SwitchDramaRequest */
@@ -2320,9 +2403,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["DictionaryListResponse"];
         };
       };
       /** @description Validation Error */
@@ -2350,9 +2431,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["DictionaryDetailResponse"];
         };
       };
       /** @description Validation Error */
@@ -2382,9 +2461,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["DictionaryDetailResponse"];
         };
       };
       /** @description Validation Error */
@@ -2414,9 +2491,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["DictionaryDetailResponse"];
         };
       };
       /** @description Validation Error */
@@ -2446,9 +2521,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["DictionaryDetailResponse"];
         };
       };
       /** @description Validation Error */
@@ -2498,9 +2571,7 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       200: {
-        content: {
-          "application/json": unknown;
-        };
+        content: never;
       };
       /** @description Validation Error */
       422: {
@@ -2554,9 +2625,7 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       200: {
-        content: {
-          "application/json": unknown;
-        };
+        content: never;
       };
       /** @description Validation Error */
       422: {
@@ -3239,9 +3308,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["PromptListResponse"];
         };
       };
       /** @description Validation Error */
@@ -3323,9 +3390,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["PromptDetailResponse"];
         };
       };
       /** @description Validation Error */
@@ -3355,9 +3420,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["PromptDetailResponse"];
         };
       };
       /** @description Validation Error */
@@ -3387,9 +3450,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["PromptDetailResponse"];
         };
       };
       /** @description Validation Error */
@@ -3419,9 +3480,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["PromptDetailResponse"];
         };
       };
       /** @description Validation Error */
@@ -3648,9 +3707,7 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       200: {
-        content: {
-          "application/json": unknown;
-        };
+        content: never;
       };
       /** @description Validation Error */
       422: {
@@ -3732,9 +3789,7 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       200: {
-        content: {
-          "application/json": unknown;
-        };
+        content: never;
       };
       /** @description Validation Error */
       422: {
@@ -3917,9 +3972,7 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       200: {
-        content: {
-          "application/json": unknown;
-        };
+        content: never;
       };
       /** @description Validation Error */
       422: {
@@ -3942,9 +3995,7 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       200: {
-        content: {
-          "application/json": unknown;
-        };
+        content: never;
       };
       /** @description Validation Error */
       422: {
@@ -4116,9 +4167,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["StylesResponse"];
         };
       };
       /** @description Validation Error */
@@ -4174,9 +4223,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["StyleDetailResponse"];
         };
       };
       /** @description Validation Error */
@@ -4206,9 +4253,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["StyleDetailResponse"];
         };
       };
       /** @description Validation Error */
@@ -4238,9 +4283,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["StyleDetailResponse"];
         };
       };
       /** @description Validation Error */
@@ -4270,9 +4313,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["StyleDetailResponse"];
         };
       };
       /** @description Validation Error */
@@ -4506,9 +4547,7 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       200: {
-        content: {
-          "application/json": unknown;
-        };
+        content: never;
       };
       /** @description Validation Error */
       422: {
@@ -4528,9 +4567,7 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       200: {
-        content: {
-          "application/json": unknown;
-        };
+        content: never;
       };
       /** @description Validation Error */
       422: {
