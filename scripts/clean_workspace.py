@@ -33,6 +33,25 @@ DIR_PATTERNS = [
     "studio-segment-audio-*",
     "studio-upload-test-*",
     "storyboard-*",
+    # Test scratch prefixes used by domain suites. These are random-suffixed
+    # directories created by `tempfile.mkdtemp`, never user deliverables.
+    "asset-blocks-*",
+    "asset-list-*",
+    "cost-agg-test-*",
+    "deliver-versions-*",
+    "ledger-no-target-*",
+    "media-provenance-test-*",
+    "ntsd-*",
+    "pipeline-run-test-*",
+    "render-gate-test-*",
+    "split-gate-*",
+    "studio-batch-*",
+    "target-migration-*",
+    "tmp*",
+    "vm-*",
+    "w31-storyboard-*",
+    "pytest-of-*",
+    ".bak-*",
     ".bak-*",
     # 2026-11-08 那批 31 目录/42MB 根目录快照清掉后加防回归：铁律禁止根目录备份，
     # 临时快照只许进 .tmp/backups（AGENTS.md §1）
@@ -46,6 +65,11 @@ FILE_PATTERNS = [
     "*.log",
     "*.out",
     ".tmp-*.json",
+    "*.db",
+    "*.db-journal",
+    "*.db-shm",
+    "*.db-wal",
+    "test_new_file.txt",
 ]
 
 

@@ -1,0 +1,73 @@
+"""Web single-user auth: login rate limit, cookie session, public health."""
+
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from server.app import create_app
+from server.security import hash_password
+from server.settings import Settings
+
+
+def _app(monkeypatch, tmp_path, enabled=True, max_upload_mb=200):
+    settings = Settings(
+        auth_enabled=enabled,
+        auth_username="studio",
+        auth_password_hash=hash_password("correct-horse"),
+        session_secret="test-secret",
+        workspace_root=str(tmp_path),
+        database_url=f"sqlite:///{tmp_path / 'auth.db'}",
+        max_upload_mb=max_upload_mb,
+    )
+    monkeypatch.setattr("server.app.get_settings", lambda: settings)
+    monkeypatch.setattr("server.routers.auth.get_settings", lambda: settings)
+    return create_app()
+
+
+def test_health_is_public_when_auth_enabled(monkeypatch, tmp_path):
+    client = TestClient(_app(monkeypatch, tmp_path, enabled=True))
+    response = client.get("/api/system/health")
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "auth_enabled": True}
+
+
+def test_protected_route_requires_login(monkeypatch, tmp_path):
+    client = TestClient(_app(monkeypatch, tmp_path, enabled=True))
+    response = client.get("/api/dramas/list")
+    assert response.status_code == 401
+    assert response.json()["detail"] == "未登录"
+
+
+def test_upload_limit_rejects_oversized_body(monkeypatch, tmp_path):
+    client = TestClient(_app(monkeypatch, tmp_path, enabled=False, max_upload_mb=1))
+    response = client.post(
+        "/api/auth/login",
+        content=b"x",
+        headers={"content-length": str(2 * 1024 * 1024)},
+    )
+    assert response.status_code == 413
+
+
+def test_login_sets_session_and_me_returns_user(monkeypatch, tmp_path):
+    client = TestClient(_app(monkeypatch, tmp_path, enabled=True))
+
+    bad = client.post("/api/auth/login", json={"username": "studio", "password": "wrong"})
+    assert bad.status_code == 401
+
+    good = client.post(
+        "/api/auth/login", json={"username": "studio", "password": "correct-horse"}
+    )
+    assert good.status_code == 200
+    assert good.json()["ok"] is True
+    assert good.json()["user"] == "studio"
+    assert "studio_session" in good.cookies
+
+    me = client.get("/api/auth/me")
+    assert me.status_code == 200
+    assert me.json()["user"] == "studio"
+
+    logout = client.post("/api/auth/logout")
+    assert logout.status_code == 200
+    me_after = client.get("/api/auth/me")
+    assert me_after.status_code == 200
+    assert me_after.json()["user"] is None

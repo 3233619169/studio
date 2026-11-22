@@ -2035,11 +2035,8 @@ def _code_literals(tree):
 
 
 def _doc_files(root):
-    """SKILL.md + `references/*.md` + `docs/*.md`（递归）→ 仓库相对 posix 路径。"""
+    """`references/*.md` + `docs/*.md`（递归）→ 仓库相对 posix 路径。"""
     out = []
-    top = os.path.join(root, "SKILL.md")
-    if os.path.isfile(top):
-        out.append("SKILL.md")
     for d in _DOC_DIRS:
         base = os.path.join(root, d)
         if not os.path.isdir(base):

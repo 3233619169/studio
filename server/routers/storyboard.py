@@ -11,6 +11,7 @@ import sys
 import time
 from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 from fastapi import APIRouter, HTTPException, Query, Response
+from server.api_contract import contract_router
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -48,7 +49,7 @@ from server.state import get_active_project_dir
 
 logger = logging.getLogger("storyboard")
 
-router = APIRouter(tags=["Storyboard"])
+router = contract_router(tags=["Storyboard"])
 
 
 class PreflightPromptsRequest(BaseModel):
@@ -149,7 +150,7 @@ async def get_segment_assets(
     }
 
 
-@router.get("/api/storyboard/export-segment-assets")
+@router.get("/api/storyboard/export-segment-assets", response_class=Response)
 async def export_segment_assets_zip(
     ep: int = Query(1),
     segment_id: int = Query(1),
@@ -1161,8 +1162,8 @@ async def regenerate_segment(req: RegenerateSegmentRequest):
         }
 
 
-@router.post("/api/storyboard/regenerate-segment-stream")
-@router.post("/api/storyboard/regenerate-segment/stream")
+@router.post("/api/storyboard/regenerate-segment-stream", operation_id="storyboard_regenerate_segment_stream", response_class=StreamingResponse)
+@router.post("/api/storyboard/regenerate-segment/stream", response_class=StreamingResponse)
 async def regenerate_segment_stream(req: RegenerateSegmentRequest):
     """单段重新规划分镜（中文分镜卡流式输出 + [EN] 槽位静默收集），完成后重编译该段。"""
     target_dir = get_active_project_dir(req.project or req.drama)
@@ -1326,7 +1327,7 @@ async def regenerate_segment_stream(req: RegenerateSegmentRequest):
     )
 
 
-@router.post("/api/drama/storyboard/stream")
+@router.post("/api/drama/storyboard/stream", response_class=StreamingResponse)
 @router.post("/api/drama/storyboard")
 async def generate_storyboard_stream(req: Dict[str, Any]):
     """流式生成分镜并编译提示词 (SSE)。真实调用大模型并实时组装提示词与分段。"""

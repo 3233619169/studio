@@ -1,0 +1,44 @@
+services:
+  api:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      STUDIO_WORKSPACE_ROOT: /app
+      STUDIO_HOST: 0.0.0.0
+      STUDIO_PORT: 8088
+    volumes:
+      - ./data/studio:/app/.studio
+      - ./data/projects:/app/projects
+    expose:
+      - "8088"
+
+  worker:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      STUDIO_WORKSPACE_ROOT: /app
+    command: ["/app/.venv/bin/python", "-m", "server.worker", "--poll", "1.0"]
+    volumes:
+      - ./data/studio:/app/.studio
+      - ./data/projects:/app/projects
+    depends_on:
+      - api
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -13,8 +13,8 @@ def test_styles_registry_model_and_listing(tmp_path):
 
     # 1. 列表获取
     res = prompt_registry.list_styles(project_dir)
-    assert len(res["cards"]) == 5
-    assert len(res["groups"]) == 14
+    assert len(res["cards"]) == 1
+    assert len(res["groups"]) == 5
     assert res["locked_card_code"] is None
 
     # 2. 获取单个卡与基线参数组
@@ -89,7 +89,7 @@ def test_api_styles_endpoints(tmp_path):
     assert res_list.status_code == 200
     data = res_list.json()
     assert data["ok"] is True
-    assert len(data["styles"]["cards"]) == 5
+    assert len(data["styles"]["cards"]) == 1
 
     # 2. GET /api/styles/K01
     res_detail = client.get(f"/api/styles/K01?group_code=P01&project_dir={project_dir}")

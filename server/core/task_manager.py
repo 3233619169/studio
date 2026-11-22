@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
-"""server/core/task_manager.py — 异步后台任务生命周期与事件调度器。
+"""server/core/task_manager.py — 请求内任务生命周期与事件订阅。
 
-连接 SQLite 持久层与 FastAPI 异步运行时：
-- 独立后台守护线程运行专用事件循环，保障长任务不随单个 HTTP 请求断开而中断
-- 进程内协程任务注册表，提供主动取消 (Cancellation) 能力
-- 基于 SQLite WAL 增量事件流，提供崩溃可恢复的 SSE 实时推送
+SQLite 仍是唯一真相源：任务台账、进度、事件都落库。长时间的后台执行不在
+API 进程里跑，而是由独立 ``server.worker`` 通过 lease 领取 ``/api/tasks/enqueue``
+写入的任务。本模块只负责两件事：
+
+- 为同步请求内的长调用（大模型/生图）登记可见的任务生命周期，并把取消信号
+  同时映射到本地协程与数据库取消标记；
+- 从 SQLite 增量读取事件，供 SSE 断点续传。
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ from contextlib import asynccontextmanager
 import logging
 import threading
 import time
-from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List, Optional
+from typing import Any, AsyncGenerator, Dict, Optional
 
 from server.core.db import (
     cancel_job_record,
@@ -23,6 +26,7 @@ from server.core.db import (
     fail_job,
     get_job,
     heartbeat_job,
+    is_cancel_requested,
     list_job_events,
     set_job_running,
     update_job_progress,
@@ -76,8 +80,6 @@ class TaskManager:
         self._active_tasks: Dict[str, asyncio.Task[Any]] = {}
         self._cancel_flags: Dict[str, bool] = {}
         self._lock = threading.Lock()
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
-        self._worker_thread: Optional[threading.Thread] = None
 
     @asynccontextmanager
     async def track_context(
@@ -143,124 +145,31 @@ class TaskManager:
                 self._active_tasks.pop(job_id, None)
                 self._cancel_flags.pop(job_id, None)
 
-    def _ensure_loop(self) -> asyncio.AbstractEventLoop:
-        """确保专用的后台事件循环与守护线程已启动。"""
-        with self._lock:
-            if self._loop is None or not self._loop.is_running():
-                ready_evt = threading.Event()
-
-                def _run_worker(loop: asyncio.AbstractEventLoop):
-                    asyncio.set_event_loop(loop)
-                    ready_evt.set()
-                    loop.run_forever()
-
-                self._loop = asyncio.new_event_loop()
-                self._worker_thread = threading.Thread(
-                    target=_run_worker,
-                    args=(self._loop,),
-                    daemon=True,
-                    name="StudioTaskWorkerThread",
-                )
-                self._worker_thread.start()
-                ready_evt.wait(timeout=3.0)
-
-            return self._loop
-
     def is_cancelled(self, job_id: str) -> bool:
-        """检查任务是否被标记为取消。"""
+        """检查任务是否被标记为取消（数据库标记或本地协程已被取消）。"""
         with self._lock:
-            return self._cancel_flags.get(job_id, False)
+            local_flag = self._cancel_flags.get(job_id, False)
+        return local_flag or is_cancel_requested(job_id)
 
     async def report_progress(self, job_id: str, progress: float, message: Optional[str] = None) -> None:
         """任务执行中汇报进度并落盘到 SQLite。"""
         update_job_progress(job_id, progress, message)
 
-    async def _execute_job(
-        self,
-        job_id: str,
-        task_func: Callable[[str, TaskManager], Awaitable[Dict[str, Any]]],
-    ) -> None:
-        """在后台循环中执行任务协程，自动更新状态机。"""
-        set_job_running(job_id, "任务开始执行...")
-
-        try:
-            result = await task_func(job_id, self)
-            # 执行中可能被标记了取消
-            if self.is_cancelled(job_id):
-                cancel_job_record(job_id, "任务被用户主动取消")
-            else:
-                complete_job(job_id, result, "任务执行完成")
-        except asyncio.CancelledError:
-            logger.info("任务 %s 被用户取消", job_id)
-            cancel_job_record(job_id, "任务被用户主动取消")
-        except Exception as e:
-            logger.exception("任务 %s 执行发生未捕获异常: %s", job_id, e)
-            err_msg = str(e) or type(e).__name__
-            fail_job(job_id, err_msg, f"任务异常中断: {err_msg}")
-        finally:
-            with self._lock:
-                self._active_tasks.pop(job_id, None)
-                self._cancel_flags.pop(job_id, None)
-
-    def submit(
-        self,
-        job_type: str,
-        task_func: Callable[[str, TaskManager], Awaitable[Dict[str, Any]]],
-        project: Optional[str] = None,
-        ep: Optional[int] = None,
-        segment_id: Optional[int] = None,
-        payload: Optional[Dict[str, Any]] = None,
-        idempotency_key: Optional[str] = None,
-        message: str = "任务已提交",
-    ) -> Dict[str, Any]:
-        """将任务写入 SQLite 并提交到独立守护事件循环。"""
-        job = create_job(
-            job_type=job_type,
-            project=project,
-            ep=ep,
-            segment_id=segment_id,
-            payload=payload,
-            idempotency_key=idempotency_key,
-            message=message,
-        )
-        job_id = job["id"]
-
-        # 若已存在且处于终态，则不重复调度
-        if job["status"] in ("done", "running"):
-            return job
-
-        loop = self._ensure_loop()
-
-        with self._lock:
-            self._cancel_flags[job_id] = False
-
-        # 在专用后台线程中创建并启动任务
-        def _schedule():
-            task = loop.create_task(self._execute_job(job_id, task_func))
-            with self._lock:
-                self._active_tasks[job_id] = task
-
-        loop.call_soon_threadsafe(_schedule)
-        return job
-
     def cancel(self, job_id: str) -> bool:
-        """主动取消任务。兼容跨线程事件循环与主协程循环取消。"""
+        """主动取消：先落数据库标记，再取消本进程内正在等待的请求协程。"""
+        job = get_job(job_id)
+        if not job or job["status"] not in ("queued", "running"):
+            return False
+
         with self._lock:
             self._cancel_flags[job_id] = True
             task = self._active_tasks.get(job_id)
 
+        cancel_job_record(job_id, "任务取消（离线）")
         if task and not task.done():
             task_loop = task.get_loop()
             task_loop.call_soon_threadsafe(task.cancel)
-            return True
-
-        # 若任务离线或已被调度，置 DB 状态
-        job = get_job(job_id)
-        if job and job["status"] in ("queued", "running"):
-            cancel_job_record(job_id, "任务取消（离线）")
-            return True
-
-        return False
+        return True
 
     async def subscribe(self, job_id: str, poll_interval: float = 0.2) -> AsyncGenerator[Dict[str, Any], None]:
         """通过 SQLite WAL 增量订阅任务事件流（线程安全、支持断点重连）。"""

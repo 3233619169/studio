@@ -2,7 +2,7 @@
 name = "novel-to-short-drama"
 version = "2.0.0"
 description = "Single-user short-drama studio web application"
-requires-python = ">=3.15"
+requires-python = ">=3.12,<3.16"
 dependencies = [
   "fastapi>=0.165.0",
   "uvicorn[standard]>=0.54.0",
@@ -12,7 +12,7 @@ dependencies = [
   "json-repair>=0.64.9",
   "pillow>=13.0.0",
   "python-multipart>=0.0.34",
-  "sqlalchemy[asyncio]>=2.0.0",
+  "sqlalchemy[asyncio]>=2.0.0,<2.1",
   "aiosqlite>=0.21.0",
   "alembic>=1.16.0",
   "sse-starlette>=3.0.0",
@@ -43,7 +43,7 @@ filterwarnings = [
 
 [tool.ruff]
 line-length = 100
-target-version = "py315"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

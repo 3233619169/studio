@@ -7,13 +7,24 @@ import json
 import time
 from typing import Any, AsyncGenerator, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from server.api_contract import contract_router
 from pydantic import BaseModel, Field
+from sse_starlette.sse import EventSourceResponse
 
-from server.core.db import get_job, list_jobs
+from server.core.db import create_job, get_job, list_jobs
 from server.core.task_manager import task_manager
+from server.schemas import (
+    EnqueueResponse,
+    JobRecord,
+    OkResponse,
+    StudioTaskListResponse,
+    TaskCancelResponse,
+    TaskClearResponse,
+    TaskDetailResponse,
+    TaskQueryResponse,
+)
 
-router = APIRouter(prefix="/api/tasks", tags=["Tasks"])
+router = contract_router(prefix="/api/tasks", tags=["Tasks"])
 
 
 class TaskItem(BaseModel):
@@ -30,7 +41,37 @@ class TaskItem(BaseModel):
     error: Optional[str] = None
 
 
-@router.get("")
+class EnqueueRequest(BaseModel):
+    handler: str = Field(..., min_length=1, description="worker 注册的处理器名，如 system.echo")
+    payload: Dict[str, Any] = Field(default_factory=dict)
+    project: Optional[str] = None
+    ep: Optional[int] = None
+    segment_id: Optional[int] = None
+    idempotency_key: Optional[str] = None
+    message: str = "任务已入队"
+
+
+@router.post("/enqueue", response_model=EnqueueResponse)
+async def enqueue_task(body: EnqueueRequest):
+    """Write a durable job for the out-of-process worker.
+
+    The API never executes the handler itself; it only returns the ledger row.
+    """
+    payload = dict(body.payload)
+    payload["handler"] = body.handler
+    job = create_job(
+        job_type=body.handler,
+        project=body.project,
+        ep=body.ep,
+        segment_id=body.segment_id,
+        payload=payload,
+        idempotency_key=body.idempotency_key,
+        message=body.message,
+    )
+    return {"ok": True, "job": job}
+
+
+@router.get("", response_model=TaskQueryResponse)
 async def query_tasks(
     project: Optional[str] = Query(None, description="剧目名称或路径"),
     ep: Optional[int] = Query(None, description="集数"),
@@ -63,7 +104,7 @@ async def query_tasks(
     }
 
 
-@router.get("/list")
+@router.get("/list", response_model=StudioTaskListResponse)
 async def get_tasks_list_legacy(
     project: Optional[str] = Query(None),
     kind: Optional[str] = Query(None),
@@ -167,16 +208,15 @@ async def get_tasks_list_legacy(
     }
 
 
-@router.post("/clear")
+@router.post("/clear", response_model=TaskClearResponse)
 async def clear_tasks_legacy():
-    from server.core.db import get_db
-    with get_db() as conn:
-        cursor = conn.execute("DELETE FROM jobs WHERE status IN ('done', 'failed', 'cancelled')")
-        removed = cursor.rowcount
+    from server.core.db import clear_finished_jobs
+
+    removed = clear_finished_jobs()
     return {"ok": True, "removed": removed, "message": f"已清理 {removed} 条已完结任务台账"}
 
 
-@router.get("/{job_id}")
+@router.get("/{job_id}", response_model=TaskDetailResponse)
 async def get_task_detail(job_id: str):
     """获取指定任务详情。"""
     job = get_job(job_id)
@@ -188,7 +228,7 @@ async def get_task_detail(job_id: str):
     }
 
 
-@router.post("/{job_id}/cancel")
+@router.post("/{job_id}/cancel", response_model=TaskCancelResponse)
 async def cancel_task_endpoint(job_id: str):
     """请求取消指定任务。"""
     success = task_manager.cancel(job_id)
@@ -206,17 +246,15 @@ async def stream_task_events(job_id: str):
     if not job:
         raise HTTPException(status_code=404, detail=f"任务 {job_id} 不存在")
 
-    async def event_generator() -> AsyncGenerator[str, None]:
+    async def event_generator() -> AsyncGenerator[Dict[str, str], None]:
         async for event in task_manager.subscribe(job_id):
-            payload = json.dumps(event, ensure_ascii=False)
-            yield f"data: {payload}\n\n"
+            yield {"data": json.dumps(event, ensure_ascii=False)}
 
-    return StreamingResponse(
+    return EventSourceResponse(
         event_generator(),
-        media_type="text/event-stream",
+        ping=15,
         headers={
             "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
         },
     )

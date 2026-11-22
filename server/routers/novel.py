@@ -10,6 +10,7 @@ import sys
 import time
 from typing import Any, AsyncGenerator, Dict, List, Optional
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from server.api_contract import contract_router
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -26,7 +27,7 @@ except ImportError:
 
 from server.state import get_active_project_dir
 
-router = APIRouter(tags=["Novel"])
+router = contract_router(tags=["Novel"])
 
 
 class SavePlanRequest(BaseModel):

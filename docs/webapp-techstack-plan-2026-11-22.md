@@ -4,6 +4,8 @@
 状态：修订版，取代 `docs/skill-to-webapp-plan-2026-11-22.md`
 原则：所有数字来自当前仓库实测；技术选型只看收益、成本和风险，不做"新框架收集"。
 
+> 实施更新（2026-11-22）：运行时固定 **Python 3.13**，不是本文初稿写的 3.15。本机 3.15 + 项目内 venv 新建 SQLite 时 `CREATE TABLE` 静默不落盘，已用 3.13 外部解释器 + `.venv/Lib/site-packages` 验证可写；入口统一为 `scripts/python.ps1`。契约生成改用 **openapi-typescript 6.7.6 + openapi-fetch 0.17**，因为 `@hey-api/openapi-ts 0.99` 与 TypeScript 7 不兼容（`ts.SyntaxKind` undefined）。P4 的 React Hook Form / TanStack Router / Playwright 尚未全部接入。
+
 ---
 
 ## 0. 直接回答
@@ -375,6 +377,8 @@ Pydantic response_model
 
 ### P4 API 契约与前端（3 周，契约生成可与 P3 后半并行）
 
+**实施状态（2026-11-22）**：96 paths 已导出，所有 JSON 路由都有非空 response schema；核心域模型已命名（drama/hub/task/settings/health/auth/paid/prompt/style/dictionary）。`client.ts` 尚未删除、TanStack Router / RHF / Playwright 尚未接入，见 `docs/test-baseline.md` §5。
+
 1. UI 实际调用的约 70 个路由补 `response_model`；生成 `openapi.json`；Hey API 生成 types/sdk/hooks/Zod；删手写 `client.ts` 90 方法。其余 32 个管理/内部路由在 P5 补完；P5 删除桌面端点后按保留路由计 100%。
 2. TanStack Router 接管 `/p/{id}/...`；旧 `view=` URL 302 到新路由（用临时重定向，避免浏览器永久缓存）。
 3. 前端拆分：`NovelFlowPage.tsx` 3,314 行、`novelFlow.ts` 3,672 行按阶段拆；Zustand 只管 UI 状态。
@@ -384,6 +388,8 @@ Pydantic response_model
 **验收**：刷新任意集页面直达；90 个手写客户端方法归零；OpenAPI 生成代码可编译；两个项目并行不串台。
 
 ### P5 上线与安全（1.5-2 周）
+
+**实施状态（2026-11-22）**：认证、路径约束、密钥脱敏、上传上限、Docker/Compose/Caddy 文件已落地；本机 Docker 引擎无法启动，容器未实构建；Playwright 未接入。登录默认关闭，启用时用 `scripts/set_auth_password.py --enable` 写正式 hash。
 
 | 项 | 目标 |
 |---|---|

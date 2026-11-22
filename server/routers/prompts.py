@@ -9,6 +9,7 @@ import copy
 import time
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query
+from server.api_contract import contract_router
 from pydantic import BaseModel, Field
 
 from server.core.prompt_registry import (
@@ -17,11 +18,19 @@ from server.core.prompt_registry import (
     render_template,
 )
 from server.core.provider_router import ProviderRouter
+from server.schemas import (
+    DictionaryDetailResponse,
+    DictionaryListResponse,
+    PromptDetailResponse,
+    PromptListResponse,
+    StyleDetailResponse,
+    StylesResponse,
+)
 from server.state import get_active_project_dir, get_workspace_root
 
 _ROOT = get_workspace_root()
 
-router = APIRouter(tags=["Prompts & Dictionaries"])
+router = contract_router(tags=["Prompts & Dictionaries"])
 
 
 class SavePromptRequest(BaseModel):
@@ -79,7 +88,7 @@ def _resolve_project_dir(provided: Optional[str] = None) -> str:
     return provided or get_active_project_dir()
 
 
-@router.get("/api/prompts")
+@router.get("/api/prompts", response_model=PromptListResponse)
 async def list_prompts_and_dictionaries(
     project_dir: Optional[str] = Query(None, description="指定剧目目录，缺省读活跃剧目"),
 ):
@@ -101,7 +110,7 @@ async def list_prompts_and_dictionaries(
 # 画风卡与视觉风格中枢路由 (/api/styles)
 # =====================================================================
 
-@router.get("/api/styles")
+@router.get("/api/styles", response_model=StylesResponse)
 async def list_styles_endpoint(
     project_dir: Optional[str] = Query(None),
 ):
@@ -132,7 +141,7 @@ async def test_run_style_endpoint(req: TestRunStyleRequest):
         return {"ok": False, "error": str(e)}
 
 
-@router.get("/api/styles/{card_code}")
+@router.get("/api/styles/{card_code}", response_model=StyleDetailResponse)
 async def get_style_detail_endpoint(
     card_code: str,
     group_code: Optional[str] = Query(None),
@@ -146,8 +155,8 @@ async def get_style_detail_endpoint(
     return {"ok": True, "style": style_info, "project_dir": p_dir}
 
 
-@router.put("/api/styles/{card_code}")
-@router.post("/api/styles/{card_code}")
+@router.put("/api/styles/{card_code}", response_model=StyleDetailResponse)
+@router.post("/api/styles/{card_code}", response_model=StyleDetailResponse)
 async def update_style_override_endpoint(
     card_code: str,
     req: SaveStyleOverrideRequest,
@@ -168,7 +177,7 @@ async def update_style_override_endpoint(
     return {"ok": True, "style": updated, "project_dir": p_dir}
 
 
-@router.post("/api/styles/{card_code}/reset")
+@router.post("/api/styles/{card_code}/reset", response_model=StyleDetailResponse)
 async def reset_style_override_endpoint(
     card_code: str,
     req: Optional[ResetStyleOverrideRequest] = None,
@@ -797,7 +806,7 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
     }
 
 
-@router.get("/api/prompts/{prompt_id}")
+@router.get("/api/prompts/{prompt_id}", response_model=PromptDetailResponse)
 async def get_prompt_detail(
     prompt_id: str,
     project_dir: Optional[str] = Query(None),
@@ -810,8 +819,8 @@ async def get_prompt_detail(
     return {"ok": True, "prompt": item, "project_dir": p_dir}
 
 
-@router.put("/api/prompts/{prompt_id}")
-@router.post("/api/prompts/{prompt_id}")
+@router.put("/api/prompts/{prompt_id}", response_model=PromptDetailResponse)
+@router.post("/api/prompts/{prompt_id}", response_model=PromptDetailResponse)
 async def update_prompt_override(
     prompt_id: str,
     req: SavePromptRequest,
@@ -832,7 +841,7 @@ async def update_prompt_override(
     return {"ok": True, "prompt": updated, "project_dir": p_dir}
 
 
-@router.post("/api/prompts/{prompt_id}/reset")
+@router.post("/api/prompts/{prompt_id}/reset", response_model=PromptDetailResponse)
 async def reset_prompt_override(
     prompt_id: str,
     req: Optional[ResetPromptRequest] = None,
@@ -844,7 +853,7 @@ async def reset_prompt_override(
     return {"ok": True, "prompt": res, "project_dir": p_dir}
 
 
-@router.get("/api/dictionaries")
+@router.get("/api/dictionaries", response_model=DictionaryListResponse)
 async def list_dictionaries(
     project_dir: Optional[str] = Query(None),
 ):
@@ -854,7 +863,7 @@ async def list_dictionaries(
     return {"ok": True, "dictionaries": dicts, "project_dir": p_dir}
 
 
-@router.get("/api/dictionaries/{dict_id}")
+@router.get("/api/dictionaries/{dict_id}", response_model=DictionaryDetailResponse)
 async def get_dictionary_detail(
     dict_id: str,
     project_dir: Optional[str] = Query(None),
@@ -867,8 +876,8 @@ async def get_dictionary_detail(
     return {"ok": True, "dictionary": d, "project_dir": p_dir}
 
 
-@router.put("/api/dictionaries/{dict_id}")
-@router.post("/api/dictionaries/{dict_id}")
+@router.put("/api/dictionaries/{dict_id}", response_model=DictionaryDetailResponse)
+@router.post("/api/dictionaries/{dict_id}", response_model=DictionaryDetailResponse)
 async def update_dictionary_override(
     dict_id: str,
     req: SaveDictionaryRequest,
@@ -888,7 +897,7 @@ async def update_dictionary_override(
     return {"ok": True, "dictionary": updated, "project_dir": p_dir}
 
 
-@router.post("/api/dictionaries/{dict_id}/reset")
+@router.post("/api/dictionaries/{dict_id}/reset", response_model=DictionaryDetailResponse)
 async def reset_dictionary_override(
     dict_id: str,
     req: Optional[ResetDictionaryRequest] = None,

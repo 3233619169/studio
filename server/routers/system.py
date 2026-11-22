@@ -1,38 +1,36 @@
 # -*- coding: utf-8 -*-
-"""server/routers/system.py — 系统健康探针、服务设置与任务审计路由。"""
+"""server/routers/system.py — health, settings, pricing preview, and task cancel."""
 
 from __future__ import annotations
 
-import argparse
-import json
 import os
-import subprocess
 import sys
-import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
+
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
+from server.api_contract import contract_router
+from pydantic import BaseModel
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if os.path.join(_ROOT, "scripts") not in sys.path:
     sys.path.insert(0, os.path.join(_ROOT, "scripts"))
 
 try:
+    import confirm_gate
     import pipeline_spec
 except ImportError:
+    confirm_gate = None
     pipeline_spec = None
 
-from server.config import StudioConfig, load_config, save_config
+from server.config import load_config, save_config
+from server.core.pricing import quote
 from server.core.provider_router import ProviderRouter
 from server.core.task_manager import task_manager
+from server.schemas import OkResponse, PaidPreview, PipelineRunsResponse, SettingsResponse
 from server.state import get_active_project_dir, get_workspace_root
 
-router = APIRouter(tags=["System"])
-
-# 热重启唯一真源：替换进程经 scripts/studio_server.py 拉起
-_RESTART_SCRIPT = os.path.join(_ROOT, "scripts", "studio_server.py")
-_restart_pending = False
+router = contract_router(tags=["System"])
 
 
 class TestLLMRequest(BaseModel):
@@ -48,14 +46,9 @@ class CancelLLMRequest(BaseModel):
     reason: Optional[str] = None
 
 
-@router.get("/api/pipeline/runs")
+@router.get("/api/pipeline/runs", response_model=PipelineRunsResponse)
 async def get_pipeline_runs(limit: int = Query(1)):
-    """健康监测端点 (由 start_studio.ps1 持续轮询)。"""
-    return {
-        "ok": True,
-        "runs": [],
-        "count": 0,
-    }
+    return {"ok": True, "runs": [], "count": 0}
 
 
 @router.get("/api/pipeline/manifest")
@@ -70,120 +63,44 @@ async def get_pipeline_manifest(
             return pipeline_spec.manifest(target_dir, ep, chapter)
         except Exception:
             pass
-
-    return {
-        "ok": True,
-        "stages": [],
-        "locks": {},
-        "project": target_dir,
-    }
+    return {"ok": True, "stages": [], "locks": {}, "project": target_dir}
 
 
-@router.get("/api/config/get-settings")
-async def get_settings():
-    ws = get_workspace_root()
-    cfg = load_config(ws)
-    return cfg.model_dump()
+@router.get("/api/config/get-settings", response_model=SettingsResponse)
+async def read_settings(project: Optional[str] = Query(None)):
+    cfg = load_config(get_active_project_dir(project))
+    data = cfg.model_dump()
+    has_text = bool(data.pop("api_key", ""))
+    has_image = bool(data.pop("image_api_key", ""))
+    data["api_key_set"] = has_text
+    data["image_api_key_set"] = has_image
+    data["has_api_key"] = has_text
+    data["has_image_api_key"] = has_image
+    return {"ok": True, "config": data, **data}
 
 
-@router.post("/api/config/save-settings")
-async def save_settings(payload: Dict[str, Any]):
-    ws = get_workspace_root()
-    ok = save_config(payload, ws)
-    return {"ok": ok, "message": "配置已成功保存"}
+@router.post("/api/config/save-settings", response_model=OkResponse)
+async def write_settings(payload: Dict[str, Any], project: Optional[str] = Query(None)):
+    try:
+        save_config(payload, get_active_project_dir(project))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"配置校验失败: {exc}") from exc
+    return {"ok": True, "message": "配置已成功保存"}
 
 
 @router.post("/api/config/test-llm")
 async def test_llm_connection(req: TestLLMRequest):
-    router_inst = ProviderRouter()
-    res = await router_inst.test_llm(
+    return await ProviderRouter().test_llm(
         provider=req.provider or "custom",
         api_key=req.api_key,
         api_base=req.base_url,
         model=req.model,
     )
-    return res
-
-
-@router.get("/api/system/health")
-async def get_system_health():
-    return {
-        "ok": True,
-        "restarting": False,
-        "pid": os.getpid(),
-        "instance_id": f"studio-{os.getpid()}",
-    }
-
-
-def replacement_command(argv: List[str]) -> List[str]:
-    """拼替换进程的启动命令（C-RESTART-SERVER@1）。
-
-    经 studio_server.py 启动 → 参数原样继承并追加 --wait-free-port；
-    其他入口（如 uvicorn 直起 server:app）→ 退回默认参数重建，
-    端口从 argv 里能认出的 --port 继承，认不出就回 8088。
-    """
-    entry = os.path.realpath(argv[0]) if argv else ""
-    if entry == os.path.realpath(_RESTART_SCRIPT):
-        return [sys.executable, _RESTART_SCRIPT, *argv[1:], "--wait-free-port"]
-
-    port = 8088
-    try:
-        port = int(argv[argv.index("--port") + 1])
-    except (ValueError, IndexError):
-        pass
-    return [sys.executable, _RESTART_SCRIPT, "--project", _ROOT, "--port", str(port),
-            "--wait-free-port"]
-
-
-@router.post("/api/system/restart")
-async def restart_system():
-    """真重启：先拉起带 --wait-free-port 的替换进程（它等旧进程让出端口再 bind），
-    本进程把应答送出门后硬退。前端按 instance_id 变化判定恢复（C-RESTART-LIB@1），
-    轮询窗口期连接拒绝属预期。纯接力争握窗口 ≤3s，远小于前端 30s 上限。
-    注意：本端点不可在 pytest 里直调——os._exit 会带走测试进程。
-    """
-    global _restart_pending
-    if _restart_pending:
-        raise HTTPException(status_code=409, detail="重启已在进行中")
-
-    cmd = replacement_command(sys.argv)
-    tmp_dir = os.path.join(_ROOT, ".tmp")
-    os.makedirs(tmp_dir, exist_ok=True)
-    stdout_path = os.path.join(tmp_dir, "studio.log")
-    stderr_path = os.path.join(tmp_dir, "studio.err.log")
-    popen_kwargs: Dict[str, Any] = {"cwd": _ROOT}
-    if os.name == "nt":
-        popen_kwargs["creationflags"] = (
-            subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-        )
-    else:
-        popen_kwargs["start_new_session"] = True
-
-    try:
-        with open(stdout_path, "ab") as out, open(stderr_path, "ab") as err:
-            subprocess.Popen(cmd, stdout=out, stderr=err, stdin=subprocess.DEVNULL,
-                             **popen_kwargs)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"拉起替换进程失败: {e}")
-
-    _restart_pending = True
-    threading.Timer(0.8, os._exit, args=(0,)).start()
-
-    return {
-        "ok": True,
-        "restarting": True,
-        "instance_id": f"studio-{os.getpid()}",
-        "message": "替换进程已拉起，服务即将重启",
-    }
-
-
 
 
 @router.post("/api/llm/cancel")
 async def cancel_llm_request(req: CancelLLMRequest):
-    cancelled = False
-    if req.request_id:
-        cancelled = task_manager.cancel(req.request_id)
+    cancelled = task_manager.cancel(req.request_id) if req.request_id else False
     return {
         "ok": True,
         "accepted": True,
@@ -194,14 +111,63 @@ async def cancel_llm_request(req: CancelLLMRequest):
     }
 
 
-@router.post("/api/paid/preview")
-async def preview_paid_action(payload: Dict[str, Any]):
-    """单用户本地工坊：完全免费确认，免除外部复杂计费阻断。"""
+def _clean_params(payload: Dict[str, Any]) -> Dict[str, Any]:
+    if isinstance(payload.get("params"), dict):
+        return dict(payload["params"])
     return {
-        "ok": True,
-        "action": payload.get("action", "unknown"),
-        "free": True,
-        "cost": 0,
-        "token": "free-desktop-token",
-        "message": "本地单用户模式：无需扣费，直接放行",
+        key: value
+        for key, value in payload.items()
+        if key not in {"action", "project", "drama", "items", "batch"}
     }
+
+
+def _preview_one(action: str, params: Dict[str, Any], project: str) -> Dict[str, Any]:
+    work_order, cost, problems = quote(action, params)
+    token = ""
+    expires_at = 0.0
+    if not problems and confirm_gate is not None:
+        record = confirm_gate.issue(project, action, params, work_order=work_order, cost=cost)
+        token = record["token"]
+        expires_at = record["expires_at"]
+    return {
+        "ok": not problems and bool(token),
+        "action": action,
+        "params": params,
+        "problems": problems,
+        "work_order": work_order,
+        "cost": cost,
+        "confirm_token": token,
+        "token_expires_at": expires_at,
+        "token_ttl_sec": confirm_gate.TTL_SECONDS if confirm_gate else 0,
+    }
+
+
+@router.post("/api/paid/preview", response_model=PaidPreview)
+async def preview_paid_action(payload: Dict[str, Any]):
+    action = str(payload.get("action") or "").strip()
+    project = get_active_project_dir(payload.get("project") or payload.get("drama"))
+    if not action:
+        raise HTTPException(status_code=400, detail="缺少 action")
+
+    items = payload.get("items")
+    if isinstance(items, list) and items:
+        previews = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            params = _clean_params({**payload, **item})
+            previews.append(_preview_one(action, params, project))
+        blocked = sum(1 for item in previews if not item["ok"])
+        return {
+            "ok": blocked == 0,
+            "action": action,
+            "batch": True,
+            "count": len(previews),
+            "blocked_count": blocked,
+            "previews": previews,
+            "drama": project,
+        }
+
+    params = _clean_params(payload)
+    result = _preview_one(action, params, project)
+    return {**result, "batch": False, "count": 1, "blocked_count": 0 if result["ok"] else 1, "drama": project}

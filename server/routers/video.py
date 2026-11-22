@@ -10,6 +10,7 @@ import shutil
 import time
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from server.api_contract import contract_router
 from pydantic import BaseModel, Field
 
 from server.core.provider_router import ProviderRouter
@@ -21,7 +22,7 @@ from server.core.storyboard_compiler import (
 )
 from server.state import get_active_project_dir
 
-router = APIRouter(tags=["Video"])
+router = contract_router(tags=["Video"])
 
 
 class VideoModelRequest(BaseModel):

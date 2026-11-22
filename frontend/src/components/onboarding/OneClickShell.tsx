@@ -5,7 +5,6 @@ import {
   FolderOpen,
   ListChecks,
   Moon,
-  RotateCw,
   Settings,
   Sparkles,
   Sun,
@@ -14,7 +13,6 @@ import { toast } from "sonner"
 
 import { api } from "@/api/client"
 import { isAbortError } from "@/api/http"
-import { RestartServiceDialog } from "@/components/common/RestartServiceDialog"
 import { TaskCenterModal } from "@/components/modals/TaskCenterModal"
 import { useTheme } from "@/components/theme-provider"
 import {
@@ -45,7 +43,6 @@ import { WorkbenchSidebar } from "@/components/onboarding/novel/WorkbenchSidebar
 import type { WorkbenchStats } from "@/components/onboarding/novel/WorkbenchSidebar"
 import { NovelFlowPage } from "@/components/onboarding/NovelFlowPage"
 import { PromptStudioPage } from "@/components/prompts/PromptStudioPage"
-import { useServiceRestart } from "@/hooks/useServiceRestart"
 import { usePolling } from "@/hooks/use-polling"
 import { projectKeyOf, taskBelongsToProject, taskStopRequestOf, taskViewTargetOf } from "@/lib/novelFlow"
 import type { DramaInfo, PipelineNumbers, StudioTask, StudioTaskListResponse, StyleModel } from "@/types"
@@ -109,7 +106,6 @@ export function OneClickShell({
   const clearNovelFocus = React.useCallback(() => setNovelFocus(null), [])
   /** 工作台的回列表回调：稳定引用，任务轮询重渲染外壳时不打破 NovelFlowPage 的 memo */
   const handleBackToPick = React.useCallback(() => onNavigate("pick"), [onNavigate])
-  const restart = useServiceRestart()
   const project = activeDrama?.path ?? ""
 
   /**
@@ -270,20 +266,6 @@ export function OneClickShell({
             </TooltipTrigger>
             <TooltipContent>设置</TooltipContent>
           </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="outline"
-                size="icon-sm"
-                disabled={restart.restarting}
-                onClick={restart.requestConfirm}
-                aria-label="重启服务"
-              >
-                <RotateCw className={restart.restarting ? "animate-spin" : undefined} />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{restart.restarting ? "正在重启…" : "重启服务"}</TooltipContent>
-          </Tooltip>
         </ButtonGroup>
 
         <Tooltip>
@@ -422,13 +404,6 @@ export function OneClickShell({
           ) : null}
         </div>
       </SidebarInset>
-
-      <RestartServiceDialog
-        open={restart.confirmOpen}
-        onOpenChange={restart.setConfirmOpen}
-        restarting={restart.restarting}
-        onConfirm={() => void restart.requestRestart()}
-      />
 
       <TaskCenterModal
         open={taskCenterOpen}

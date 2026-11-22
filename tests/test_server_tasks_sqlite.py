@@ -136,19 +136,10 @@ def test_task_manager_async_lifecycle(tmp_path, monkeypatch):
     async def _async_runner():
         tm = TaskManager()
 
-        async def sample_work(job_id: str, manager: TaskManager):
-            await manager.report_progress(job_id, 0.5, "进行中")
-            return {"output": "ok"}
-
-        job = tm.submit("sample_job", sample_work, project="demo")
-        job_id = job["id"]
-
-        # 等待异步任务跑完
-        for _ in range(50):
-            await asyncio.sleep(0.05)
-            current = get_job(job_id)
-            if current and current["status"] in ("done", "failed"):
-                break
+        async with tm.track_context("sample_job", "样例任务", project="demo") as ctx:
+            await ctx.report_progress(0.5, "进行中")
+            ctx.set_result({"output": "ok"})
+        job_id = ctx.job_id
 
         final_job = get_job(job_id)
         assert final_job["status"] == "done"

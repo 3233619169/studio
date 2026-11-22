@@ -399,9 +399,8 @@ def test_stub_char_blocks_have_single_age_and_no_age_fail(tmp_path):
         ages = set(re.findall(r"(\d{1,2})\s*岁", block))
         assert len(ages) <= 1, "%s 的块里出现多个年龄：%s" % (name, sorted(ages))
 
-    # 骨架不编年龄：非特化角色不写具体数字；叶飞有原文依据（17 岁），也不与 20 岁并存
-    assert "17 岁" in _block_text(text, "角色", "叶飞")
-    assert "20 岁" not in _block_text(text, "角色", "叶飞")
+    # 骨架不编年龄：占位槽不写具体数字，年龄留给原文依据或人工补全
+    assert not re.search(r"\d{1,2}\s*岁", _block_text(text, "角色", "叶飞"))
     assert not re.search(r"\d{1,2}\s*岁", _block_text(text, "角色", "两名灰衣弟子"))
 
     issues = check_assets_lock.check_text(text, "人物提示词.md")

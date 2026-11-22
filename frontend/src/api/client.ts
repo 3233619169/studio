@@ -1796,10 +1796,6 @@ export const api = {
     return write('/export/jianying', body)
   },
 
-  async openFolder(folderPath: string): Promise<{ ok: boolean; error?: string }> {
-    return write('/delivery/open-folder', { path: folderPath })
-  },
-
   /** 自动 ensure：严格预检通过且产物缺失/过期才免费编译；缺项时只返回下一步，不调用模型。 */
   async ensurePrompts(ep: number, dramaPath?: string, force = false): Promise<EnsurePromptsResponse> {
     return write<EnsurePromptsResponse>('/storyboard/ensure-prompts', { ep, project: dramaPath, force })
@@ -2071,16 +2067,7 @@ export const api = {
     return write<{ ok: boolean; removed?: number; message?: string }>('/tasks/clear')
   },
 
-  async restartStudio(): Promise<{ ok: boolean; restarting?: boolean; instance_id?: string; error?: string }> {
-    try {
-      return await write('/system/restart')
-    } catch (error) {
-      // 重启会自己掐断连接；服务给过原因时原样交回，让调用方分清「拒绝」与「已断」
-      return rejectionBody(error, { ok: false, error: error instanceof Error ? error.message : '重启请求失败' })
-    }
-  },
-
-  async getSystemHealth(): Promise<{ ok: boolean; restarting?: boolean; instance_id?: string; pid?: number }> {
+  async getSystemHealth(): Promise<{ ok: boolean; auth_enabled?: boolean }> {
     return requestJson(`${API_BASE}/system/health`, { cache: 'no-store' }, { timeoutMs: 1500 })
   },
 

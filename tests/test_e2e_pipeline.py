@@ -54,7 +54,7 @@ def test_e2e_full_stack_pipeline(tmp_path, monkeypatch):
     assert tasks_init_resp.status_code == 200
     assert tasks_init_resp.json().get("total") == 0
 
-    # 5. 触发视频生成异步任务
+    # 5. 未接线的视频直出接口必须 fail-fast，不产生幽灵任务
     gen_payload = {
         "project": "e2e_test_drama",
         "ep": 1,
@@ -66,74 +66,76 @@ def test_e2e_full_stack_pipeline(tmp_path, monkeypatch):
     gen_resp = client.post("/api/audio-video/generate-segment-video", json=gen_payload)
     assert gen_resp.status_code == 200
     gen_data = gen_resp.json()
-    assert gen_data.get("ok") is True
-    assert "job_id" in gen_data
-    job_id = gen_data["job_id"]
+    assert gen_data.get("ok") is False
+    assert "未接线" in gen_data.get("error", "")
+    assert "job_id" not in gen_data
+    assert list_jobs(db_path=test_db)[1] == 0
 
-    # 6. 验证 SQLite WAL 任务已被原子写入并可通过 API 查询
-    task_detail_resp = client.get(f"/api/tasks/{job_id}")
-    assert task_detail_resp.status_code == 200
-    job_info = task_detail_resp.json()["job"]
-    assert job_info["id"] == job_id
-    assert job_info["type"] == "video_gen"
-    assert job_info["status"] in ("queued", "running", "done")
+    # 6. 持久任务入队：API 只写台账，由独立 worker 执行
+    enqueue_resp = client.post(
+        "/api/tasks/enqueue",
+        json={
+            "handler": "system.echo",
+            "payload": {"value": "e2e"},
+            "project": "e2e_test_drama",
+            "message": "端到端回显",
+        },
+    )
+    assert enqueue_resp.status_code == 200
+    enqueued = enqueue_resp.json()
+    assert enqueued["ok"] is True
+    job_id = enqueued["job"]["id"]
+    assert enqueued["job"]["status"] == "queued"
 
-    # 7. 轮询等待后台任务完成（模拟 TanStack Query 的自动轮询机制）
-    max_wait = 15  # 最长等 15 次，共 1.5s
-    completed = False
-    for _ in range(max_wait):
-        time.sleep(0.1)
-        poll_resp = client.get(f"/api/tasks/{job_id}")
-        assert poll_resp.status_code == 200
-        cur_job = poll_resp.json()["job"]
-        if cur_job["status"] == "done":
-            completed = True
-            assert cur_job["progress"] == 1.0
-            assert "result" in cur_job
-            assert "video_url" in cur_job["result"]
-            break
-        elif cur_job["status"] == "failed":
-            pytest.fail(f"任务执行失败: {cur_job.get('error')}")
+    # 7. worker 领取并执行，任务从 queued 走向 done
+    from server.worker import run_once
 
-    assert completed is True, "异步任务在超时时间内未完成"
+    assert asyncio.run(run_once("e2e-worker", db_path=test_db)) is True
+    cur_job = get_job(job_id, db_path=test_db)
+    assert cur_job["status"] == "done"
+    assert cur_job["progress"] == 1.0
+    assert cur_job["result"]["echo"] == "e2e"
 
     # 8. 验证任务列表筛选能力
-    filter_resp = client.get("/api/tasks?type=video_gen&status=done")
+    filter_resp = client.get("/api/tasks?type=system.echo&status=done")
     assert filter_resp.status_code == 200
     filter_data = filter_resp.json()
     assert filter_data["total"] >= 1
     assert filter_data["items"][0]["id"] == job_id
 
-    # 9. 验证任务取消能力
-    # 创建一个长任务然后取消它
-    async def long_running_task(jid: str, tm):
-        for i in range(100):
-            if tm.is_cancelled(jid):
-                break
-            await tm.report_progress(jid, i / 100.0, f"正在生成步骤 {i}")
-            await asyncio.sleep(0.05)
-        return {"cancelled_early": True}
-
+    # 9. 验证请求内任务取消能力
     async def _run_cancel_test():
-        c_job = task_manager.submit(
-            job_type="long_task",
-            task_func=long_running_task,
-            project="e2e_test_drama",
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def tracked_work():
+            async with task_manager.track_context(
+                job_type="long_task",
+                title="取消测试",
+                project="e2e_test_drama",
+            ) as ctx:
+                started.set()
+                try:
+                    await asyncio.sleep(30)
+                except asyncio.CancelledError:
+                    cancelled.set()
+                    raise
+
+        task = asyncio.create_task(tracked_work())
+        await started.wait()
+        c_id = next(
+            job["id"] for job in list_jobs(db_path=test_db)[0] if job["type"] == "long_task"
         )
-        c_id = c_job["id"]
-        # 请求取消
         cancel_resp = client.post(f"/api/tasks/{c_id}/cancel")
         assert cancel_resp.status_code == 200
         assert cancel_resp.json().get("ok") is True
 
-        # 等待状态更新为 cancelled
-        for _ in range(30):
-            await asyncio.sleep(0.05)
-            j = get_job(c_id)
-            if j and j["status"] == "cancelled":
-                break
-        final_j = get_job(c_id)
-        assert final_j["status"] == "cancelled"
+        try:
+            await asyncio.wait_for(task, timeout=5)
+        except asyncio.CancelledError:
+            pass
+        assert cancelled.is_set()
+        assert get_job(c_id, db_path=test_db)["status"] == "cancelled"
 
     asyncio.run(_run_cancel_test())
 

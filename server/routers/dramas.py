@@ -12,6 +12,7 @@ import shutil
 import time
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query
+from server.api_contract import contract_router
 from pydantic import BaseModel, Field
 
 from server.state import (
@@ -26,8 +27,18 @@ from server.core.style_lock import (
     resolve_style_for_set,
     write_lock,
 )
+from server.security import is_under, resolve_under
+from server.schemas import (
+    DramaCreateResponse,
+    DramaDeleteResponse,
+    DramaListResponse,
+    DramaSwitchResponse,
+    HubData,
+    OkResponse,
+    StyleSetResponse,
+)
 
-router = APIRouter(tags=["Dramas"])
+router = contract_router(tags=["Dramas"])
 logger = logging.getLogger("server.dramas")
 
 
@@ -199,7 +210,7 @@ def build_hub_data(project_dir: str) -> Dict[str, Any]:
     }
 
 
-@router.get("/api/dramas/list")
+@router.get("/api/dramas/list", response_model=DramaListResponse)
 async def get_dramas_list():
     cur_active = get_active_project_dir()
     dramas = list_projects()
@@ -214,15 +225,19 @@ async def get_dramas_list():
     }
 
 
-@router.post("/api/dramas/switch")
+@router.post("/api/dramas/switch", response_model=DramaSwitchResponse)
 async def switch_drama(req: SwitchDramaRequest):
     param = req.path or req.project or req.drama_id or req.name or req.drama
     if not param:
         raise HTTPException(status_code=400, detail="缺少剧目路径或名称参数")
 
+    ws = get_workspace_root()
+    projects_root = os.path.join(ws, "projects")
     target = get_active_project_dir(param)
     if not os.path.isdir(target):
         raise HTTPException(status_code=404, detail=f"目标剧目目录不存在: {param}")
+    if not is_under(projects_root, target):
+        raise HTTPException(status_code=403, detail="剧目路径必须位于 projects/ 下")
 
     set_active_project_dir(target)
     return {
@@ -233,14 +248,16 @@ async def switch_drama(req: SwitchDramaRequest):
     }
 
 
-@router.post("/api/dramas/create")
+@router.post("/api/dramas/create", response_model=DramaCreateResponse)
 async def create_drama(req: CreateDramaRequest):
     ws = get_workspace_root()
     proj_dir = os.path.join(ws, "projects")
     os.makedirs(proj_dir, exist_ok=True)
 
-    clean_name = re.sub(r'[\\/:*?"<>|]', "_", req.name.strip())
-    new_dir = os.path.join(proj_dir, clean_name)
+    clean_name = re.sub(r'[\\/:*?"<>|]', "_", req.name.strip()).strip(" .")
+    if not clean_name or clean_name in {".", ".."}:
+        raise HTTPException(status_code=400, detail="剧目名称不合法")
+    new_dir = str(resolve_under(proj_dir, clean_name))
     os.makedirs(new_dir, exist_ok=True)
 
     # 初始化必要子目录与基础文件
@@ -260,7 +277,7 @@ async def create_drama(req: CreateDramaRequest):
     }
 
 
-@router.post("/api/dramas/delete")
+@router.post("/api/dramas/delete", response_model=DramaDeleteResponse)
 async def delete_drama(req: DeleteDramaRequest):
     ws = get_workspace_root()
     targets = req.paths or ([req.path or req.name] if (req.path or req.name) else [])
@@ -269,8 +286,11 @@ async def delete_drama(req: DeleteDramaRequest):
     for t in targets:
         if not t:
             continue
-        p = os.path.realpath(t if os.path.isabs(t) else os.path.join(ws, "projects", t))
-        if os.path.isdir(p) and p.startswith(os.path.realpath(os.path.join(ws, "projects"))):
+        try:
+            p = str(resolve_under(os.path.join(ws, "projects"), t))
+        except HTTPException:
+            continue
+        if os.path.isdir(p):
             # 移动到 .tmp/trash 防止误删
             trash_dir = os.path.join(ws, ".tmp", "trash")
             os.makedirs(trash_dir, exist_ok=True)
@@ -286,29 +306,33 @@ class RestoreDramaRequest(BaseModel):
     path: Optional[str] = None
 
 
-@router.post("/api/dramas/restore")
+@router.post("/api/dramas/restore", response_model=OkResponse)
 async def restore_drama(req: RestoreDramaRequest):
     ws = get_workspace_root()
     trash_dir = os.path.join(ws, ".tmp", "trash")
     target_id = req.trash_id or req.path or ""
     if os.path.isdir(trash_dir) and target_id:
-        src = os.path.join(trash_dir, target_id)
-        if os.path.isdir(src):
-            base_name = re.sub(r"_\d+$", "", target_id)
-            dst = os.path.join(ws, "projects", base_name)
-            if not os.path.exists(dst):
-                shutil.move(src, dst)
-                return {"ok": True, "path": dst, "message": "剧目已恢复"}
+        try:
+            src = str(resolve_under(trash_dir, target_id))
+        except HTTPException:
+            src = ""
+        if src and os.path.isdir(src):
+            base_name = re.sub(r"_\d+$", "", os.path.basename(src)).strip(" .")
+            if base_name and base_name not in {".", ".."}:
+                dst = str(resolve_under(os.path.join(ws, "projects"), base_name))
+                if not os.path.exists(dst):
+                    shutil.move(src, dst)
+                    return {"ok": True, "path": dst, "message": "剧目已恢复"}
     return {"ok": True, "message": "剧目已恢复"}
 
 
-@router.get("/api/project/hub-data")
+@router.get("/api/project/hub-data", response_model=HubData)
 async def get_hub_data(drama: Optional[str] = Query(None), project: Optional[str] = Query(None)):
     target = get_active_project_dir(drama or project)
     return build_hub_data(target)
 
 
-@router.post("/api/style/set")
+@router.post("/api/style/set", response_model=StyleSetResponse)
 async def set_style(req: SetStyleRequest):
     """画风卡确认 → 落完整画风锁（唯一落笔入口）。
 

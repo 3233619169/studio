@@ -10,6 +10,7 @@ import sys
 import time
 from typing import Any, AsyncGenerator, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query, Request
+from server.api_contract import contract_router
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -23,7 +24,7 @@ from server.core.style_lock import EMPTY_LOCK_TEXT, LOCK_FILE
 from server.core.task_manager import task_manager
 from server.state import get_active_project_dir
 
-router = APIRouter(tags=["Script"])
+router = contract_router(tags=["Script"])
 
 
 class SaveScriptRequest(BaseModel):
@@ -256,7 +257,7 @@ async def post_script_pipeline(req: ScriptPipelineRequest):
     return {"ok": True, "ep": req.ep, "action": req.action}
 
 
-@router.post("/api/drama/initialize/stream")
+@router.post("/api/drama/initialize/stream", response_class=StreamingResponse)
 async def initialize_drama_stream(req: Dict[str, Any]):
     """核心：流式生成短剧剧本 (SSE 协议对齐前端 contract)。"""
     drama_name = req.get("dramaPath") or req.get("project") or req.get("name") or req.get("drama")
@@ -374,7 +375,7 @@ async def initialize_drama_stream(req: Dict[str, Any]):
     )
 
 
-@router.post("/api/script/refine/stream")
+@router.post("/api/script/refine/stream", response_class=StreamingResponse)
 async def refine_script_stream(req: Dict[str, Any]):
     """流式精修剧本。"""
     drama_name = req.get("project") or req.get("drama") or req.get("name")

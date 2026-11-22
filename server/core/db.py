@@ -1,29 +1,36 @@
 # -*- coding: utf-8 -*-
-"""server/core/db.py — 基于 SQLite WAL 模式的统一任务与状态持久化引擎。
+"""Job ledger repository backed by SQLAlchemy 2.
 
-提供零外部依赖、强 ACID 保证的轻量级任务数据库：
-- WAL (Write-Ahead Logging) 模式保障高并发读写与崩溃恢复
-- 统一持久化 jobs 与 job_events 表结构
-- 支持原子更新、事件流水记录、按幂等键去重
+This module replaces the former hand-written ``sqlite3`` layer.  The public
+function names and returned dictionaries are kept stable so routers and the
+in-process task manager can migrate incrementally.  New code should prefer the
+async session factory in :mod:`server.db.session`; this repository uses the
+synchronous engine because the legacy task manager calls it from worker
+threads.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
-from typing import Any, Dict, Generator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from sqlalchemy import delete, func, inspect, literal, or_, select, text, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from server.db.models import Base, Job, JobEvent
+from server.db.session import create_all, get_session_factory, get_sync_engine
 from server.state import get_workspace_root
 
 _DEFAULT_DB_REL_PATH = os.path.join(".studio", "studio.db")
 
 
 def get_default_db_path() -> str:
-    """获取全局数据库绝对路径，自动确保父级目录存在。"""
+    """Return the global database path, creating its parent directory."""
     ws = get_workspace_root()
     db_path = os.path.join(ws, _DEFAULT_DB_REL_PATH)
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
@@ -31,70 +38,108 @@ def get_default_db_path() -> str:
 
 
 @contextmanager
-def get_db(db_path: Optional[str] = None) -> Generator[sqlite3.Connection, None, None]:
-    """获取配置好 WAL 模式与行映射的 SQLite 连接上下文管理器。"""
-    path = db_path or get_default_db_path()
-    conn = sqlite3.connect(path, timeout=10.0)
-    conn.row_factory = sqlite3.Row
-    # 强制启用 WAL 模式与安全并发配置
-    conn.execute("PRAGMA journal_mode = WAL;")
-    conn.execute("PRAGMA busy_timeout = 5000;")
-    conn.execute("PRAGMA synchronous = NORMAL;")
-    conn.execute("PRAGMA foreign_keys = ON;")
+def get_db(db_path: Optional[str] = None) -> Iterator[Session]:
+    """Yield a SQLAlchemy session (compatibility shim for legacy callers)."""
+    factory = get_session_factory(db_path or get_default_db_path())
+    session = factory()
     try:
-        yield conn
-        conn.commit()
+        yield session
+        session.commit()
     except Exception:
-        conn.rollback()
+        session.rollback()
         raise
     finally:
-        conn.close()
+        session.close()
+
+
+_LEASE_COLUMNS = {
+    "lease_owner": "VARCHAR",
+    "lease_expires_at": "FLOAT",
+    "attempts": "INTEGER NOT NULL DEFAULT 0",
+    "cancel_requested": "BOOLEAN NOT NULL DEFAULT 0",
+}
 
 
 def init_db(db_path: Optional[str] = None) -> None:
-    """初始化数据库表结构与索引（幂等执行）。"""
-    with get_db(db_path) as conn:
-        conn.executescript("""
-        CREATE TABLE IF NOT EXISTS jobs (
-            id TEXT PRIMARY KEY,
-            type TEXT NOT NULL,
-            project TEXT,
-            ep INTEGER,
-            segment_id INTEGER,
-            status TEXT NOT NULL DEFAULT 'queued',
-            progress REAL NOT NULL DEFAULT 0.0,
-            message TEXT DEFAULT '',
-            idempotency_key TEXT UNIQUE,
-            payload TEXT,
-            result TEXT,
-            error TEXT,
-            created_at REAL NOT NULL,
-            updated_at REAL NOT NULL
-        );
+    """Create tables and self-heal a pre-lease database.
 
-        CREATE INDEX IF NOT EXISTS idx_jobs_project_status ON jobs(project, status);
-        CREATE INDEX IF NOT EXISTS idx_jobs_type_status ON jobs(type, status);
-        CREATE INDEX IF NOT EXISTS idx_jobs_ep ON jobs(project, ep);
-        CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs(created_at DESC);
+    Production upgrades should use ``alembic upgrade head``; this helper keeps
+    an existing single-user database usable when the app starts before the
+    migration is run.  It only adds the additive lease columns, never drops.
+    """
+    path = db_path or get_default_db_path()
+    create_all(path)
+    engine = get_sync_engine(path)
+    inspector = inspect(engine)
+    if not inspector.has_table("jobs"):
+        return
+    existing = {column["name"] for column in inspector.get_columns("jobs")}
+    missing = [name for name in _LEASE_COLUMNS if name not in existing]
+    if not missing:
+        return
+    with engine.begin() as connection:
+        for name in missing:
+            definition = _LEASE_COLUMNS[name]
+            connection.execute(text(f"ALTER TABLE jobs ADD COLUMN {name} {definition}"))
+        indexes = {index["name"] for index in inspector.get_indexes("jobs")}
+        if "idx_jobs_lease" not in indexes:
+            connection.execute(
+                text("CREATE INDEX IF NOT EXISTS idx_jobs_lease ON jobs (status, lease_expires_at)")
+            )
 
-        CREATE TABLE IF NOT EXISTS job_events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
-            event_type TEXT NOT NULL,
-            message TEXT,
-            data TEXT,
-            created_at REAL NOT NULL
-        );
 
-        CREATE INDEX IF NOT EXISTS idx_job_events_job_id ON job_events(job_id, id ASC);
-        """)
+def _json_dump(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _json_load(value: Any) -> Any:
+    if not value:
+        return value
+    if isinstance(value, (dict, list)):
+        return value
+    try:
+        return json.loads(value)
+    except Exception:
+        return value
+
+
+def _as_dict(job: Job) -> Dict[str, Any]:
+    data = {column.name: getattr(job, column.name) for column in job.__table__.columns}
+    data["payload"] = _json_load(data.get("payload"))
+    data["result"] = _json_load(data.get("result"))
+    return data
+
+
+def _event_as_dict(event: JobEvent) -> Dict[str, Any]:
+    data = {column.name: getattr(event, column.name) for column in event.__table__.columns}
+    data["data"] = _json_load(data.get("data"))
+    return data
+
+
+def _add_event(
+    session: Session,
+    job_id: str,
+    event_type: str,
+    message: Optional[str],
+    data: Optional[Dict[str, Any]],
+    created_at: Optional[float] = None,
+) -> None:
+    session.add(
+        JobEvent(
+            job_id=job_id,
+            event_type=event_type,
+            message=message or "",
+            data=_json_dump(data or {}),
+            created_at=created_at if created_at is not None else time.time(),
+        )
+    )
 
 
 def generate_job_id(prefix: str = "job") -> str:
-    """生成带前缀的唯一任务 ID。"""
     ts = int(time.time() * 1000)
-    rand_hex = uuid.uuid4().hex[:8]
-    return f"{prefix}_{ts}_{rand_hex}"
+    return f"{prefix}_{ts}_{uuid.uuid4().hex[:8]}"
 
 
 def create_job(
@@ -107,40 +152,48 @@ def create_job(
     message: str = "任务已入队",
     db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """创建新任务，若指定幂等键且已存在则返回已有记录。"""
     init_db(db_path)
     now = time.time()
+    factory = get_session_factory(db_path or get_default_db_path())
 
-    with get_db(db_path) as conn:
+    if idempotency_key:
+        with factory() as session:
+            existing = session.scalar(select(Job).where(Job.idempotency_key == idempotency_key))
+            if existing:
+                return _as_dict(existing)
+
+    job_id = generate_job_id(job_type)
+    try:
+        with factory() as session, session.begin():
+            job = Job(
+                id=job_id,
+                type=job_type,
+                project=project,
+                ep=ep,
+                segment_id=segment_id,
+                status="queued",
+                progress=0.0,
+                message=message,
+                idempotency_key=idempotency_key,
+                payload=_json_dump(payload or {}),
+                created_at=now,
+                updated_at=now,
+                attempts=0,
+                cancel_requested=False,
+            )
+            session.add(job)
+            _add_event(session, job_id, "status", message, {"status": "queued"}, now)
+        with factory() as session:
+            created = session.get(Job, job_id)
+            return _as_dict(created) if created else {}
+    except IntegrityError:
+        # Race on the idempotency key: return the winner's row.
         if idempotency_key:
-            row = conn.execute(
-                "SELECT * FROM jobs WHERE idempotency_key = ?", (idempotency_key,)
-            ).fetchone()
-            if row:
-                return dict(row)
-
-        job_id = generate_job_id(job_type)
-        payload_str = json.dumps(payload or {}, ensure_ascii=False)
-        conn.execute(
-            """
-            INSERT INTO jobs (
-                id, type, project, ep, segment_id, status, progress, message,
-                idempotency_key, payload, result, error, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'queued', 0.0, ?, ?, ?, NULL, NULL, ?, ?)
-            """,
-            (job_id, job_type, project, ep, segment_id, message, idempotency_key, payload_str, now, now),
-        )
-
-        conn.execute(
-            """
-            INSERT INTO job_events (job_id, event_type, message, data, created_at)
-            VALUES (?, 'status', ?, ?, ?)
-            """,
-            (job_id, message, json.dumps({"status": "queued"}, ensure_ascii=False), now),
-        )
-
-        row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        return dict(row)
+            with factory() as session:
+                existing = session.scalar(select(Job).where(Job.idempotency_key == idempotency_key))
+                if existing:
+                    return _as_dict(existing)
+        raise
 
 
 def update_job_progress(
@@ -149,30 +202,19 @@ def update_job_progress(
     message: Optional[str] = None,
     db_path: Optional[str] = None,
 ) -> bool:
-    """更新任务执行进度与状态说明。"""
     now = time.time()
-    clamped_progress = max(0.0, min(1.0, float(progress)))
-    with get_db(db_path) as conn:
-        cursor = conn.execute(
-            """
-            UPDATE jobs
-            SET progress = ?,
-                message = COALESCE(?, message),
-                updated_at = ?
-            WHERE id = ? AND status IN ('queued', 'running')
-            """,
-            (clamped_progress, message, now, job_id),
+    clamped = max(0.0, min(1.0, float(progress)))
+    factory = get_session_factory(db_path or get_default_db_path())
+    with factory() as session, session.begin():
+        result = session.execute(
+            update(Job)
+            .where(Job.id == job_id, Job.status.in_(("queued", "running")))
+            .values(progress=clamped, message=func.coalesce(message, Job.message), updated_at=now)
         )
-        if cursor.rowcount > 0:
-            conn.execute(
-                """
-                INSERT INTO job_events (job_id, event_type, message, data, created_at)
-                VALUES (?, 'progress', ?, ?, ?)
-                """,
-                (job_id, message or "", json.dumps({"progress": clamped_progress}, ensure_ascii=False), now),
-            )
-            return True
-        return False
+        if not result.rowcount:
+            return False
+        _add_event(session, job_id, "progress", message, {"progress": clamped}, now)
+    return True
 
 
 def heartbeat_job(
@@ -180,23 +222,15 @@ def heartbeat_job(
     message: Optional[str] = None,
     db_path: Optional[str] = None,
 ) -> bool:
-    """刷新任务台账的 ``updated_at``（流式心跳），不改进度、不写事件流。
-
-    流式生成期间每几秒调一次，让轮询型任务中心能区分「模型在吐字」与
-    「真的没数据了」。与 update_job_progress 的区别：心跳频率高，写
-    job_events 会把事件流刷爆，这里只动 jobs 行本身的 updated_at。"""
     now = time.time()
-    with get_db(db_path) as conn:
-        cursor = conn.execute(
-            """
-            UPDATE jobs
-            SET message = COALESCE(?, message),
-                updated_at = ?
-            WHERE id = ? AND status IN ('queued', 'running')
-            """,
-            (message, now, job_id),
+    factory = get_session_factory(db_path or get_default_db_path())
+    with factory() as session, session.begin():
+        result = session.execute(
+            update(Job)
+            .where(Job.id == job_id, Job.status.in_(("queued", "running")))
+            .values(message=func.coalesce(message, Job.message), updated_at=now)
         )
-        return cursor.rowcount > 0
+        return bool(result.rowcount)
 
 
 def set_job_running(
@@ -204,29 +238,53 @@ def set_job_running(
     message: str = "任务执行中...",
     db_path: Optional[str] = None,
 ) -> bool:
-    """将任务标记为 running 状态。"""
     now = time.time()
-    with get_db(db_path) as conn:
-        cursor = conn.execute(
-            """
-            UPDATE jobs
-            SET status = 'running',
-                message = ?,
-                updated_at = ?
-            WHERE id = ? AND status = 'queued'
-            """,
-            (message, now, job_id),
+    factory = get_session_factory(db_path or get_default_db_path())
+    with factory() as session, session.begin():
+        result = session.execute(
+            update(Job)
+            .where(Job.id == job_id, Job.status == "queued", Job.cancel_requested.is_(False))
+            .values(status="running", message=message, updated_at=now)
         )
-        if cursor.rowcount > 0:
-            conn.execute(
-                """
-                INSERT INTO job_events (job_id, event_type, message, data, created_at)
-                VALUES (?, 'status', ?, ?, ?)
-                """,
-                (job_id, message, json.dumps({"status": "running"}, ensure_ascii=False), now),
-            )
-            return True
-        return False
+        if not result.rowcount:
+            return False
+        _add_event(session, job_id, "status", message, {"status": "running"}, now)
+    return True
+
+
+def _finish(
+    job_id: str,
+    status: str,
+    message: str,
+    *,
+    result: Optional[Dict[str, Any]] = None,
+    error: Optional[str] = None,
+    event_type: str,
+    db_path: Optional[str] = None,
+) -> bool:
+    now = time.time()
+    factory = get_session_factory(db_path or get_default_db_path())
+    values: Dict[str, Any] = {
+        "status": status,
+        "message": message,
+        "updated_at": now,
+        "lease_owner": None,
+        "lease_expires_at": None,
+    }
+    if result is not None:
+        values["progress"] = 1.0
+        values["result"] = _json_dump(result)
+    if error is not None:
+        values["error"] = error
+    with factory() as session, session.begin():
+        job = session.get(Job, job_id)
+        if not job or job.status not in ("queued", "running"):
+            return False
+        for key, value in values.items():
+            setattr(job, key, value)
+        event_data = {"error": error} if error is not None else (result or {})
+        _add_event(session, job_id, event_type, message, event_data, now)
+    return True
 
 
 def complete_job(
@@ -235,32 +293,14 @@ def complete_job(
     message: str = "任务已完成",
     db_path: Optional[str] = None,
 ) -> bool:
-    """将任务标记为已完成并记录产物。"""
-    now = time.time()
-    result_str = json.dumps(result or {}, ensure_ascii=False)
-    with get_db(db_path) as conn:
-        cursor = conn.execute(
-            """
-            UPDATE jobs
-            SET status = 'done',
-                progress = 1.0,
-                message = ?,
-                result = ?,
-                updated_at = ?
-            WHERE id = ? AND status IN ('queued', 'running')
-            """,
-            (message, result_str, now, job_id),
-        )
-        if cursor.rowcount > 0:
-            conn.execute(
-                """
-                INSERT INTO job_events (job_id, event_type, message, data, created_at)
-                VALUES (?, 'done', ?, ?, ?)
-                """,
-                (job_id, message, result_str, now),
-            )
-            return True
-        return False
+    return _finish(
+        job_id,
+        "done",
+        message,
+        result=result or {},
+        event_type="done",
+        db_path=db_path,
+    )
 
 
 def fail_job(
@@ -269,30 +309,14 @@ def fail_job(
     message: str = "任务执行失败",
     db_path: Optional[str] = None,
 ) -> bool:
-    """将任务标记为失败并记录错误信息。"""
-    now = time.time()
-    with get_db(db_path) as conn:
-        cursor = conn.execute(
-            """
-            UPDATE jobs
-            SET status = 'failed',
-                message = ?,
-                error = ?,
-                updated_at = ?
-            WHERE id = ? AND status IN ('queued', 'running')
-            """,
-            (message, error, now, job_id),
-        )
-        if cursor.rowcount > 0:
-            conn.execute(
-                """
-                INSERT INTO job_events (job_id, event_type, message, data, created_at)
-                VALUES (?, 'error', ?, ?, ?)
-                """,
-                (job_id, message, json.dumps({"error": error}, ensure_ascii=False), now),
-            )
-            return True
-        return False
+    return _finish(
+        job_id,
+        "failed",
+        message,
+        error=error,
+        event_type="error",
+        db_path=db_path,
+    )
 
 
 def cancel_job_record(
@@ -300,50 +324,35 @@ def cancel_job_record(
     message: str = "任务已取消",
     db_path: Optional[str] = None,
 ) -> bool:
-    """将任务标记为已取消。"""
     now = time.time()
-    with get_db(db_path) as conn:
-        cursor = conn.execute(
-            """
-            UPDATE jobs
-            SET status = 'cancelled',
-                message = ?,
-                updated_at = ?
-            WHERE id = ? AND status IN ('queued', 'running')
-            """,
-            (message, now, job_id),
-        )
-        if cursor.rowcount > 0:
-            conn.execute(
-                """
-                INSERT INTO job_events (job_id, event_type, message, data, created_at)
-                VALUES (?, 'status', ?, ?, ?)
-                """,
-                (job_id, message, json.dumps({"status": "cancelled"}, ensure_ascii=False), now),
+    factory = get_session_factory(db_path or get_default_db_path())
+    with factory() as session, session.begin():
+        result = session.execute(
+            update(Job)
+            .where(Job.id == job_id, Job.status.in_(("queued", "running")))
+            .values(
+                status="cancelled",
+                message=message,
+                updated_at=now,
+                cancel_requested=True,
+                lease_owner=None,
+                lease_expires_at=None,
             )
-            return True
-        return False
+        )
+        if not result.rowcount:
+            return False
+        _add_event(
+            session, job_id, "status", message, {"status": "cancelled"}, now
+        )
+    return True
 
 
 def get_job(job_id: str, db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """获取单个任务详情。"""
     init_db(db_path)
-    with get_db(db_path) as conn:
-        row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        if not row:
-            return None
-        d = dict(row)
-        if d.get("payload"):
-            try:
-                d["payload"] = json.loads(d["payload"])
-            except Exception:
-                pass
-        if d.get("result"):
-            try:
-                d["result"] = json.loads(d["result"])
-            except Exception:
-                pass
-        return d
+    factory = get_session_factory(db_path or get_default_db_path())
+    with factory() as session:
+        job = session.get(Job, job_id)
+        return _as_dict(job) if job else None
 
 
 def list_jobs(
@@ -355,54 +364,35 @@ def list_jobs(
     offset: int = 0,
     db_path: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], int]:
-    """按条件查询任务列表并返回分页与总数。"""
     init_db(db_path)
-    conditions = []
-    params: List[Any] = []
-
+    factory = get_session_factory(db_path or get_default_db_path())
+    clauses = []
     if project:
         p_clean = project.strip().replace("\\", "/").rstrip("/").split("/")[-1]
-        conditions.append("(project = ? OR project LIKE ? OR project LIKE ? OR ? LIKE ('%' || project || '%'))")
-        params.extend([project, f"%{project}%", f"%/{p_clean}", project])
+        clauses.append(
+            or_(
+                Job.project == project,
+                Job.project.like(f"%{project}%"),
+                Job.project.like(f"%/{p_clean}"),
+                literal(project).like(func.concat("%", Job.project, "%")),
+            )
+        )
     if ep is not None:
-        conditions.append("ep = ?")
-        params.append(ep)
+        clauses.append(Job.ep == ep)
     if job_type:
-        conditions.append("type = ?")
-        params.append(job_type)
+        clauses.append(Job.type == job_type)
     if status:
-        conditions.append("status = ?")
-        params.append(status)
+        clauses.append(Job.status == status)
 
-    where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
-
-    with get_db(db_path) as conn:
-        count_sql = f"SELECT COUNT(*) as cnt FROM jobs {where_clause}"
-        total = conn.execute(count_sql, params).fetchone()["cnt"]
-
-        query_sql = f"""
-            SELECT * FROM jobs
-            {where_clause}
-            ORDER BY created_at DESC
-            LIMIT ? OFFSET ?
-        """
-        rows = conn.execute(query_sql, params + [limit, offset]).fetchall()
-        items = []
-        for r in rows:
-            d = dict(r)
-            if d.get("payload"):
-                try:
-                    d["payload"] = json.loads(d["payload"])
-                except Exception:
-                    pass
-            if d.get("result"):
-                try:
-                    d["result"] = json.loads(d["result"])
-                except Exception:
-                    pass
-            items.append(d)
-
-        return items, total
+    with factory() as session:
+        count_stmt = select(func.count(Job.id))
+        query = select(Job).order_by(Job.created_at.desc()).limit(limit).offset(offset)
+        if clauses:
+            count_stmt = count_stmt.where(*clauses)
+            query = query.where(*clauses)
+        total = int(session.scalar(count_stmt) or 0)
+        jobs = session.scalars(query).all()
+        return [_as_dict(job) for job in jobs], total
 
 
 def list_job_events(
@@ -411,25 +401,134 @@ def list_job_events(
     limit: int = 200,
     db_path: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """查询指定任务的事件流水（支持增量拉取）。"""
     init_db(db_path)
-    with get_db(db_path) as conn:
-        rows = conn.execute(
-            """
-            SELECT * FROM job_events
-            WHERE job_id = ? AND id > ?
-            ORDER BY id ASC
-            LIMIT ?
-            """,
-            (job_id, since_id, limit),
-        ).fetchall()
-        events = []
-        for r in rows:
-            d = dict(r)
-            if d.get("data"):
-                try:
-                    d["data"] = json.loads(d["data"])
-                except Exception:
-                    pass
-            events.append(d)
-        return events
+    factory = get_session_factory(db_path or get_default_db_path())
+    with factory() as session:
+        events = session.scalars(
+            select(JobEvent)
+            .where(JobEvent.job_id == job_id, JobEvent.id > since_id)
+            .order_by(JobEvent.id.asc())
+            .limit(limit)
+        ).all()
+        return [_event_as_dict(event) for event in events]
+
+
+def clear_finished_jobs(db_path: Optional[str] = None) -> int:
+    """Delete terminal jobs and, via FK cascade, their event rows."""
+    init_db(db_path)
+    factory = get_session_factory(db_path or get_default_db_path())
+    with factory() as session, session.begin():
+        result = session.execute(
+            delete(Job).where(Job.status.in_(("done", "failed", "cancelled")))
+        )
+        return int(result.rowcount or 0)
+
+
+# ---------------------------------------------------------------------------
+# Worker leases
+# ---------------------------------------------------------------------------
+
+
+def claim_job(
+    worker_id: str,
+    lease_seconds: float = 60.0,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Atomically claim one runnable job.
+
+    A worker may take a ``queued`` job, or a ``running`` job whose previous
+    lease expired (crash recovery).  Cancelled jobs are never claimed.
+    """
+    init_db(db_path)
+    now = time.time()
+    factory = get_session_factory(db_path or get_default_db_path())
+    with factory() as session, session.begin():
+        candidate = session.scalar(
+            select(Job.id)
+            .where(
+                Job.cancel_requested.is_(False),
+                or_(
+                    Job.status == "queued",
+                    (Job.status == "running") & (Job.lease_expires_at.is_(None) | (Job.lease_expires_at < now)),
+                ),
+            )
+            .order_by(Job.created_at.asc())
+            .limit(1)
+        )
+        if not candidate:
+            return None
+        result = session.execute(
+            update(Job)
+            .where(
+                Job.id == candidate,
+                Job.cancel_requested.is_(False),
+                or_(
+                    Job.status == "queued",
+                    (Job.status == "running") & (Job.lease_expires_at.is_(None) | (Job.lease_expires_at < now)),
+                ),
+            )
+            .values(
+                status="running",
+                lease_owner=worker_id,
+                lease_expires_at=now + lease_seconds,
+                attempts=Job.attempts + 1,
+                updated_at=now,
+                message="任务执行中...",
+            )
+        )
+        if not result.rowcount:
+            return None
+        job = session.get(Job, candidate)
+        _add_event(session, candidate, "status", "任务执行中...", {"status": "running", "worker": worker_id}, now)
+        return _as_dict(job) if job else None
+
+
+def heartbeat_lease(
+    job_id: str,
+    worker_id: str,
+    lease_seconds: float = 60.0,
+    db_path: Optional[str] = None,
+) -> bool:
+    now = time.time()
+    factory = get_session_factory(db_path or get_default_db_path())
+    with factory() as session, session.begin():
+        result = session.execute(
+            update(Job)
+            .where(Job.id == job_id, Job.lease_owner == worker_id, Job.status == "running")
+            .values(lease_expires_at=now + lease_seconds, updated_at=now)
+        )
+        return bool(result.rowcount)
+
+
+def release_lease(
+    job_id: str,
+    worker_id: str,
+    *,
+    requeue: bool = True,
+    db_path: Optional[str] = None,
+) -> bool:
+    """Release a lease after a worker crashes or stops mid-job."""
+    now = time.time()
+    factory = get_session_factory(db_path or get_default_db_path())
+    with factory() as session, session.begin():
+        job = session.get(Job, job_id)
+        if not job or job.lease_owner != worker_id:
+            return False
+        job.lease_owner = None
+        job.lease_expires_at = None
+        if requeue and job.status == "running" and not job.cancel_requested:
+            job.status = "queued"
+            job.message = "任务已重新排队"
+        job.updated_at = now
+    return True
+
+
+def is_cancel_requested(job_id: str, db_path: Optional[str] = None) -> bool:
+    factory = get_session_factory(db_path or get_default_db_path())
+    with factory() as session:
+        value = session.scalar(select(Job.cancel_requested).where(Job.id == job_id))
+        return bool(value)
+
+
+def schema_metadata() -> Base.metadata:
+    return Base.metadata

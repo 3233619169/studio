@@ -30,8 +30,10 @@ def _is_repo_root(path):
 
 
 def _safe_mkdtemp(*args, **kwargs):
-    d = kwargs.get("dir")
-    if _is_repo_root(d):
+    target = kwargs.get("dir")
+    if target is None:
+        target = tempfile.gettempdir()
+    if _is_repo_root(target):
         os.makedirs(_TEST_TMP_DIR, exist_ok=True)
         kwargs["dir"] = _TEST_TMP_DIR
     return _orig_mkdtemp(*args, **kwargs)
@@ -39,7 +41,8 @@ def _safe_mkdtemp(*args, **kwargs):
 
 class _SafeTemporaryDirectory(_orig_tempdir):
     def __init__(self, suffix=None, prefix=None, dir=None, **kwargs):
-        if _is_repo_root(dir):
+        target = dir if dir is not None else tempfile.gettempdir()
+        if _is_repo_root(target):
             os.makedirs(_TEST_TMP_DIR, exist_ok=True)
             dir = _TEST_TMP_DIR
         # Python 3.8 TemporaryDirectory doesn't have ignore_cleanup_errors
@@ -106,6 +109,7 @@ def _isolate_workspace_state(monkeypatch, tmp_path):
     以测试内的设置为准，互不冲突。
     """
     monkeypatch.setenv("STUDIO_WORKSPACE_ROOT", str(tmp_path / "ws_root"))
+    monkeypatch.setenv("STUDIO_ALLOW_EXTERNAL_PROJECTS", "1")
     yield
 
 

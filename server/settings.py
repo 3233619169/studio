@@ -39,6 +39,12 @@ class Settings(BaseSettings):
 
     cors_origins: str = ""
     max_upload_mb: int = 200
+    allow_external_projects: bool = False
+
+    price_asset_image_cny: float = 0.15
+    price_video_second_cny: float = 0.25
+    price_tts_100_chars_cny: float = 0.02
+    episode_cost_cap_cny: float = 200.0
 
     @property
     def root(self) -> Path:

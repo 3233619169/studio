@@ -1,6 +1,0 @@
-# Cursor Agent Rules
-- Follow all guidelines defined in AGENTS.md.
-- Never create `.bak-*` backup directories in the project root.
-- Never redirect logs or output files (`*.out`, `*.log`, `.tmp-*`) directly into the project root; use `.tmp/`.
-- Never create unit test temporary directories in the root; use system temp or `tmp_path`.
-- Run `python scripts/clean_workspace.py` before concluding any refactoring or test task.

@@ -23,6 +23,24 @@ htmlcov/
 .studio_workspace_state.json
 studio_config.json
 
+# Pytest scratch directories that must never become source
+asset-blocks-*/
+asset-list-*/
+cost-agg-test-*/
+deliver-versions-*/
+ledger-no-target-*/
+media-provenance-test-*/
+ntsd-*/
+pipeline-run-test-*/
+render-gate-test-*/
+split-gate-*/
+studio-batch-*/
+target-migration-*/
+tmp*/
+vm-*/
+w31-storyboard-*/
+pytest-of-*/
+
 # User projects are data, not source
 projects/
 

@@ -2514,7 +2514,6 @@ export function ChapterTablePanel({
                     }
                   }}
                   onOpenAssetManage={onOpenAssetManage}
-                  onViewInference={() => setForceCanvasEp({ ep: currentEp, mode: "asset" })}
                   />
                 </div>
               )
