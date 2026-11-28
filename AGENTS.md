@@ -114,3 +114,38 @@ novel 原著 → episode plan 分集 → script draft 正式剧本 → storyboar
   user request for that exact artifact (no "顺手重跑").
 - Never delete or overwrite user data (`projects/`, `.studio/`) without an
   explicit instruction; temporary copies belong in `.tmp/`, never in place.
+
+## 7. Git Commit Discipline (提交纪律)
+
+Industry practice splits recovery into two layers: tool-level snapshots (undo
+my last step) and git history (durable, reviewable checkpoints). Agents own
+the second layer only — commit when a unit of work is verified, never on
+every edit.
+
+1. **Clean baseline first.** Run `git status` before editing. Changes you
+   did not make belong to someone else: report them and confirm before
+   stacking new edits on top, and never absorb another agent's
+   half-finished work into your commit.
+2. **Verified, then committed.** Never commit while the code gate fails. The
+   gate is the block in `CLAUDE.md` 测试与门禁: `pytest -q`, `pnpm test`,
+   `pnpm run build`. A red worktree may stay; a red commit may not. If a gate
+   cannot run (paid calls, missing env), say so instead of claiming it passed.
+   `verify_all.py` is the domain deliverable gate (剧本/分镜/台账), not the
+   code gate — do not substitute one for the other.
+3. **One commit, one logical change.** Atomic means one purpose, green on its
+   own, revertable alone, and describable without "and". Group by logical
+   change — never by file count, by directory, or by how long you edited. A
+   refactor and a behavior change never share a commit.
+4. **Generated artifacts ride with their cause.** A contract change regenerates
+   `frontend/contracts/openapi.json` and `schema.d.ts` in the same commit —
+   never as a standalone `chore: regenerate` commit.
+5. **Message shape.** English Conventional Commits. The body says what
+   changed, why, and which gate ran. No `wip`, no "update files", no
+   narration of your own process.
+6. **Stage deliberately.** `git add <paths>` for this change's files only;
+   never `git add -A` or `git add .` while unrelated work sits in the worktree.
+7. **No auto-push.** `git commit` is local. `git push`, publishing a branch
+   and opening a PR stay the user's decision unless that task asks for them.
+8. **Branch for discardable work.** Exploratory or cross-cutting changes go
+   on `agent/<topic>` so the whole attempt can be dropped without touching
+   `master`. Merging stays with the user.
