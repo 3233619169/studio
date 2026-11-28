@@ -13,11 +13,14 @@ from server.api_contract import contract_router
 from pydantic import BaseModel, Field
 
 from server.core.prompt_registry import (
+    _prepare_variables,
     extract_variables,
     prompt_registry,
     render_template,
 )
 from server.core.provider_router import ProviderRouter
+from server.core.asset_prompt_spec import sections_for
+from server.core.structured_llm import build_text_agent, run_agent_text
 from server.schemas import (
     DictionaryDetailResponse,
     DictionaryListResponse,
@@ -27,6 +30,9 @@ from server.schemas import (
     StylesResponse,
 )
 from server.state import get_active_project_dir, get_workspace_root
+# script_draft 模板的 {{story_context}} 槽由 script 路由组装（C-BIBLE-INJECT@1），
+# 预览端点复用同一组装函数，避免占位符原样出现在预览产物里。
+from server.routers.script import _story_prompt_context
 
 _ROOT = get_workspace_root()
 
@@ -201,7 +207,7 @@ async def test_run_prompt(req: TestRunPromptRequest):
     sys_tmpl = req.system_prompt if req.system_prompt is not None else prompt_info["system_prompt"]
     user_tmpl = req.user_template if req.user_template is not None else prompt_info["user_template"]
 
-    variables = req.variables or {}
+    variables = _prepare_variables(req.variables or {})
     rendered_sys = render_template(sys_tmpl, variables)
     rendered_user = render_template(user_tmpl, variables)
 
@@ -211,16 +217,19 @@ async def test_run_prompt(req: TestRunPromptRequest):
 
     router_inst = ProviderRouter(project_dir=p_dir)
     target_model = req.model or router_inst.cfg.models.script or router_inst.cfg.models.text or router_inst.cfg.model or "spark-x2.6"
+    cfg = router_inst.cfg
+    if req.model:
+        # 工厂通道不接 model 参数：显式指定模型时复制配置写入全部文本模型位，保持口径生效
+        cfg = cfg.model_copy(deep=True)
+        cfg.models.script = req.model
+        cfg.models.text = req.model
+        cfg.model = req.model
 
     t0 = time.time()
     try:
-        output = await router_inst.complete_text(
-            prompt=rendered_user,
-            system_prompt=rendered_sys,
-            model=target_model,
-            temperature=req.temperature or 0.7,
-            max_tokens=4000,
-        )
+        agent = build_text_agent(cfg, max_tokens=8000, temperature=req.temperature or 0.7,
+                                 trace_stage="prompt_render")
+        output = await run_agent_text(agent, rendered_sys, rendered_user)
         duration_ms = int((time.time() - t0) * 1000)
         return {
             "ok": True,
@@ -256,27 +265,22 @@ class PromptSectionItem(BaseModel):
 
 class PreviewCompiledRequest(BaseModel):
     stage: str = Field("storyboard", description="业务链路阶段：script (转剧本) | assets (资产提取与设定) | storyboard (分镜与出片)")
-    target_model: str = Field("seedance", description="分镜目标引擎：seedance (Seedance 2.0 视听协议) | h3 (MiniMax H3 六段式)")
+    target_model: str = Field("seedance20", description="分镜目标引擎：seedance25 (Seedance 2.5) | seedance20 (Seedance 2.0) | h3 (MiniMax H3)")
     scene_type: str = Field("combat", description="场景类型：combat (高燃打戏) | dialogue (日常文戏)")
-    ep: int = Field(1, description="真实剧目集号")
+    chapter: int = Field(1, description="真实剧目章号")
     style_card: Optional[str] = Field(None, description="画风卡号，如 K01")
     style_group: Optional[str] = Field(None, description="参数组号，如 P01, P15")
     sample_segment: Optional[Dict[str, Any]] = None
     project_dir: Optional[str] = None
+    asset_code: Optional[str] = Field(None, description="资产阶段预览的图号；缺省取接线单第一个资产")
 
 
 @router.post("/api/prompts/preview-compiled")
 async def preview_compiled_prompt(req: PreviewCompiledRequest):
     """真实全链路透视镜 Dry-Run：零 Token 实时预览转剧本、资产提取、分镜出片三阶段真实提示词与洋葱装配模型。"""
-    from server.core import style_lock
-    import style_cards
-    from server.core.storyboard_compiler import (
-        compile_seedance_segment,
-        compile_h3_segment,
-        read_anchor_sections,
-        asset_entry_map,
-        sanitize_style_collision,
-    )
+    from studio_core import style_cards, style_lock
+    from studio_core.compilers import compile_preview_bundle
+    from studio_core import ref_manifest as _rm
     from server.state import get_active_project_dir
 
     p_dir = _resolve_project_dir(req.project_dir)
@@ -288,7 +292,7 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
             p_dir = default_p
 
     project_name = os.path.basename(p_dir) if p_dir else "2"
-    ep_num = req.ep or 1
+    chapter_num = req.chapter or 1
 
     # 解析画风基准
     card_code = req.style_card
@@ -296,7 +300,7 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
     if not card_code or not group_code:
         if p_dir and os.path.isdir(p_dir):
             try:
-                parsed_lock = style_lock.parse_lock(p_dir)
+                parsed_lock, _ = style_lock.parse_lock(p_dir)
                 if parsed_lock:
                     card_code = card_code or parsed_lock.get("card")
                     group_code = group_code or parsed_lock.get("group")
@@ -326,7 +330,7 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
         if os.path.isfile(novel_p):
             with open(novel_p, "r", encoding="utf-8") as f:
                 full_novel = f.read()
-                marker = f"第{ep_num}章"
+                marker = f"第{chapter_num}章"
                 idx = full_novel.find(marker)
                 if idx >= 0:
                     novel_slice = full_novel[idx:idx+1800]
@@ -349,7 +353,8 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
 
         sys_p, user_p = prompt_registry.render_prompt(
             "script_draft",
-            {"ep": ep_num, "source_text": novel_slice, "target_seconds": 90},
+            {"chapter": chapter_num, "source_text": novel_slice, "target_seconds": 90,
+             "story_context": _story_prompt_context(p_dir or "", chapter_num)},
             project_dir=p_dir,
         )
 
@@ -369,7 +374,7 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
             },
             {
                 "id": "user_payload",
-                "title": f"真实原著正文切片与规格指令 (User Payload · 第 {ep_num} 集)",
+                "title": f"真实原著正文切片与规格指令 (User Payload · 第 {chapter_num} 章)",
                 "badge": f"小说切片 · {len(novel_slice)}字",
                 "badge_variant": "outline",
                 "description": "注入小说真实原文切片与人物小传，引导编剧大模型生成分镜剧本",
@@ -402,8 +407,8 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
                 "label": "影视台词口语化与口型时序约束",
                 "source": "prompt_registry: dialogue_spoken_refine",
                 "badge_color": "sky",
-                "summary": "严禁书面化与内心旁白冗长，单句台词锁定 3s≤9字，心声明确标注（画外音）",
-                "snippet": "【口语化约束】：单句台词3s≤9字，内心旁白一律标注（画外音）且演员闭口...",
+                "summary": "严禁书面化与内心旁白冗长，单镜台词≤(镜头秒数+0.5秒容差)×5.6字（3秒≤19字），心声明确标注（画外音）",
+                "snippet": "【口语化约束】：单镜台词≤(秒数+0.5)×5.6字（3秒≤19字），内心旁白一律标注（画外音）且演员闭口...",
             },
             {
                 "layer_id": "character_profiles",
@@ -417,8 +422,8 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
             {
                 "layer_id": "novel_source",
                 "layer_no": 5,
-                "label": "原著章节正文切片与集数时长锚定",
-                "source": f"00-原著全文.txt (第 {ep_num} 集 · 目标 90s)",
+                "label": "原著章节正文切片与章时长锚定",
+                "source": f"00-原著全文.txt (第 {chapter_num} 章 · 目标 90s)",
                 "badge_color": "green",
                 "summary": f"从原著提取 {len(novel_slice)} 字原文切片，提炼核心冲突'剑碎紫竹，以命换命'",
                 "snippet": novel_slice[:180] + "...",
@@ -429,7 +434,7 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
             {
                 "level": "info",
                 "title": "真实原著真源接入",
-                "detail": f"已从项目《{project_name}》00-原著全文.txt 提取第 {ep_num} 集切片（{len(novel_slice)} 字），锚定目标 90s",
+                "detail": f"已从项目《{project_name}》00-原著全文.txt 提取第 {chapter_num} 章切片（{len(novel_slice)} 字），锚定目标 90s",
             },
             {
                 "level": "info",
@@ -448,7 +453,7 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
             "shot_count": 0,
             "duration_sec": 90,
             "stage": "script",
-            "ep": ep_num,
+            "chapter": chapter_num,
             "project_name": project_name,
             "style_code": f"{card_code}-{group_code}",
         }
@@ -461,74 +466,39 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
         neg_rules = resolved_style.get("negative_rules", [])
         neg_str = "，".join(neg_rules[:4]) if neg_rules else "严禁残缺肢体、文字水印、现代服饰"
 
-        master_prompt = (
-            f"{char_style_desc}，"
-            f"角色：叶飞，玄天宗杂役少年，约十六七岁，坚毅刚韧，粗布灰衣微破，眼神如孤狼般狠戾，手持玄铁长剑，单根发丝与粗棉布料纹理清晰可见；"
-            f"画面：干净主体展示，边缘到边缘清晰，明亮均匀柔和正面主光与弱冷色轮廓光，光比 1:2.5；纯白无缝背景（#FFFFFF）。"
-        )
-        four_view_prompt = (
-            f"角色四视图设定（同图展示四个视角：正面、侧面、背面、45度微侧），同一人物严格一致性，"
-            f"玄天宗杂役灰衣，玄铁长剑挂于腰间，纯白无缝背景（#FFFFFF），{char_style_desc}。"
-        )
-
-        sys_p, user_p = prompt_registry.render_prompt(
-            "asset_image_prompt",
-            {
-                "code": "CHR-001",
-                "name": "叶飞",
-                "role": "主角",
-                "description": "玄天宗杂役少年，坚毅狠戾，苦修挥剑，粗布灰衣，佩玄铁剑",
-                "asset_kind": "character",
-            },
-            project_dir=p_dir,
+        # 真源：当前项目 assets/ref_manifest.json + 资产卡；不再硬编码「叶飞 / 四视图」。
+        asset_sections = sections_for(p_dir, req.asset_code or "")
+        code0 = (asset_sections[0].get("meta") or {}).get("code") or (req.asset_code or "CHR-001")
+        name0 = (asset_sections[0].get("meta") or {}).get("name") or code0
+        final_prompt = "\n\n".join(
+            "=== 【%s】 ===\n%s" % (s.get("title") or "资产图提示词", s.get("body") or "")
+            for s in asset_sections
         )
 
-        final_prompt = (
-            f"=== 【角色主视觉设定生图提示词 (Character Master Prompt · 真实生图直投)】 ===\n"
-            f"{master_prompt}\n\n"
-            f"=== 【角色四视图转面控制提示词 (Four-View Turnaround Prompt · 锁定形象)】 ===\n"
-            f"{four_view_prompt}\n\n"
-            f"=== 【大模型资产生成指令 (LLM Request Messages)】 ===\n"
-            f"【System】: {sys_p}\n"
-            f"【User】: {user_p}"
-        )
-
-        sections = [
-            {
-                "id": "master_prompt",
-                "title": "角色主视觉设定生图提示词 (Character Master Prompt)",
-                "badge": "生图直投",
-                "badge_variant": "default",
-                "description": "直接发送至 Midjourney / SD / FLUX.1 生成主角叶飞母图立绘，锁定艺术风格、材质与光照",
-                "content": master_prompt,
-            },
-            {
-                "id": "turnaround_prompt",
-                "title": "角色四视图转面控制提示词 (Four-View Turnaround Prompt)",
-                "badge": "转面一致性",
-                "badge_variant": "secondary",
-                "description": "同图展示正/侧/背/微侧四个视角，纯白底 (#FFFFFF) 隔离，用于锁定角色全局一致性与视频转面",
-                "content": four_view_prompt,
-            },
-            {
-                "id": "llm_extraction",
-                "title": "大模型资产提取指令 (LLM Request Messages)",
-                "badge": "LLM 提取协议",
-                "badge_variant": "outline",
-                "description": "驱动语言模型从剧本正文提取角色外貌、道具材质与场景设定的结构化上下文消息",
-                "content": f"【System】:\n{sys_p}\n\n【User】:\n{user_p}",
-            },
-        ]
+        sections = []
+        for idx, item in enumerate(asset_sections, 1):
+            meta = item.get("meta") or {}
+            sections.append({
+                "id": "asset_%d" % idx,
+                "title": item.get("title") or "资产图提示词",
+                "badge": ("视频可用" if meta.get("video_ready") else
+                          ("asset_only 不进视频" if meta.get("asset_only") else "需人审/未就绪")),
+                "badge_variant": "default" if meta.get("video_ready") else "secondary",
+                "description": "图号 %s ｜ 类型 %s ｜ video_ready=%s ｜ asset_only=%s" % (
+                    meta.get("code") or code0, meta.get("kind") or "",
+                    meta.get("video_ready"), meta.get("asset_only")),
+                "content": item.get("body") or "",
+            })
 
         layers = [
             {
-                "layer_id": "base_system",
+                "layer_id": "asset_manifest",
                 "layer_no": 1,
-                "label": "视觉资产提取与生图协议",
-                "source": "prompt_registry: asset_image_prompt",
+                "label": "资产图片真源（ref_manifest / video_ready）",
+                "source": "assets/ref_manifest.json",
                 "badge_color": "blue",
-                "summary": "规定角色正面立绘、道具、场景的生图结构与视角标准",
-                "snippet": sys_p[:150] + "...",
+                "summary": "图号 %s 的母图/R2/S2/asset_only 状态由清单决定；未就绪的图不会进视频包" % code0,
+                "snippet": "video_ready 只看清单，不看目录里有没有文件",
             },
             {
                 "layer_id": "style_hub",
@@ -542,20 +512,20 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
             {
                 "layer_id": "asset_spec",
                 "layer_no": 3,
-                "label": "角色立绘骨相与四视图转面规范",
-                "source": "Slot 2 (骨相) + Slot 7 (材质表现)",
+                "label": "资产图形态规格（R1/S1/道具单件）",
+                "source": "asset_prompt_spec.py + prompt_registry: asset_image_prompt",
                 "badge_color": "green",
-                "summary": "东方少年雕塑感骨相，次表面皮肤散射，粗布与皮革纹理，纯白无缝背景 #FFFFFF",
-                "snippet": "【骨相与转面标准】：同图展示四视角（正面、侧面、背面、45度微侧），头身比 1:7.2，纯白背景 #FFFFFF",
+                "summary": "角色 3:4 半身纯白；场景 16:9 无人；道具 1:1 单件；四格/三视图只做 QA",
+                "snippet": "R2/S2 只在镜头证据成立时追加一张单图，不是三视图",
             },
             {
-                "layer_id": "character_source",
+                "layer_id": "asset_source",
                 "layer_no": 4,
-                "label": "剧本角色形象与外貌真源",
-                "source": f"02-人物表.md + scripts/ep-001.md ({project_name})",
+                "label": "资产卡正文真源",
+                "source": f"assets/*提示词.md + 04-素材接线单.md ({project_name})",
                 "badge_color": "amber",
-                "summary": "从第 1 集剧本提炼叶飞外貌：粗布灰衣、掌心伤痕、坚毅孤狼眼神、玄铁长剑",
-                "snippet": "角色真源：叶飞，玄天宗杂役少年，约十六七岁，坚毅刚韧，粗布灰衣微破，佩玄铁剑",
+                "summary": "资产描述取卡正文，不再用资产名冒充描述",
+                "snippet": "时间/光线变化不另出参考图；结构级变化才拆 -S1",
             },
             {
                 "layer_id": "negative_guardrails",
@@ -591,121 +561,99 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
             "shot_count": 4,
             "duration_sec": 0,
             "stage": "assets",
-            "ep": ep_num,
+            "chapter": chapter_num,
             "project_name": project_name,
             "style_code": f"{card_code}-{group_code}",
         }
 
     # =========================================================================
-    # 阶段三：分镜与双轨出片真实链路 (Storyboard -> Seedance / H3)
+    # 阶段三：分镜与双轨出片真实链路 (Storyboard JSON / Legacy MD -> Seedance / H3)
     # =========================================================================
     else:
-        sb_file = os.path.join(p_dir, "storyboard", f"ep-{ep_num:03d}.json") if p_dir else ""
-        seg = None
-        asset_map = {
-            "CHR-001": {"code": "CHR-001", "name": "叶飞", "controls": "苦修灰衣、长剑"},
-            "SCN-001": {"code": "SCN-001", "name": "玄天宗杂役峰紫竹林", "controls": "清晨薄雾、连绵山川"},
-            "CHR-002": {"code": "CHR-002", "name": "张超", "controls": "身材魁梧、跋扈冷笑"},
-        }
-
-        if os.path.isfile(sb_file):
-            try:
-                with open(sb_file, "r", encoding="utf-8") as f:
-                    sb_json = json.load(f)
-                    segs = sb_json.get("segments", [])
-                    if segs:
-                        seg = copy.deepcopy(segs[0])
-            except Exception:
-                pass
-
-        if not seg:
-            seg = {
-                "segment_id": 1,
-                "duration_sec": 12,
-                "summary_cn": "叶飞在紫竹林苦练挥剑，闪回幼年惨案，直面五行杂灵根的绝望，立下复仇执念。",
-                "subjects": [
-                    {"slot": 1, "code": "CHR-001", "name": "叶飞"},
-                    {"slot": 2, "code": "SCN-001", "name": "玄天宗杂役峰紫竹林"},
-                ],
-                "shots": [
-                    {
-                        "no": 1,
-                        "dur_sec": 4.0,
-                        "size": "全景",
-                        "move": "快速跟拍",
-                        "action_cn": "清晨紫竹林薄雾弥漫，灰衣少年叶飞在画面中央疯狂挥动长剑纵劈斩击紫竹，剑锋震出细碎竹屑",
-                        "dialogue": [{"speaker": "叶飞", "mode": "inner", "line": "只剩一个月，我绝不能被逐出宗门！"}],
-                    },
-                    {
-                        "no": 2,
-                        "dur_sec": 4.0,
-                        "size": "特写",
-                        "move": "微摇",
-                        "action_cn": "叶飞双手布满深浅伤痕，鲜血顺着掌纹渗入斑驳剑柄，咬紧牙关，眼神狠戾如孤狼",
-                        "dialogue": [{"speaker": "叶飞", "mode": "inner", "line": "我要修炼，替全村人报仇雪恨！"}],
-                    },
-                    {
-                        "no": 3,
-                        "dur_sec": 4.0,
-                        "size": "近景",
-                        "move": "缓推",
-                        "action_cn": "叶飞猛力收剑，胸口剧烈起伏，汗水顺着脸颊滑落，目光直视前方连绵群山",
-                        "dialogue": [{"speaker": "叶飞", "mode": "on_screen", "line": "五行杂灵根，也休想阻我！"}],
-                    },
-                ],
-                "soundscape_cn": "长剑斩击紫竹铿鸣声、清晨山风呼啸声、急促粗重喘息声",
-                "music_cn": "压抑低沉的大提琴长音渐入，伴随急促的心跳鼓点卡点",
-            }
-
-        target = req.target_model.lower()
+        target = (req.target_model or "seedance20").lower()
+        if target == "seedance":
+            target = "seedance20"  # 旧前端/旧客户端的兼容别名
         audit_logs = []
 
-        if target == "h3":
-            anchors = read_anchor_sections(p_dir) if p_dir else {}
-            style_sentence = resolved_style.get("h3_opening", "Stylized next-gen game CG, high contrast.")
-            compiled_text, issues = compile_h3_segment(seg, anchors, style_sentence, asset_map, project_dir=p_dir)
-            engine_label = "MiniMax H3 官方六段式协议"
-            source_rule = "prompt_registry: h3_compiler_rules"
-        else:
-            target = "seedance"
-            compiled_text, issues = compile_seedance_segment(seg, asset_map, project_dir=p_dir)
-            engine_label = "Seedance 2.0 中文视听协议"
-            source_rule = "prompt_registry: seedance_compiler_rules"
+        bundle = compile_preview_bundle(p_dir, chapter_num, target)
+        if not bundle.get("ok"):
+            return {
+                "ok": False,
+                "stage": stage,
+                "error": bundle.get("error") or f"当前项目没有第 {chapter_num} 章分镜真源或提示词；请先生成并编译分镜",
+                "final_prompt": "",
+                "sections": [],
+                "layers": [],
+                "audit_logs": [],
+                "stats": {"stage": stage, "chapter": chapter_num, "project_name": project_name},
+            }
 
+        compiled_text = bundle["compiled_text"]
+        h3_text = bundle["h3_text"]
+        seg = bundle.get("seg")
+        plan = bundle["plan"]
+        engine_label = bundle["engine_label"]
+        source_rule = bundle["source_rule"]
+        source_kind = bundle.get("source_kind", "storyboard_json")
+        source_label = (
+            f"storyboard/ch-{chapter_num:03d}.json"
+            if source_kind == "storyboard_json"
+            else f"prompts/ch-{chapter_num:03d}.md"
+        )
+
+        is_v2_plan = str(plan.get("schema") or "") == "ref-plan@2"
+        plan_slots = list(plan.get("slots") or []) if is_v2_plan else _rm.slot_files(plan)
+        degrade = [d for d in plan.get("dropped") or [] if d.get("reason")]
         final_prompt = compiled_text
 
+        ref_lines = []
+        if is_v2_plan:
+            for ps in plan_slots:
+                label = str(ps.get("name") or ps.get("look_uid") or "")
+                kind_tag = str(ps.get("lineage") or ps.get("role") or "")
+                ref_lines.append("Image %d = %s · %s (%s)" % (int(ps.get("slot") or 0), label, kind_tag, ps.get("file") or ""))
+        else:
+            for slot, code, f in plan_slots:
+                ref_lines.append("Image %d = %s (%s)" % (slot, code, f))
+        if not ref_lines:
+            ref_lines.append("text_degrade：本段没有 video_ready 参考图，正文按文字锁")
         sections = [
             {
                 "id": "storyboard_compiled",
                 "title": f"分镜编译最终提交代码 ({engine_label})",
                 "badge": engine_label,
                 "badge_variant": "default",
-                "description": f"已绑定参考图 @图片1 = 叶飞，已注入画风锁 {resolved_style.get('label', card_code)} 与防打架硬约束",
+                "description": f"真源：{source_label} ｜ 目标模型 {target} ｜ 参考槽见下",
                 "content": compiled_text,
+            },
+            {
+                "id": "ref_plan",
+                "title": "本段参考槽计划（ref_plan · 与 Image N/conditions 同序）",
+                "badge": str(plan.get("schema") or "ref-plan@2"),
+                "badge_variant": "secondary",
+                "description": "槽位顺序就是 conditions / @ImageN 顺序；缺图槽必须 text_degrade，不写假 Image 行",
+                "content": "\n".join(
+                    ref_lines
+                    + ([""] + ["DROPPED: %s（%s）" % (d.get("look_uid") or d.get("asset") or "*", d.get("reason")) for d in degrade] if degrade else [])
+                ),
             },
         ]
 
         audit_logs.append({
             "level": "info",
-            "title": "画风基准生效",
-            "detail": f"已锁定 {resolved_style.get('label', f'{card_code} {group_code}')}，分镜免手写画风，成像介质已接管",
+            "title": "真源接入",
+            "detail": f"已读 {source_label} 与 ref_plan（单一编译核心直出，无 CLI/regex 双轨）",
         })
         audit_logs.append({
             "level": "info",
             "title": "生成引擎靶向",
-            "detail": f"当前出片协议为【{engine_label}】，已按其专属代码语法与时间码组织",
+            "detail": f"当前出片协议为【{engine_label}】，参考槽 {len(plan_slots)} 个",
         })
-        audit_logs.append({
-            "level": "info",
-            "title": "真实素材映射",
-            "detail": f"已绑定真实资产：@图片1 = 叶飞，@图片2 = 玄天宗杂役峰紫竹林",
-        })
-
-        for iss in issues:
+        for d in degrade:
             audit_logs.append({
-                "level": "warn" if "WARN" in iss or "溢出" in iss else "info",
-                "title": "编译器消解与检查",
-                "detail": iss,
+                "level": "warn",
+                "title": "缺图文字降级",
+                "detail": "%s：%s" % (d.get("asset"), d.get("reason")),
             })
 
         layers = [
@@ -728,13 +676,13 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
                 "snippet": f"H3段首: {style_h3}" if target == "h3" else f"画风定位: {style_core}，{palette}，{lighting}",
             },
             {
-                "layer_id": "spatial_blocking",
+                "layer_id": "ref_manifest",
                 "layer_no": 3,
-                "label": "人物站位与空间锚定 (Blocking)",
-                "source": "references/combat-dictionary.md §三 (Blocking)",
+                "label": "参考图真源与槽位预算",
+                "source": "assets/ref_manifest.json + .studio/ref-plans/*.json",
                 "badge_color": "green",
-                "summary": "叶飞居画面中心，紫竹林背景向两侧纵深展开，锁定空间朝向与防穿模约束",
-                "snippet": "空间站位 (Blocking): 叶飞位于画面前景正中偏左，紫竹林景深延展，防穿模锁定",
+                "summary": f"{target} 槽位 {len(plan_slots)} 个；只允许 video_ready 图进包；帧锚与参考图互斥",
+                "snippet": "；".join(ref_lines)[:220],
             },
             {
                 "layer_id": "combat_physics",
@@ -742,8 +690,8 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
                 "label": "物理动作动势增强" if req.scene_type == "combat" else "影视对话与口型约束",
                 "source": "combat_storyboard_addon (招式优先库 + 发力三阶段 + 多级碰撞)" if req.scene_type == "combat" else "lip_sync_timing_limits (口型熔断表)",
                 "badge_color": "orange" if req.scene_type == "combat" else "sky",
-                "summary": "具象动词链速写（挥舞/纵劈/崩裂/震荡）+ 环境物理反馈（竹屑飞散、山风穿林）" if req.scene_type == "combat" else "台词字数严格锁定 3s≤9字，心声明确闭口标注",
-                "snippet": "【发力动势规范】：蓄力→爆发→受力三阶段，竹屑碎裂物理反馈" if req.scene_type == "combat" else "【口型时序规范】：3秒9字阈值，内心独白锁定闭口静止",
+                "summary": "具象动词链速写（挥舞/纵劈/崩裂/震荡）+ 环境物理反馈（竹屑飞散、山风穿林）" if req.scene_type == "combat" else "单镜台词≤(镜头秒数+0.5秒容差)×5.6字（3秒≤19字），心声明确闭口标注",
+                "snippet": "【发力动势规范】：蓄力→爆发→受力三阶段，竹屑碎裂物理反馈" if req.scene_type == "combat" else "【口型时序规范】：单镜台词≤(秒数+0.5)×5.6字（3秒≤19字），内心独白锁定闭口静止",
             },
             *([{
                 "layer_id": "spectacle_rules",
@@ -757,11 +705,11 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
             {
                 "layer_id": "user_storyboard",
                 "layer_no": 5,
-                "label": "真实分镜镜头与参考图映射",
-                "source": f"storyboard/ep-{ep_num:03d}.json ({project_name})",
+                "label": "真实分镜提示词与参考图映射",
+                "source": f"{source_label} + .studio/ref-plans/ch-{chapter_num:03d}-seg-01-{target}.json",
                 "badge_color": "amber",
-                "summary": f"真实分镜段落：第 {ep_num} 集第 1 段（{len(seg.get('shots', []))} 镜），真实绑定 @图片1 = 叶飞",
-                "snippet": f"分镜映射: 第 {ep_num} 集第 1 段，参考图绑定：@图片1 = 叶飞, @图片2 = 紫竹林",
+                "summary": f"第 {chapter_num} 章第 1 段；参考槽 {len(plan_slots)} 个；缺图槽 {len(degrade)} 个",
+                "snippet": "；".join(ref_lines)[:220],
             },
             {
                 "layer_id": "negative_guardrails",
@@ -778,23 +726,32 @@ async def preview_compiled_prompt(req: PreviewCompiledRequest):
         for _i, _layer in enumerate(layers, 1):
             _layer["layer_no"] = _i
 
+        _first_dur = 0
+        _seg_dur = seg.get("duration_sec") if seg else None
+        if _seg_dur is None and seg:
+            _seg_dur = sum(float(sh.get("dur_sec") or 0) for sh in seg.get("shots", []))
+        import re as _re
+        _dm = _re.search(r"(?m)^##\s*段\s*1\s*·\s*(\d+)s", h3_text)
+        if _dm:
+            _first_dur = int(_dm.group(1))
         stats = {
             "char_count": len(final_prompt),
-            "shot_count": len(seg.get("shots", [])),
-            "duration_sec": seg.get("duration_sec", 12),
+            "shot_count": len(seg.get("shots", [])) if seg else h3_text.count("[Shot "),
+            "duration_sec": _seg_dur or _first_dur or 0,
             "stage": "storyboard",
             "target_model": target,
             "scene_type": req.scene_type,
-            "ep": ep_num,
+            "chapter": chapter_num,
             "project_name": project_name,
             "style_code": f"{card_code}-{group_code}",
+            "ref_slots": len(plan_slots),
         }
 
     return {
         "ok": True,
         "stage": stage,
         "project_name": project_name,
-        "ep": ep_num,
+        "chapter": chapter_num,
         "target_model": req.target_model,
         "scene_type": req.scene_type,
         "style_code": f"{card_code}-{group_code}",

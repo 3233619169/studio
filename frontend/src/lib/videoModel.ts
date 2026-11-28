@@ -8,7 +8,7 @@
  * - 灰色栏里的三条稳定锚词由后端保证逐字包含：
  *   「超过单段上限」「过短」「偏碎」；前端只按锚词分组，不改写后端文案。
  */
-import type { VideoModelEpisodeNotices, VideoModelRule } from "@/api/client"
+import type { VideoModelChapterNotices, VideoModelRule } from "@/api/streaming"
 
 export type VideoModel = "seedance25" | "seedance20" | "h3"
 
@@ -24,8 +24,8 @@ export const VIDEO_MODEL_OPTIONS: readonly {
   label: string
   hint: string
 }[] = [
-  { value: "seedance25", label: "Seedance 2.5 (原生音画同步)", hint: "官方中文协议，原生多角色音画口型与首尾帧衔接" },
-  { value: "seedance20", label: "Seedance 2.0 (豆包协议)", hint: "官方中文协议，提示词复制 + 参考图一键打包" },
+  { value: "seedance25", label: "Seedance 2.5 (原生音画同步)", hint: "多参考图 @ImageN、英文正文；默认全参考图，不混首尾帧" },
+  { value: "seedance20", label: "Seedance 2.0 (豆包协议)", hint: "中文 @图片N，提示词复制 + 参考图一键打包" },
   { value: "h3", label: "Minimax H3", hint: "全模态音画联合，API / ComfyUI 出片" },
 ]
 
@@ -79,7 +79,82 @@ export function segmentRuleHint(rule: VideoModelRule): string {
     return `单段 ${min}~${max} 秒；${preferredMin}~${preferredMax} 秒最稳，${fragmentMin}~${fragmentMax} 秒偏碎，建议合并`
   }
 
-  return `单段 ${min}~${max} 秒；超过 ${max} 秒需拆段`
+  const target = rule.target_seconds
+  if (!isUsableSeconds(target)) return ""
+
+  return `平台 ${min}~${max} 秒；生成目标 ${target} 秒，非尾段须精确 ${target} 秒，尾段可 ${min}~${max} 秒`
+}
+
+/** 单镜输入边界：与后端 SHOT_DUR 对齐，前端只保留这一处。 */
+export const SHOT_DURATION_RANGE = { min: 1.5, max: 6 } as const
+
+/** 分镜卡编辑区的即时规则提示；所有秒数均来自当前模型规则。 */
+export function segmentEditRuleHint(
+  rule: VideoModelRule | null | undefined,
+  isFinal: boolean,
+): string {
+  if (!rule || typeof rule !== "object") return "出片模型规则未加载，暂无法校验段合计"
+  const min = rule.min_seconds
+  const max = rule.max_seconds
+  if (!isUsableSeconds(min) || !isUsableSeconds(max)) return "出片模型规则未加载，暂无法校验段合计"
+  if (rule.model === "seedance25") return `2.5 按区间 ${min}~${max} 秒`
+  const target = rule.target_seconds
+  if (!isUsableSeconds(target)) return "固定目标未配置，暂无法校验段合计"
+  return isFinal ? `尾段 ${min}~${max} 秒` : `非尾段必须精确 ${target} 秒`
+}
+
+/** 合计镜头时长；空值或非有限值返回 null，绝不把缺失时长当成 0。 */
+export function sumShotDurations(durations: readonly number[]): number | null {
+  if (durations.length === 0) return null
+  let total = 0
+  for (const duration of durations) {
+    if (!Number.isFinite(duration)) return null
+    total += duration
+  }
+  return Number(total.toFixed(6))
+}
+
+/** 保存分镜卡前的段合计门禁；返回明确的人话错误，不修改任何镜头时长。 */
+export function validateSegmentDurations(
+  rule: VideoModelRule | null | undefined,
+  durations: readonly number[],
+  isFinal: boolean,
+): string | null {
+  if (!rule || typeof rule !== "object") return "出片模型规则未加载，无法校验时长，请刷新后重试"
+  const min = rule.min_seconds
+  const max = rule.max_seconds
+  if (!isUsableSeconds(min) || !isUsableSeconds(max)) return "平台区间未加载，无法校验时长，请刷新后重试"
+
+  if (rule.model !== "seedance25" && !isUsableSeconds(rule.target_seconds)) {
+    return "固定目标未配置，无法校验时长，请刷新后重试"
+  }
+
+  const invalidShotIndex = durations.findIndex(
+    (duration) =>
+      !Number.isFinite(duration) ||
+      duration < SHOT_DURATION_RANGE.min ||
+      duration > SHOT_DURATION_RANGE.max,
+  )
+  if (invalidShotIndex >= 0) {
+    return `第 ${invalidShotIndex + 1} 镜时长须在 ${SHOT_DURATION_RANGE.min}~${SHOT_DURATION_RANGE.max} 秒之间`
+  }
+  const total = sumShotDurations(durations)
+  if (total === null) return "请至少保留一个镜头并填写有效时长"
+
+  if (rule.model === "seedance25") {
+    return total < min || total > max
+      ? `本段合计 ${total} 秒不在平台区间 ${min}~${max} 秒内，请手动调整镜头时长`
+      : null
+  }
+
+  const target = rule.target_seconds
+  if (!isFinal && isUsableSeconds(target) && Math.abs(total - target) > 1e-6) {
+    return `非尾段合计 ${total} 秒，必须精确 ${target} 秒，请手动调整镜头时长`
+  }
+  if (isFinal && (total < min || total > max)) {
+    return `尾段合计 ${total} 秒不在平台区间 ${min}~${max} 秒内，请手动调整镜头时长`
+  }
+  return null
 }
 
 /** 灰栏三组子标题：逐字固定（契约 C-FRONTEND-VIDEO-MODEL@2），组件与单测共用一份 */
@@ -103,7 +178,7 @@ export interface SegmentNoticeGroups {
  * 把一次重判的 warnings / errors 分成三组供灰栏分标题渲染。
  * 顺序：errors 在前（阻断优先），warnings 在后；组内保持后端给的顺序。
  */
-export function splitSegmentNotices(notices: VideoModelEpisodeNotices): SegmentNoticeGroups {
+export function splitSegmentNotices(notices: VideoModelChapterNotices): SegmentNoticeGroups {
   const groups: SegmentNoticeGroups = { mustSplit: [], tooShort: [], tooFragmentary: [] }
   const ordered = [...(notices?.errors ?? []), ...(notices?.warnings ?? [])]
   for (const text of ordered) {
@@ -139,13 +214,13 @@ export function stripSegmentNotices(warnings: readonly string[]): string[] {
 }
 
 /**
- * 把 HTTP 响应的 `episodes`（键为集号字符串）转成以正整数为键的内存状态。
+ * 把 HTTP 响应的 `episodes`（键为章号字符串，字段名沿用后端响应）转成以正整数为键的内存状态。
  * 非正整数键与形状不对的条目一律跳过，绝不补造空数组。
  */
 export function segmentNoticesByEp(
-  episodes: Record<string, VideoModelEpisodeNotices> | null | undefined,
-): Record<number, VideoModelEpisodeNotices> {
-  const byEp: Record<number, VideoModelEpisodeNotices> = {}
+  episodes: Record<string, VideoModelChapterNotices> | null | undefined,
+): Record<number, VideoModelChapterNotices> {
+  const byEp: Record<number, VideoModelChapterNotices> = {}
   for (const [key, notices] of Object.entries(episodes ?? {})) {
     const ep = Number(key)
     if (!Number.isInteger(ep) || ep <= 0) continue

@@ -1,8 +1,7 @@
 import sys
 
-sys.path.insert(0, "scripts")
 
-import action_repeat
+from studio_core import action_repeat
 
 
 def _draft(*scenes):

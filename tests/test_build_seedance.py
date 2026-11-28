@@ -3,12 +3,11 @@
 import re
 import sys
 
-sys.path.insert(0, "scripts")
 
-import build_seedance
+from studio_core import build_seedance
 
 
-H3_SAMPLE = """## 段 1 · 8s
+H3_SAMPLE = """## 段 1 · 15s
 
 [subject_definitions]
 Image 1 = CHR-001 (A); Image 2 = SCN-001 (B).
@@ -27,7 +26,8 @@ Stylized game CG.
 Staged in <Subject 2>.
 [Shot 1] A medium shot of <Subject 1>, standing in mist.
 <Picture 1> is the first frame of [Shot 1], from the previous segment's last frame.
-[Shot 2] At 00:04.000, the camera cuts to a close shot of <Subject 1>, gripping a sword. He says: <d>[Chinese] 签了它，我们两清。</d>
+[Shot 2] At 00:05.000, the camera cuts to a close shot of <Subject 1>, gripping a sword. He says: <d>[Chinese] 签了它，我们两清。</d>
+[Shot 3] At 00:10.000, the camera cuts to a close shot of <Subject 1>, lowering the blade.
 
 [overall_soundscape]
 wind and distant bamboo rustling
@@ -40,7 +40,7 @@ H3_SAMPLE_NA = H3_SAMPLE.replace("sparse low strings", "N/A")
 H3_SAMPLE_EMPTY_MUSIC = H3_SAMPLE.replace("sparse low strings", "")
 
 H3_TWO_SEG = H3_SAMPLE + """
-## 段 2 · 6s
+## 段 2 · 15s
 
 [subject_definitions]
 Image 1 = CHR-001 (A).
@@ -57,6 +57,8 @@ Role: Image 1 locks the appearance of <Subject 1>.
 Stylized game CG.
 Staged in <Subject 2>.
 [Shot 1] A close shot of <Subject 1>, sheathing the sword.
+[Shot 2] At 00:05.000, the camera cuts to a medium shot of <Subject 1>, turning away.
+[Shot 3] At 00:10.000, the camera cuts to a wide shot of <Subject 1>, leaving the grove.
 
 [overall_soundscape]
 wind
@@ -102,18 +104,18 @@ def _adapt20(text=H3_SAMPLE, **kw):
 def test_seedance20_header_and_usage_block():
     text, err = _adapt20()
     assert not err, err
-    assert "# 第 7 集 · Seedance 2.0 提示词（由 H3 编译稿确定性适配）" in text
+    assert "# 第 7 章 · Seedance 2.0 提示词（由 H3 编译稿确定性适配）" in text
     assert "> 用法：按段复制 `### 提示词` 下的正文到 Seedance 2.0；参考图按 `@图片N` 顺序上传，" in text
     assert "> 全部走参考图（全模态参考）模式，不要标首帧/尾帧；每段时长按段头 Xs 填写接口 duration 参数。" in text
-    assert "## 段 1 · 8s" in text
+    assert "## 段 1 · 15s" in text
 
 
 def test_seedance20_reference_section_literal():
     text, err = _adapt20()
     assert not err, err
     assert "### 参考图" in text
-    assert "@图片1 = Ye Fei（a young man with a short black hair）" in text
-    assert "@图片2 = The location（a bamboo grove in morning mist）" in text
+    assert "@图片1 = Ye Fei（a young man with a short black hair.）" in text
+    assert "@图片2 = The location（a bamboo grove in morning mist.）" in text
     # 资产映射行与 Subject 行同号 → 不重复渲染，H3 内部资产号不外泄
     assert "CHR-001" not in text and "SCN-001" not in text
     assert "Role:" not in text
@@ -151,8 +153,8 @@ def test_seedance20_quoted_dialogue_converted_to_braces():
 
 def test_seedance20_at_cut_prefix_stripped_variants():
     variant = H3_SAMPLE.replace(
-        "At 00:04.000, the camera cuts to a close shot",
-        "At 00:04.000, the shot cuts to a close shot")
+        "At 00:05.000, the camera cuts to a close shot",
+        "At 00:05.000, the shot cuts to a close shot")
     text, err = _adapt20(variant)
     assert not err, err
     assert "At 00:" not in text
@@ -172,7 +174,7 @@ def test_seedance20_constraints_section_and_separator():
 def test_seedance20_multi_segment():
     text, err = _adapt20(H3_TWO_SEG)
     assert not err, err
-    assert "## 段 1 · 8s" in text and "## 段 2 · 6s" in text
+    assert "## 段 1 · 15s" in text and "## 段 2 · 15s" in text
     assert text.count("\n---\n") == 2
 
 
@@ -189,14 +191,14 @@ def test_seedance20_forbidden_h3_elements():
 def test_seedance20_names_param_overrides_inner_names():
     text, err = _adapt20(names={1: "叶飞"})
     assert not err, err
-    assert "@图片1 = 叶飞（a young man with a short black hair）" in text
+    assert "@图片1 = 叶飞（a young man with a short black hair.）" in text
     assert "镜头1：A medium shot of 叶飞（@图片1）, standing in mist." in text
 
 
 def test_seedance20_names_none_falls_back_to_inner_names():
     text, err = _adapt20()
     assert not err, err
-    assert "@图片1 = Ye Fei（a young man with a short black hair）" in text
+    assert "@图片1 = Ye Fei（a young man with a short black hair.）" in text
 
 
 def test_seedance20_music_na_or_empty_not_rendered():
@@ -222,7 +224,7 @@ def test_seedance20_error_paths():
 def test_seedance25_regression_verbatim():
     text, err = build_seedance.adapt(H3_25_SAMPLE, 1)
     assert not err, err
-    assert "# 第 1 集 · Seedance 2.5 提示词（由 H3 编译稿确定性适配）" in text
+    assert "# 第 1 章 · Seedance 2.5 提示词（由 H3 编译稿确定性适配）" in text
     assert "Shot 1 [0:00-0:04]" in text
     assert "Shot 2 [0:04-0:08]" in text
     assert "@Image1" in text and "@Image2" in text

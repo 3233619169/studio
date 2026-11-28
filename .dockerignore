@@ -6,7 +6,9 @@
 .env.*
 !.env.example
 .tmp/
+frontend/.tmp/
 .studio/
+data/
 .studio_workspace_state.json
 .projects/
 projects/

@@ -5,7 +5,7 @@
 > 五本素材库合计约 15 万字符——整本读一次就把本章的预算吃光了，所以这里只当目录用。
 >
 > ```bash
-> python <技能目录>/scripts/stage_plan.py --section references/combat-moves.md#一、剑法
+> 分镜工作台的题材检索
 > ```
 >
 > ⛔ 路由只决定「读哪一节」，不改变任何判据：素材库管**打什么招**，`action-craft.md` 管

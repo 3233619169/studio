@@ -88,9 +88,71 @@ def test_parse_chapters_fallback_single_chapter_still_matches_contract(tmp_path)
     assert os.path.isfile(os.path.join(str(tmp_path), "chapters", "ch-001.txt"))
 
 
+def test_parse_chapters_renumbers_duplicate_headings_without_overwrite(tmp_path):
+    """源文标题号重复时按顺序位次落盘：否则 ch-N 互相覆盖、计划与切片错位。"""
+
+    _write_source(tmp_path, "第1章 风起\n正文一\n第2章 云涌\n正文二\n第2章 再涌\n正文三")
+
+    payload = _parse(tmp_path)
+
+    nums = [c["num"] for c in payload["chapters"]]
+    assert nums == [1, 2, 3]
+    chapters_dir = tmp_path / "chapters"
+    for n in nums:
+        assert (chapters_dir / f"ch-{n:03d}.txt").is_file(), "缺 ch-%03d.txt" % n
+    assert "正文三" in (chapters_dir / "ch-003.txt").read_text(encoding="utf-8")
+
+
 def test_parse_chapters_missing_source_raises_404(tmp_path):
     import fastapi
 
     with pytest.raises(fastapi.HTTPException) as exc_info:
         asyncio.run(parse_chapters({"project": str(tmp_path)}))
     assert exc_info.value.status_code == 404
+
+
+def test_parse_chapters_reuses_slices_when_source_unchanged(tmp_path, monkeypatch):
+    """「拆一次就固定」：源文件与切片都没变时，重复解析不得再跑切分/重写。"""
+
+    _write_source(tmp_path, _multi_chapter_text(5))
+    first = _parse(tmp_path)
+    assert first["chapters_count"] == 5
+
+    import server.routers.novel as novel_router
+
+    def _boom(_text):
+        raise AssertionError("重复解析不应再次切章")
+
+    # 若仍走写路径，异常会被吞掉并落到单章兜底，chapters_count 变成 1
+    monkeypatch.setattr(novel_router.novel_index, "detect_chapters", _boom)
+    second = _parse(tmp_path)
+    assert second["chapters_count"] == 5
+
+
+def test_parse_chapters_rebuilds_when_source_changes(tmp_path):
+    _write_source(tmp_path, _multi_chapter_text(5))
+    assert _parse(tmp_path)["chapters_count"] == 5
+
+    _write_source(tmp_path, _multi_chapter_text(3))
+    assert _parse(tmp_path)["chapters_count"] == 3
+
+
+def test_parse_chapters_force_rebuilds_even_when_unchanged(tmp_path, monkeypatch):
+    _write_source(tmp_path, _multi_chapter_text(5))
+    assert _parse(tmp_path)["chapters_count"] == 5
+
+    import server.routers.novel as novel_router
+
+    calls = {"n": 0}
+    original = novel_router.novel_index.detect_chapters
+
+    def _counted(text):
+        calls["n"] += 1
+        return original(text)
+
+    monkeypatch.setattr(novel_router.novel_index, "detect_chapters", _counted)
+    payload = asyncio.run(parse_chapters({"project": str(tmp_path), "force": True}))
+    assert payload["chapters_count"] == 5
+    # force 必须真的重跑切分（切片一次 + 目录以原著为准重建一次）
+    assert calls["n"] >= 1
+    assert (tmp_path / ".studio" / "chapter-split.json").is_file()

@@ -3,7 +3,7 @@
 """test_fidelity_beat_claims.py — 镜级节拍认领（P2）的判据。
 
 只测纯函数 `check_beat_claims`，不读 projects/12 落盘，也不触发任何模型调用。
-正向用例复刻第 1 集的节拍密度；负向用例只改一处，确认「打戏换成两人对峙」和
+正向用例复刻第 1 章的节拍密度；负向用例只改一处，确认「打戏换成两人对峙」和
 「笑改成面无表情」都会被探针报出来。
 """
 
@@ -14,11 +14,8 @@ import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
-_SCRIPTS = os.path.join(_ROOT, "scripts")
-if _SCRIPTS not in sys.path:
-    sys.path.insert(0, _SCRIPTS)
 
-import check_fidelity  # noqa: E402
+from studio_core import check_fidelity  # noqa: E402
 
 MANIFEST = {
     "scenes": [{
@@ -140,9 +137,9 @@ _WEAK_CLAIMS = os.path.join(_ROOT, "tests", "fixtures", "fidelity_weak_claims.js
 
 
 
-def test_golden_ep3_confrontation_negative_control():
-    """负对照：golden ep3 全部动作改「两人对峙」，原可核 4 拍应抓到 3 拍。"""
-    with open(os.path.join(_GOLDEN, "fidelity", "ep-003.json"), encoding="utf-8") as f:
+def test_golden_ch3_confrontation_negative_control():
+    """负对照：golden ch3 全部动作改「两人对峙」，原可核 4 拍应抓到 3 拍。"""
+    with open(os.path.join(_GOLDEN, "fidelity", "ch-003.json"), encoding="utf-8") as f:
         manifest = json.load(f)
     blocks = check_fidelity.load_scripts(_GOLDEN)[3]["scene_blocks"]
     before = check_fidelity.check_beat_claims(manifest, blocks)
@@ -165,7 +162,7 @@ def test_golden_ep3_confrontation_negative_control():
 
 def _golden_weak_claims(project, ep):
     """某集 golden 里「可核但未认领」的节拍集合（(场景, 节拍) 排序）。"""
-    with open(os.path.join(project, "fidelity", "ep-%03d.json" % ep),
+    with open(os.path.join(project, "fidelity", "ch-%03d.json" % ep),
               encoding="utf-8") as handle:
         manifest = json.load(handle)
     blocks = check_fidelity.load_scripts(project)[ep]["scene_blocks"]

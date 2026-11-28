@@ -1,6 +1,7 @@
 # Python
 __pycache__/
 *.py[cod]
+*.egg-info/
 .venv/
 .pytest_cache/
 .ruff_cache/
@@ -43,6 +44,10 @@ pytest-of-*/
 
 # User projects are data, not source
 projects/
+data/
+
+# Gate runner runtime ledger (written by scripts/verify_all.py, not a state source)
+docs/run-log.jsonl
 
 # Frontend
 node_modules/
@@ -57,6 +62,7 @@ dist/
 .opencode/
 .resultverify/
 .screenshots/
+.security/
 .superpowers/
 .trae/
 .trae-html-share-packages/

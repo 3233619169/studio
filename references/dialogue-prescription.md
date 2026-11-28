@@ -100,6 +100,6 @@
 
 ## 五、与门禁的关系
 
-- `check_dialogue.py` 的 `fix_hint` 是**提示**：全部 WARN、退出码 0、不并入 `verify_all` FAIL 集——这些性质不会因为处方层而改变（真源：`check_dialogue.py` 的 `report()` / `as_json()`）。
+- `check_dialogue.py` 的 `fix_hint` 是**提示**：全部 WARN、退出码 0、不并入其它交付门禁——这些性质不会因为处方层而改变（真源：`check_dialogue.py` 的 `report()` / `as_json()`）。
 - **出处口径**：换说法后的台词，`fidelity/ep-NNN.json` 的证据等级从 A0（直引）降为 A1（同义改写）；A1 的登记与核对规则照旧，**不因为「口语化」免检**。`faithful` 模式台词逐字保留——原著台词书面是原著的事，A 类命中按提示人工豁免，**不改**。
 - **新增事实一律落 `open_questions`**：处方结果里只要出现了原著没有的「谁/为什么/后来」，就不是处方，立即回退并登记。

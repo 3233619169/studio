@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang='zh-CN'>
+<head>
+<meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>指令与词典中心 · 重构演示</title>
+<script src='https://cdn.tailwindcss.com'></script>
+<script src='https://unpkg.com/lucide@latest'></script>
+<link rel='stylesheet' href='https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap'>
+<script>
+tailwind.config = {
+  theme: {
+    extend: {
+      fontFamily: {
+        sans: ['Inter', 'system-ui', 'PingFang SC', 'Microsoft YaHei', 'sans-serif'],
+        mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'Consolas', 'monospace']
+      }
+    }
+  }
+}
+</script>
+<style>
+  html, body { height: 100%; }
+  body { font-size: 13px; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: rgba(0,0,0,.12); border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(0,0,0,.22); }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  /* 插槽变量高亮 chip */
+  .var {
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #fde68a;
+    border-radius: 4px;
+    padding: 0 3px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  /* 预览中被注入的变量值高亮 */
+  .var-val {
+    background: #ecfdf5;
+    color: #065f46;
+    border-bottom: 1px dashed #34d399;
+    padding: 0 2px;
+    border-radius: 3px;
+  }
+  /* 行号 */
+  .ln {
+    width: 2.25rem;
+    flex: none;
+    text-align: right;
+    padding-right: .75rem;
+    color: #d4d4d8;
+    user-select: none;
+  }
+  .code-row:hover { background: #fafafa; }
+
+  kbd {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 10px;
+    background: #f4f4f5;
+    border: 1px solid #e4e4e7;
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    padding: 1px 4px;
+    color: #71717a;
+  }
+
+  .nav-item { position: relative; }
+  .nav-item.active {
+    background: #f4f4f5;
+  }
+  .nav-item.active::before {
+    content: '';
+    position: absolute;
+    left: 0; top: 6px; bottom: 6px;
+    width: 3px;
+    border-radius: 99px;
+    background: #18181b;
+  }
+
+  .seg-btn.active {
+    background: #ffffff;
+    color: #18181b;
+    box-shadow: 0 1px 2px rgba(0,0,0,.08);
+  }
+</style>
+</head>
+<body class='h-full overflow-hidden bg-zinc-100 font-sans text-zinc-900 antialiased'>
+
+<!-- ═══════════════ 全局顶栏 ═══════════════ -->
+<header class='flex h-11 items-center justify-between border-b border-zinc-200 bg-white px-4'>
+  <div class='flex items-center gap-2.5'>
+    <div class='flex h-6 w-6 items-center justify-center rounded-md bg-zinc-900 text-white'>
+      <i data-lucide='sparkles' class='h-3.5 w-3.5'></i>
+    </div>
+    <span class='text-[13px] font-semibold tracking-tight'>指令与词典中心</span>
+    <span class='rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] text-zinc-500'>剧本工厂 · 全局规范库</span>
+  </div>
+  <div class='flex items-center gap-3 text-[11px] text-zinc-400'>
+    <span class='hidden md:flex items-center gap-1.5'><kbd>⌘ K</kbd> 搜索</span>
+    <span class='hidden md:flex items-center gap-1.5'><kbd>⌘ S</kbd> 保存</span>
+    <span class='hidden md:flex items-center gap-1.5'><kbd>⌘ ⏎</kbd> 试跑</span>
+    <span class='h-4 w-px bg-zinc-200'></span>
+    <i data-lucide='panel-right' class='h-4 w-4'></i>
+    <i data-lucide='command' class='h-4 w-4'></i>
+    <i data-lucide='ellipsis' class='h-4 w-4'></i>
+  </div>
+</header>
+
+<div class='flex h-[calc(100%-44px)]'>
+
+  <!-- ═══════════════ 左栏：指令与词典库 ═══════════════ -->
+  <aside class='flex w-72 flex-none flex-col border-r border-zinc-200 bg-white'>
+
+    <div class='space-y-3 border-b border-zinc-100 p-3'>
+      <div class='flex items-center justify-between'>
+        <div class='flex items-center gap-1.5'>
+          <i data-lucide='library' class='h-4 w-4 text-zinc-900'></i>
+          <span class='text-[13px] font-semibold'>指令与词典库</span>
+        </div>
+        <div class='flex items-center gap-0.5'>
+          <button class='flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900' title='提交透视镜'>
+            <i data-lucide='layers' class='h-3.5 w-3.5'></i>
+          </button>
+          <button class='flex h-7 w-7 items-center justify-center rounded-md bg-zinc-100 text-zinc-900' title='收起沙箱'>
+            <i data-lucide='terminal' class='h-3.5 w-3.5'></i>
+          </button>
+          <button class='flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900' title='刷新'>
+            <i data-lucide='rotate-cw' class='h-3.5 w-3.5'></i>
+          </button>
+        </div>
+      </div>
+
+      <div class='relative'>
+        <i data-lucide='search' class='absolute left-2.5 top-2 h-3.5 w-3.5 text-zinc-400'></i>
+        <input class='h-8 w-full rounded-md border border-zinc-200 bg-zinc-50 pl-8 pr-9 text-[13px] outline-none placeholder:text-zinc-400 focus:border-zinc-400 focus:bg-white' placeholder='搜索指令、降敏规则、词典…'>
+        <kbd class='absolute right-2 top-[7px]'>⌘K</kbd>
+      </div>
+
+      <!-- 分类 chips：统一栅格 + 计数 -->
+      <div class='grid grid-cols-3 gap-1'>
+        <button class='rounded-md bg-zinc-900 px-1 py-1 text-[11px] font-medium text-white'>全部 · 12</button>
+        <button class='rounded-md bg-zinc-50 px-1 py-1 text-[11px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900'>提交透视镜</button>
+        <button class='rounded-md bg-zinc-50 px-1 py-1 text-[11px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900'>画风中枢 · 1</button>
+        <button class='rounded-md bg-zinc-50 px-1 py-1 text-[11px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900'>编剧转剧本 · 4</button>
+        <button class='rounded-md bg-zinc-50 px-1 py-1 text-[11px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900'>章节大纲 · 2</button>
+        <button class='rounded-md bg-zinc-50 px-1 py-1 text-[11px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900'>审核降敏 · 2</button>
+        <button class='rounded-md bg-zinc-50 px-1 py-1 text-[11px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900'>资产设定</button>
+        <button class='rounded-md bg-zinc-50 px-1 py-1 text-[11px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900'>分镜视频 · 1</button>
+        <button class='rounded-md bg-zinc-50 px-1 py-1 text-[11px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900'>控制词典 · 2</button>
+      </div>
+    </div>
+
+    <div class='flex-1 space-y-5 overflow-y-auto p-2.5'>
+
+      <!-- 分组：视觉画风中枢 -->
+      <section>
+        <div class='sticky top-0 z-10 mb-1.5 flex items-center justify-between bg-white px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400'>
+          <span class='flex items-center gap-1.5'><i data-lucide='palette' class='h-3 w-3'></i>视觉画风中枢 (Style Cards)</span>
+          <span>1</span>
+        </div>
+        <button class='nav-item flex w-full flex-col gap-1 rounded-lg px-3 py-2.5 text-left hover:bg-zinc-50'>
+          <div class='flex w-full items-center justify-between'>
+            <div class='flex min-w-0 items-center gap-1.5'>
+              <span class='rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white'>K01</span>
+              <span class='truncate text-[13px] font-medium'>3D 国漫半写实</span>
+            </div>
+            <span class='flex flex-none items-center gap-1 rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-500'><i data-lucide='lock' class='h-2.5 w-2.5'></i>已锁定</span>
+          </div>
+          <div class='flex w-full items-center justify-between text-[11px] text-zinc-400'>
+            <span>原型: ①</span>
+            <span class='font-mono'>15 组参数</span>
+          </div>
+        </button>
+      </section>
+
+      <!-- 分组：大模型提示词指令 -->
+      <section>
+        <div class='sticky top-0 z-10 mb-1.5 flex items-center justify-between bg-white px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400'>
+          <span class='flex items-center gap-1.5'><i data-lucide='wand-2' class='h-3 w-3'></i>大模型提示词指令</span>
+          <span>8</span>
+        </div>
+        <div class='space-y-0.5'>
+
+          <button class='nav-item active flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left'>
+            <div class='flex w-full items-center justify-between gap-2'>
+              <span class='truncate text-[13px] font-medium'>剧本初稿转写指令 (原著切片转短剧净稿剧本)</span>
+              <span class='h-1.5 w-1.5 flex-none rounded-full bg-emerald-500' title='出厂默认'></span>
+            </div>
+            <span class='truncate text-[11px] text-zinc-400'>将原著小说切片改编为净稿剧本正文：只写戏，不写景别/运镜/时长…</span>
+          </button>
+
+          <button class='nav-item flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left hover:bg-zinc-50'>
+            <div class='flex w-full items-center justify-between gap-2'>
+              <span class='truncate text-[13px] font-medium'>剧本总监精修与增量润色指令</span>
+              <span class='h-1.5 w-1.5 flex-none rounded-full bg-amber-500' title='剧目级已覆写'></span>
+            </div>
+            <span class='truncate text-[11px] text-zinc-400'>根据人工批注与精修意见，对原分镜剧本进行针对性润色、节奏收束…</span>
+          </button>
+
+          <button class='nav-item flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left hover:bg-zinc-50'>
+            <div class='flex w-full items-center justify-between gap-2'>
+              <span class='truncate text-[13px] font-medium'>剧本截断补齐与悬念收尾指令</span>
+              <span class='h-1.5 w-1.5 flex-none rounded-full bg-emerald-500'></span>
+            </div>
+            <span class='truncate text-[11px] text-zinc-400'>当剧本生成遇到输出截断或末尾钩子未兑现时触发，仅补齐缺口…</span>
+          </button>
+
+          <button class='nav-item flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left hover:bg-zinc-50'>
+            <div class='flex w-full items-center justify-between gap-2'>
+              <span class='truncate text-[13px] font-medium'>台词口语化与拟人去书面化指令</span>
+              <span class='h-1.5 w-1.5 flex-none rounded-full bg-emerald-500'></span>
+            </div>
+            <span class='truncate text-[11px] text-zinc-400'>专治台词机械感。将小说旁白式、书面化的长句重构为影视口语…</span>
+          </button>
+
+          <button class='nav-item flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left hover:bg-zinc-50'>
+            <div class='flex w-full items-center justify-between gap-2'>
+              <span class='truncate text-[13px] font-medium'>章节规划与要素提取指令 (chapter_direct)</span>
+              <span class='h-1.5 w-1.5 flex-none rounded-full bg-emerald-500'></span>
+            </div>
+            <span class='truncate text-[11px] text-zinc-400'>按章节目录逐章提取剧情要素：模型对单章原文输出该章的情节点…</span>
+          </button>
+
+          <button class='nav-item flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left hover:bg-zinc-50'>
+            <div class='flex w-full items-center justify-between gap-2'>
+              <span class='truncate text-[13px] font-medium'>原著全篇大纲与主线冲突提炼指令</span>
+              <span class='h-1.5 w-1.5 flex-none rounded-full bg-emerald-500'></span>
+            </div>
+            <span class='truncate text-[11px] text-zinc-400'>提炼全剧世界观底座、主角核心动机、主要对抗势力与高潮节点…</span>
+          </button>
+
+          <button class='nav-item flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left hover:bg-zinc-50'>
+            <div class='flex w-full items-center justify-between gap-2'>
+              <span class='truncate text-[13px] font-medium'>平台安全合规与审核防线指令</span>
+              <span class='h-1.5 w-1.5 flex-none rounded-full bg-emerald-500'></span>
+            </div>
+            <span class='truncate text-[11px] text-zinc-400'>针对短剧主流平台（红果、抖音、快手、微信小程序等）的审核红线…</span>
+          </button>
+
+          <button class='nav-item flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left hover:bg-zinc-50'>
+            <div class='flex w-full items-center justify-between gap-2'>
+              <span class='truncate text-[13px] font-medium'>暴力伤害物理受力转译指令 (ZeroBlood 规范)</span>
+              <span class='h-1.5 w-1.5 flex-none rounded-full bg-emerald-500'></span>
+            </div>
+            <span class='truncate text-[11px] text-zinc-400'>短剧打戏不过审的最大卡点是血腥暴力。本指令执行 ZeroBlood 转译…</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 分组：控制词典 -->
+      <section>
+        <div class='sticky top-0 z-10 mb-1.5 flex items-center justify-between bg-white px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400'>
+          <span class='flex items-center gap-1.5'><i data-lucide='book-open' class='h-3 w-3'></i>控制词典</span>
+          <span>2</span>
+        </div>
+        <div class='space-y-0.5'>
+          <button class='nav-item flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left hover:bg-zinc-50'>
+            <div class='flex w-full items-center justify-between gap-2'>
+              <span class='truncate text-[13px] font-medium'>违禁词降敏替换词典</span>
+              <span class='h-1.5 w-1.5 flex-none rounded-full bg-amber-500'></span>
+            </div>
+            <span class='truncate text-[11px] text-zinc-400'>平台审核敏感词 → 安全替代表述映射，共 1,284 条</span>
+          </button>
+          <button class='nav-item flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left hover:bg-zinc-50'>
+            <div class='flex w-full items-center justify-between gap-2'>
+              <span class='truncate text-[13px] font-medium'>分镜运镜控制词典</span>
+              <span class='h-1.5 w-1.5 flex-none rounded-full bg-emerald-500'></span>
+            </div>
+            <span class='truncate text-[11px] text-zinc-400'>景别 / 运镜 / 焦段标准术语白名单，共 96 条</span>
+          </button>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <!-- ═══════════════ 中栏：指令编辑器 ═══════════════ -->
+  <main class='flex-1 space-y-4 overflow-y-auto bg-zinc-50 p-5'>
+
+    <!-- 头部信息卡 -->
+    <div class='rounded-xl border border-zinc-200 bg-white p-5'>
+      <div class='flex items-start justify-between gap-4'>
+        <div class='min-w-0'>
+          <div class='flex flex-wrap items-center gap-2'>
+            <h1 class='text-[19px] font-bold tracking-tight'>剧本初稿转写指令（原著切片转短剧净稿剧本）</h1>
+            <span class='flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700'>
+              <span class='h-1.5 w-1.5 rounded-full bg-amber-500'></span>未保存修改
+            </span>
+          </div>
+          <div class='mt-1.5 flex flex-wrap items-center gap-1.5'>
+            <span class='rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600'>script_draft</span>
+            <span class='rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700'>出厂默认规范</span>
+            <span class='text-[11px] text-zinc-300'>·</span>
+            <span class='text-[11px] text-zinc-400'>草稿改动仅保存在本剧目，不影响出厂配置</span>
+          </div>
+        </div>
+        <div class='flex flex-none items-center gap-1.5'>
+          <button class='flex h-8 items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2.5 text-[12px] text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900'>
+            <i data-lucide='git-compare' class='h-3.5 w-3.5'></i>对比出厂
+          </button>
+          <button class='flex h-8 items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2.5 text-[12px] text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900'>
+            <i data-lucide='layers' class='h-3.5 w-3.5'></i>透视镜装配
+          </button>
+          <button class='flex h-8 items-center gap-1.5 rounded-md bg-zinc-900 px-3 text-[12px] font-medium text-white hover:bg-zinc-800'>
+            <i data-lucide='save' class='h-3.5 w-3.5'></i>保存覆写 <kbd class='border-zinc-700 bg-zinc-800 text-zinc-300'>⌘S</kbd>
+          </button>
+        </div>
+      </div>
+
+      <p class='mt-3 max-w-3xl text-[12px] leading-relaxed text-zinc-500'>
+        将原著小说切片改编为净稿剧本正文：只写戏，不写景别/运镜/时长/镜号（分镜由后续阶段生成）；含台词纪律（LINE_CHAR_MAX、语速、mark 白名单、语气占比）。system_prompt 注册时保留 {{target_seconds}}/{{speech_lo}}/{{speech_hi}} 插槽，调用时按本章真实秒数渲染（不把 0 秒固化进 system）。
+      </p>
+
+      <div class='mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-zinc-100 pt-3 text-[12px] text-zinc-500'>
+        <span class='flex items-center gap-1.5'><i data-lucide='cpu' class='h-3.5 w-3.5 text-zinc-400'></i>推荐模型: <b class='font-semibold text-zinc-800'>DeepSeek-V3 / Spark-X2.6</b>, Temperature 0.7</span>
+        <span class='flex items-center gap-1.5'><i data-lucide='tag' class='h-3.5 w-3.5 text-zinc-400'></i>所属类别: <b class='font-semibold text-zinc-800'>编剧与转剧本</b></span>
+        <span class='flex items-center gap-1.5'><i data-lucide='history' class='h-3.5 w-3.5 text-zinc-400'></i>更新于 2026-11-20</span>
+      </div>
+    </div>
+
+    <!-- System Prompt 卡片 -->
+    <div class='overflow-hidden rounded-xl border border-zinc-200 bg-white'>
+      <div class='flex items-center justify-between border-b border-zinc-100 px-4 py-3'>
+        <div>
+          <div class='flex items-center gap-1.5 text-[13px] font-semibold'>
+            <i data-lucide='wand-2' class='h-3.5 w-3.5 text-zinc-900'></i>
+            System Prompt <span class='font-normal text-zinc-400'>（系统角色定位与核心格式规范）</span>
+          </div>
+          <p class='mt-0.5 text-[11px] text-zinc-400'>定义大模型的人设、业务铁律、短剧节奏标准与严禁违规项，作为 System 角色首位注入。</p>
+        </div>
+        <div class='flex flex-none items-center gap-1.5'>
+          <span class='rounded-full bg-zinc-100 px-2 py-0.5 font-mono text-[10px] text-zinc-500'>1404 字符</span>
+          <span class='rounded-full bg-zinc-100 px-2 py-0.5 font-mono text-[10px] text-zinc-500'>≈ 468 tok</span>
+          <button class='flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900' title='复制'>
+            <i data-lucide='copy' class='h-3.5 w-3.5'></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- IDE 式编辑区：行号 + 变量高亮 -->
+      <div class='max-h-72 overflow-y-auto py-2 font-mono text-[12px] leading-6 text-zinc-800'>
+        <div class='code-row flex'><span class='ln'>1</span><span class='whitespace-pre-wrap'>你是小说改编剧本师，把小说原文改写成短剧剧本。只输出纯 JSON，不要 markdown 或解释。</span></div>
+        <div class='code-row flex'><span class='ln'>2</span><span></span></div>
+        <div class='code-row flex'><span class='ln'>3</span><span class='whitespace-pre-wrap'>【输入】本章原文切片与前情账，本章参考时长 <span class='var'>{{target_seconds}}</span> 秒。本章开场必须接住前情账里的上章出口，上</span></div>
+        <div class='code-row flex'><span class='ln'>4</span><span class='whitespace-pre-wrap'>一章的最后变化直接触发本章第一动作。只写剧本正文：不写景别、运镜、镜号与出处台账键。</span></div>
+        <div class='code-row flex'><span class='ln'>5</span><span></span></div>
+        <div class='code-row flex'><span class='ln'>6</span><span class='whitespace-pre-wrap'>【改写边界】只写原文有的事实，不发明原文没有的反转、钩子、爽点或人物；冲突时裁决顺序：原文事实 &gt; 章节规划 &gt;</span></div>
+        <div class='code-row flex'><span class='ln'>7</span><span class='whitespace-pre-wrap'>本稿；禁止自由新增身份、能力、证据、胜负或结局。对白可微调口语，但不改事实与情节顺序。</span></div>
+        <div class='code-row flex'><span class='ln'>8</span><span></span></div>
+        <div class='code-row flex'><span class='ln'>9</span><span class='whitespace-pre-wrap'>【节奏铁律】对白单行不超过 LINE_CHAR_MAX，语速区间 <span class='var'>{{speech_lo}}</span>–<span class='var'>{{speech_hi}}</span> 字/秒；mark 白名单之外</span></div>
+        <div class='code-row flex'><span class='ln'>10</span><span class='whitespace-pre-wrap'>的情绪标记一律剥离；单章台词占比不得超过设定阈值，超出即压缩旁白复述。</span></div>
+        <div class='code-row flex'><span class='ln'>11</span><span></span></div>
+        <div class='code-row flex'><span class='ln'>12</span><span class='whitespace-pre-wrap'>【输出契约】仅输出 JSON：{chapter: 章号, lines: [...]}；任何解释、前后缀、代码围栏均视为违约输出。</span></div>
+      </div>
+
+      <div class='flex items-center justify-between border-t border-zinc-100 bg-zinc-50/60 px-4 py-1.5 font-mono text-[10px] text-zinc-400'>
+        <span>12 行 · UTF-8 · Plain Text</span>
+        <span class='flex items-center gap-1'>插槽变量 <b class='text-zinc-600'>3/6</b> 已使用<i data-lucide='circle-check' class='h-3 w-3 text-emerald-500'></i></span>
+      </div>
+    </div>
+
+    <!-- User Template 卡片 -->
+    <div class='overflow-hidden rounded-xl border border-zinc-200 bg-white'>
+      <div class='flex items-center justify-between border-b border-zinc-100 px-4 py-3'>
+        <div>
+          <div class='flex items-center gap-1.5 text-[13px] font-semibold'>
+            <i data-lucide='layout-template' class='h-3.5 w-3.5 text-zinc-900'></i>
+            User Template <span class='font-normal text-zinc-400'>（任务执行与插槽变量模板）</span>
+          </div>
+          <p class='mt-0.5 text-[11px] text-zinc-400'>用于构建发给大模型的真实任务请求，支持通过双花括号插入动态变量插槽。</p>
+        </div>
+        <div class='flex flex-none items-center gap-1.5'>
+          <span class='rounded-full bg-zinc-100 px-2 py-0.5 font-mono text-[10px] text-zinc-500'>249 字符</span>
+          <span class='rounded-full bg-zinc-100 px-2 py-0.5 font-mono text-[10px] text-zinc-500'>≈ 96 tok</span>
+          <button class='flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900' title='复制'>
+            <i data-lucide='copy' class='h-3.5 w-3.5'></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- 变量插入 chips -->
+      <div class='flex flex-wrap items-center gap-1.5 border-b border-zinc-100 bg-zinc-50/50 px-4 py-2'>
+        <span class='text-[11px] text-zinc-400'>点击插入变量:</span>
+        <button class='flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2 py-0.5 font-mono text-[11px] text-zinc-600 hover:border-zinc-400'><i data-lucide='check' class='h-3 w-3 text-emerald-500'></i>{{chapter}}</button>
+        <button class='flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2 py-0.5 font-mono text-[11px] text-zinc-600 hover:border-zinc-400'><i data-lucide='check' class='h-3 w-3 text-emerald-500'></i>{{story_context}}</button>
+        <button class='flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2 py-0.5 font-mono text-[11px] text-zinc-600 hover:border-zinc-400'><i data-lucide='check' class='h-3 w-3 text-emerald-500'></i>{{source_text}}</button>
+        <button class='flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2 py-0.5 font-mono text-[11px] text-zinc-600 hover:border-zinc-400'><i data-lucide='check' class='h-3 w-3 text-emerald-500'></i>{{target_seconds}}</button>
+        <button class='flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2 py-0.5 font-mono text-[11px] text-zinc-400 hover:border-zinc-400'><i data-lucide='plus' class='h-3 w-3'></i>{{speech_lo}}</button>
+        <button class='flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2 py-0.5 font-mono text-[11px] text-zinc-400 hover:border-zinc-400'><i data-lucide='plus' class='h-3 w-3'></i>{{speech_hi}}</button>
+      </div>
+
+      <div class='py-2 font-mono text-[12px] leading-6 text-zinc-800'>
+        <div class='code-row flex'><span class='ln'>1</span><span class='whitespace-pre-wrap'>请为第 <span class='var'>{{chapter}}</span> 章生成短剧剧本。</span></div>
+        <div class='code-row flex'><span class='ln'>2</span><span></span></div>
+        <div class='code-row flex'><span class='ln'>3</span><span class='whitespace-pre-wrap'><span class='var'>{{story_context}}</span>【参考原著小说切片】：</span></div>
+        <div class='code-row flex'><span class='ln'>4</span><span class='whitespace-pre-wrap'><span class='var'>{{source_text}}</span></span></div>
+        <div class='code-row flex'><span class='ln'>5</span><span></span></div>
+        <div class='code-row flex'><span class='ln'>6</span><span class='whitespace-pre-wrap'>【制作指标】：</span></div>
+        <div class='code-row flex'><span class='ln'>7</span><span class='whitespace-pre-wrap'>- 本章参考时长：<span class='var'>{{target_seconds}}</span> 秒</span></div>
+      </div>
+
+      <div class='flex items-center justify-between border-t border-zinc-100 bg-zinc-50/60 px-4 py-1.5 font-mono text-[10px] text-zinc-400'>
+        <span>7 行 · UTF-8 · Template</span>
+        <span class='flex items-center gap-1'>插槽变量 <b class='text-zinc-600'>4/6</b> 已使用<i data-lucide='circle-check' class='h-3 w-3 text-emerald-500'></i></span>
+      </div>
+    </div>
+
+    <div class='h-6'></div>
+  </main>
+
+  <!-- ═══════════════ 右栏：沙箱调试中心 ═══════════════ -->
+  <aside class='flex w-[380px] flex-none flex-col border-l border-zinc-200 bg-white'>
+
+    <div class='flex h-11 flex-none items-center justify-between border-b border-zinc-100 px-4'>
+      <div class='flex items-center gap-2'>
+        <i data-lucide='terminal' class='h-4 w-4 text-zinc-900'></i>
+        <span class='text-[13px] font-semibold'>沙箱调试中心</span>
+      </div>
+      <span class='rounded-full bg-zinc-100 px-2 py-0.5 font-mono text-[10px] text-zinc-500'>~2009 Tokens</span>
+    </div>
+
+    <!-- 三段式 Tab -->
+    <div class='flex-none border-b border-zinc-100 p-2'>
+      <div class='flex rounded-lg bg-zinc-100 p-0.5 text-[12px] text-zinc-500'>
+        <button class='seg-btn active flex-1 rounded-md px-2 py-1.5 font-medium' data-tab='vars'>变量填充 <span class='font-mono text-[10px] text-zinc-400'>6</span></button>
+        <button class='seg-btn flex-1 rounded-md px-2 py-1.5' data-tab='preview'>组装预览</button>
+        <button class='seg-btn flex-1 rounded-md px-2 py-1.5' data-tab='result'>运行结果</button>
+      </div>
+    </div>
+
+    <div class='flex-1 overflow-y-auto'>
+
+      <!-- 面板：变量填充 -->
+      <div id='pane-vars' class='space-y-3 p-4'>
+        <div class='flex items-center justify-between text-[11px] font-medium text-zinc-500'>
+          <span>插槽变量填充 (Mock)</span>
+          <span>6 个变量 · 自动从模板检测</span>
+        </div>
+
+        <div class='space-y-1'>
+          <label class='font-mono text-[11px] font-medium text-zinc-900'>{{chapter}} <span class='ml-1 font-sans font-normal text-zinc-400'>章号</span></label>
+          <input class='sandbox-var h-8 w-full rounded-md border border-zinc-200 bg-white px-2.5 font-mono text-[12px] outline-none focus:border-zinc-400' data-key='chapter' value='1'>
+        </div>
+
+        <div class='space-y-1'>
+          <label class='font-mono text-[11px] font-medium text-zinc-900'>{{source_text}} <span class='ml-1 font-sans font-normal text-zinc-400'>原著小说切片</span></label>
+          <textarea class='sandbox-var w-full resize-none rounded-md border border-zinc-200 bg-white p-2.5 font-mono text-[12px] leading-5 outline-none focus:border-zinc-400' rows='2' data-key='source_text'>陈平站在破庙前，雨水顺着剑鞘滴落 …</textarea>
+        </div>
+
+        <div class='space-y-1'>
+          <label class='font-mono text-[11px] font-medium text-zinc-900'>{{story_context}} <span class='ml-1 font-sans font-normal text-zinc-400'>跨章前情账（自动注入）</span></label>
+          <textarea class='sandbox-var w-full resize-none rounded-md border border-zinc-200 bg-white p-2.5 font-mono text-[12px] leading-5 outline-none focus:border-zinc-400' rows='2' data-key='story_context'>【前情账】- 上章出口：当众决裂</textarea>
+        </div>
+
+        <div class='space-y-1'>
+          <label class='font-mono text-[11px] font-medium text-zinc-900'>{{target_seconds}} <span class='ml-1 font-sans font-normal text-zinc-400'>单章目标时长(秒)</span></label>
+          <input class='sandbox-var h-8 w-full rounded-md border border-zinc-200 bg-white px-2.5 font-mono text-[12px] outline-none focus:border-zinc-400' data-key='target_seconds' value='90'>
+        </div>
+
+        <div class='space-y-1'>
+          <label class='font-mono text-[11px] font-medium text-zinc-900'>{{speech_lo}} <span class='ml-1 font-sans font-normal text-zinc-400'>语速下限(字/秒)</span></label>
+          <input class='sandbox-var h-8 w-full rounded-md border border-zinc-200 bg-white px-2.5 font-mono text-[12px] outline-none focus:border-zinc-400' data-key='speech_lo' value='测试文本内容 …'>
+        </div>
+
+        <div class='space-y-1'>
+          <label class='font-mono text-[11px] font-medium text-zinc-900'>{{speech_hi}} <span class='ml-1 font-sans font-normal text-zinc-400'>语速上限(字/秒)</span></label>
+          <input class='sandbox-var h-8 w-full rounded-md border border-zinc-200 bg-white px-2.5 font-mono text-[12px] outline-none focus:border-zinc-400' data-key='speech_hi' value='测试文本内容 …'>
+        </div>
+      </div>
+
+      <!-- 面板：组装预览 -->
+      <div id='pane-preview' class='hidden p-4'>
+        <div class='mb-2 flex items-center justify-between text-[11px] font-medium text-zinc-500'>
+          <span>实时组装任务指令</span>
+          <span class='flex items-center gap-1'><span class='h-1.5 w-1.5 rounded-full bg-emerald-500'></span>变量值已注入高亮</span>
+        </div>
+        <div id='preview-box' class='whitespace-pre-wrap rounded-lg border border-zinc-200 bg-zinc-50 p-3 font-mono text-[12px] leading-6 text-zinc-700'></div>
+      </div>
+
+      <!-- 面板：运行结果 -->
+      <div id='pane-result' class='hidden space-y-3 p-4'>
+        <div id='result-empty' class='flex flex-col items-center gap-2 py-10 text-center text-zinc-400'>
+          <i data-lucide='flask-conical' class='h-8 w-8'></i>
+          <p class='text-[12px]'>尚未试跑。点击下方「立即单测试跑」验证当前指令。</p>
+        </div>
+        <div id='result-card' class='hidden overflow-hidden rounded-lg border border-zinc-200'>
+          <div class='flex items-center justify-between border-b border-zinc-100 bg-white px-3 py-2'>
+            <span class='flex items-center gap-1.5 text-[11px] font-medium'><i data-lucide='cpu' class='h-3.5 w-3.5 text-zinc-400'></i>DeepSeek-V3</span>
+            <div class='flex items-center gap-1.5'>
+              <span class='rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700'>成功</span>
+              <span class='rounded-full bg-zinc-100 px-2 py-0.5 font-mono text-[10px] text-zinc-500'>2140 ms</span>
+            </div>
+          </div>
+          <pre class='max-h-72 overflow-y-auto bg-zinc-50 p-3 font-mono text-[11px] leading-5 text-zinc-800'>{
+  "chapter": 1,
+  "lines": [
+    { "spk": "旁白", "txt": "雨夜，破庙檐角滴着水。" },
+    { "spk": "陈平", "txt": "剑还在，人就还没输。" },
+    { "spk": "旁白", "txt": "他抬手按剑，指节发白。" }
+  ]
+}</pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- 吸底试跑按钮 -->
+    <div class='flex-none border-t border-zinc-100 bg-white p-3'>
+      <button id='run-btn' class='flex h-9 w-full items-center justify-center gap-2 rounded-md bg-zinc-900 text-[13px] font-medium text-white hover:bg-zinc-800 disabled:opacity-60'>
+        <i data-lucide='play' class='h-4 w-4'></i><span id='run-label'>立即单测试跑 (Test Run)</span><kbd class='border-zinc-700 bg-zinc-800 text-zinc-300'>⌘⏎</kbd>
+      </button>
+    </div>
+  </aside>
+</div>
+
+<script>
+  lucide.createIcons();
+
+  // ── 沙箱 Tab 切换 ──
+  const segBtns = document.querySelectorAll('.seg-btn');
+  const panes = { vars: 'pane-vars', preview: 'pane-preview', result: 'pane-result' };
+  function switchTab(name) {
+    segBtns.forEach(function (b) { b.classList.toggle('active', b.dataset.tab === name); });
+    Object.keys(panes).forEach(function (k) {
+      document.getElementById(panes[k]).classList.toggle('hidden', k !== name);
+    });
+  }
+  segBtns.forEach(function (b) { b.addEventListener('click', function () { switchTab(b.dataset.tab); }); });
+
+  // ── 组装预览：变量实时替换 ──
+  var template = '请为第 {{chapter}} 章生成短剧剧本。\n\n{{story_context}}【参考原著小说切片】：\n{{source_text}}\n\n【制作指标】：\n- 本章参考时长：{{target_seconds}} 秒\n- 语速区间：{{speech_lo}}–{{speech_hi}} 字/秒';
+  function renderPreview() {
+    var out = template;
+    document.querySelectorAll('.sandbox-var').forEach(function (el) {
+      var key = el.dataset.key;
+      var val = el.value || '{{' + key + '}}';
+      var chip = '<span class="var-val"></span>';
+      out = out.split('{{' + key + '}}').join('' + key + '');
+    });
+    // 先转义再替换，保证安全
+    var esc = out.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    document.querySelectorAll('.sandbox-var').forEach(function (el) {
+      var key = el.dataset.key;
+      var val = (el.value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') || ('{{' + key + '}}');
+      esc = esc.split('' + key + '').join('<span class="var-val">' + val + '</span>');
+    });
+    document.getElementById('preview-box').innerHTML = esc;
+  }
+  document.querySelectorAll('.sandbox-var').forEach(function (el) {
+    el.addEventListener('input', renderPreview);
+  });
+  renderPreview();
+
+  // ── 试跑：模拟运行并跳到结果 ──
+  var runBtn = document.getElementById('run-btn');
+  var runLabel = document.getElementById('run-label');
+  runBtn.addEventListener('click', function () {
+    runBtn.disabled = true;
+    runLabel.textContent = '模型正在推理生成中…';
+    setTimeout(function () {
+      runBtn.disabled = false;
+      runLabel.textContent = '立即单测试跑 (Test Run)';
+      document.getElementById('result-empty').classList.add('hidden');
+      document.getElementById('result-card').classList.remove('hidden');
+      switchTab('result');
+    }, 1400);
+  });
+
+  // ── 左栏列表选中态 ──
+  document.querySelectorAll('.nav-item').forEach(function (item) {
+    item.addEventListener('click', function () {
+      document.querySelectorAll('.nav-item').forEach(function (i) { i.classList.remove('active'); });
+      item.classList.add('active');
+    });
+  });
+</script>
+</body>
+</html>

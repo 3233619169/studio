@@ -39,5 +39,34 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
+    build: {
+      // Vite 8 的打包器是 rolldown：分包配置走 output.codeSplitting
+      // （旧的 output.manualChunks / advancedChunks 已废弃，类型上也不再推荐）。
+      // 业务页面由 React.lazy 自动切块；这里只把长期稳定的第三方按用途固定成
+      // 「运行时 / UI 组件 / 图标」三块，让主包只装应用自身代码，命中缓存也更稳。
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-react',
+                test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 3,
+              },
+              {
+                name: 'vendor-ui',
+                test: /node_modules[\\/](@radix-ui|radix-ui|cmdk|sonner|motion|tailwind-merge|clsx|class-variance-authority)[\\/]/,
+                priority: 2,
+              },
+              {
+                name: 'vendor-icons',
+                test: /node_modules[\\/]lucide-react[\\/]/,
+                priority: 2,
+              },
+            ],
+          },
+        },
+      },
+    },
   }
 })

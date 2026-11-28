@@ -1,28 +1,29 @@
 # 门禁症状索引（Rule-Code → 症状 → 怎么改 → 文档锚点）
 
+> **Web 唯一入口**：所有门禁都在 Web 工作台执行并展示——剧本门在剧本页，分镜/内容门在分镜页，编译锁与平台规格在交付页；本表是这些 FAIL/WARN 的索引，判据统一位于 `studio_core/`。
 > **何时读**：任何一道门报 FAIL/WARN 之后，先来这里对号入座，再翻对应文档。
 > 真源纪律：本表只做**索引**，判据原文一律以代码为准；每行标注真源文件。
 > 码的现状（诚实声明）：显式规则码集中在 `shot.*`（连续性）与 `script.draft.*`（正式剧本门）；
-> 其余门由 `drama_core.code_for(gate, msg)` 从消息派生（`drama_core.py:171-180`），
+> 其余门由 `gate_engine.code_for(gate, msg)` 从消息派生（`studio_core/gate_engine.py`），
 > 所以本表以「门 × 症状关键词」为主键——搜 FAIL 消息里的关键词即可定位本表。
-> 改判据不改这里会漂移：新增/更名症状时同步本表（`verify_all --skill` 不查本表，靠自觉）。
+> 改判据不改这里会漂移：新增/更名症状时同步本表（没有自动文档门，靠 code review 与 pytest）。
 
 ## 一、排障顺序（先看这个）
 
-1. `drama.py check` 输出按门分组（`[gate] FAIL n · WARN n`）——先看 FAIL 所在的**门**；
+1. 在剧本页 / 分镜工作台 / 交付页查看对应门的 `[gate] FAIL n · WARN n`——先看 FAIL 所在的**门**；
 2. 在本表找到对应行 → 按「怎么改」处理；
-3. 处理不了 → 翻「文档锚点」列的原始文档；还处理不了 → 用 `drama.py next` 问下一步；
-4. 确认是误报且确属项目特殊性 → 走豁免（`gate_waivers.py`，逐条留理由），**不许改判据放水**。
+3. 处理不了 → 看项目台的章节进度与「下一层缺什么」；仍处理不了再翻「文档锚点」列的原始文档。
+4. 确认是误报且确属项目特殊性 → 走豁免（`studio_core/gate_waivers.py`，逐条留理由），**不许改判据放水**。
 
 ## 二、script 门（剧本格式与节奏）
 
-真源：`check_script.py`（`check_episode:513-806`；WARN 不影响退出码，只有 FAIL 计入）。
+真源：`studio_core/check_script.py`（`check_episode`；WARN 不影响退出码，只有 FAIL 计入）。
 
 | 症状（消息关键词） | 级别 | 怎么改 | 文档锚点 |
 |---|---|---|---|
 | 无【镜】行 / 镜数不足 | FAIL | 补逐镜稿；每集 ≥13 镜（档位随 target 变） | script-format.md §逐镜 |
 | 缺时长 / 总时长不足 | FAIL | 每镜写秒数；核对单镜 1.5–6s | script-format.md#硬指标 |
-| 台词占比不足 / 超 75% | FAIL/WARN | 折算 4.5 字/秒（唯一真源 `episode_budget.SPEECH_RATE`）；打戏 18% 起 | dialogue-doctor.md §二 |
+| 台词占比不足 / 超 75% | FAIL/WARN | 折算 4.5 字/秒（唯一真源 `prompt_rules.SPEECH_RATE`）；打戏 18% 起 | dialogue-doctor.md §二 |
 | 逐镜字数不足 / 超软上限 | FAIL/WARN | 台词按 4.5 字/秒折算；动作压缩 | script-format.md §镜行 |
 | 未建卡说话人 | FAIL | 台词说话人必须在人物表/接线单建卡 | script-format.md#建卡 |
 | 无【场景】/ 场景数超上限 | FAIL/WARN | 每集 1–3 场；场景头 `地点 · 时间 · 内外` | script-format.md:129-141 |
@@ -31,10 +32,11 @@
 | 超长台词（>30 字） | WARN | 断句→转述→画外→拆集（不许编第五种） | fidelity.md#台词出处 |
 | 空泛情绪词 / 情绪词（动作行） | WARN | 情绪落成动作与表情信号，不写结论词 | emotion-beat.md |
 | 表外说话人 | WARN | 台词说话人加进人物表 | script-format.md |
+| 剧本正文 N 字低于下限 | FAIL（生成通道 C-FLOOR） | 字数不是配额：阈值 = `max(秒×5.6÷2, 原文÷2)`（`chapter_budget.script_body_floor`）；先查原文切片是否被截断，再按原文逐段补齐，不许注水 | `server/routers/script.py:559-567` |
 
 ## 三、script.draft 门（正式剧本，进 Studio 逐场）
 
-真源：`studio_server.script_draft_text_diagnostics`（`studio_server.py`）。
+真源：`server/core/compilers.py` 的剧本草稿解析 + `studio_core/check_script.py`。
 
 | 码 / 症状 | 级别 | 怎么改 |
 |---|---|---|
@@ -46,7 +48,7 @@
 
 ## 四、fidelity 门（保真出处）
 
-真源：`check_fidelity.py`（五把锁 `fidelity.md:12-42`；omissions 理由集 `:63`）。
+真源：`studio_core/check_fidelity.py`（五把锁 `fidelity.md:12-42`；omissions 理由集 `:63`）。
 
 | 症状 | 级别 | 怎么改 | 文档锚点 |
 |---|---|---|---|
@@ -58,7 +60,7 @@
 
 ## 五、consistency 门（连续性）
 
-真源：`check_continuity.py`（显式码：`:61/:65/:69`）。
+真源：`studio_core/check_continuity.py`（显式码：`:61/:65/:69`）。
 
 | 码 | 症状 | 怎么改 |
 |---|---|---|
@@ -68,30 +70,30 @@
 
 ## 六、assets / h3 / content 门（资产锁与提示词）
 
-真源：`check_assets_lock.py`（中文16项↔英文锁）、`check_h3.py`、`quality_score.py`（C1-C16）、`check_delivery.py:643`（图号正则）。
+真源：`studio_core/check_assets_lock.py`（中文16项↔英文锁）、`studio_core/check_h3.py`、`studio_core/quality_score.py`（C1-C16）、`studio_core/check_delivery.py`（图号正则）。
 
 | 症状 | 级别 | 怎么改 | 文档锚点 |
 |---|---|---|---|
 | 提示词对不上 assets 里的块 | FAIL | 缺块跑 `build_assets` 补骨架；{{TODO_*}} 填完再编译 | asset-state-ledger.md |
 | 图号对不上接线单（CHR/SCN/PRP） | FAIL | 以 `04-素材接线单.md` 为真源改图号 | asset-state-ledger.md |
-| 段级 {{TODO_*}} 残留 | FAIL | 填概要/声层/配乐/画外音；`--check` 有槽=半成品 | build_h3.py docstring |
+| 段级 {{TODO_*}} 残留 | FAIL | 填概要/声层/配乐/画外音；`--check` 有槽=半成品 | `studio_core/contract_h3.py` |
 | 含否定式表述（H13） | WARN | 正文只写「有什么」，不写「不要什么」 | PROMPT-BEST-PRACTICES.md §5 |
 | C1-C16 内容门 FAIL | FAIL | 对照 docs/PROMPT-BEST-PRACTICES.md §5 的条目改写 | 同左 |
-| 主体超 IMG_MAX 被裁 | WARN | 段内合并主体或拆段 | build_h3.py（IMG_MAX） |
+| 主体超 IMG_MAX 被裁 | WARN | 段内合并主体或拆段 | `studio_core/contract_h3.py`（IMG_MAX） |
 
 ## 七、delivery 门（台账与媒体）
 
-真源：`check_delivery.py`、`ledger.py`、`validate_media.py`。
+真源：`studio_core/check_delivery.py`、`studio_core/ledger.py`、`studio_core/validate_media.py`。
 
 | 症状 | 级别 | 怎么改 |
 |---|---|---|
-| 台账事件缺 / 章号错 | FAIL | `ledger.py record` 补登记；章号与 source_spans 对齐 |
-| 媒体文件缺失/时长不符 | FAIL | `validate_media` 重跑；缺的素材重新生成后 `ledger.py fill` |
+| 台账事件缺 / 章号错 | FAIL | 在剧本页「登记本章」补登记；章号与 source_spans 对齐 |
+| 媒体文件缺失/时长不符 | FAIL | 在资产/交付页重跑对应生成任务；缺的素材重新生成后再登记 |
 | coverage.skipped | — | 该门缺输入本轮未核验——**不算通过**，补输入重跑 |
 
 ## 八、规划层（episode_plan 校验，不属八道门但常混进来）
 
-真源：`episode_plan.py`（`validate_plan:2818`、七问/状态台阶 `:91-151`）。
+真源：`studio_core/chapter_plan.py`（`validate_plan`、七问/状态台阶）。
 
 | 症状（消息关键词） | 怎么改 |
 |---|---|
@@ -103,12 +105,12 @@
 
 ## 九、台词探测（A–E，只报不改）
 
-真源：`check_dialogue.py`（`fix_hint` 随每条命中输出；台账 `address_ledger.json`）。
+真源：`studio_core/check_dialogue.py`（`fix_hint` 随每条命中输出；台账 `address_ledger.json`）。
 A 书面虚词 → 处方 `references/dialogue-prescription.md §二`；B/C → §三 撒碎屑四法；
 D 漂移 / E 未登记 → §一 称呼台账。全部 WARN、退出码 0、不并入 verify_all。
 
 ## 十、审计产物（只读，不进门）
 
-真源：`adaptation_audit.py`（保留率/膨胀率两账）、`export_payload.py`（平台无关载荷）。
+真源：`studio_core/adaptation_audit.py`（保留率/膨胀率两账）、`studio_core/export_payload.py`（平台无关载荷）。
 审计 error（span 越界/整章消失）不阻断交付但必须人工看完；膨胀率超限（adapted 1.30 /
 faithful 1.20）说明在扩写而不是改编。

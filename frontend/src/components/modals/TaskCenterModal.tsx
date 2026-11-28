@@ -1,11 +1,18 @@
 import * as React from "react"
 import {
+  AlertCircle,
+  ArrowLeft,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clapperboard,
+  Copy,
   Eye,
   Image as ImageIcon,
+  MessageSquareText,
   Mic,
   Radio,
+  RotateCw,
   Sparkles,
   Square,
   Trash2,
@@ -14,9 +21,15 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 
-import { api } from "@/api/client"
+import { api } from "@/api/actions"
+import type { LlmTraceGate, LlmTraceSummary } from "@/api/actions"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Progress } from "@/components/ui/progress"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -29,13 +42,16 @@ import {
 } from "@/components/ui/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { useLlmTraceDetailQuery, useTaskLlmTracesQuery } from "@/hooks/queries"
 import { cn } from "@/lib/utils"
+import { relativeTimeLabel } from "@/lib/relativeTime"
 import {
   countClearableStudioTasks,
   getStudioTaskStatusPresentation,
 } from "@/lib/studioTaskStatus"
 import {
   taskBelongsToProject,
+  taskCancelIdOf,
   taskStallInfoOf,
   taskStopRequestOf,
   taskViewTargetOf,
@@ -55,7 +71,7 @@ interface TaskCenterModalProps {
   currentProject?: string
   /** 停止一个运行中的任务。缺省时由弹窗自己调用 /llm/cancel。 */
   onStop?: (task: StudioTask) => Promise<void>
-  /** 「查看」跳转到对应集。缺省时不渲染查看按钮（没有可去的地方）。 */
+  /** 「查看」跳转到对应章。缺省时不渲染查看按钮（没有可去的地方）。 */
   onView?: (task: StudioTask) => void
   /** 停止成功后通知外部重新拉取台账；缺省时等外部轮询自然刷新。 */
   onRefresh?: () => void
@@ -78,6 +94,13 @@ const KIND_FILTERS: { value: "all" | StudioTaskKind; label: string }[] = [
 ]
 
 type Scope = "project" | "all"
+type StatusFilter = "all" | "running" | "error" | "done"
+const STATUS_FILTERS: Array<{ value: StatusFilter; label: string }> = [
+  { value: "all", label: "全部状态" },
+  { value: "running", label: "进行中" },
+  { value: "error", label: "失败" },
+  { value: "done", label: "已完成" },
+]
 
 /** 空台账的稳定引用：`data?.tasks || []` 每次渲染都会造新数组，让下面的 memo 永远失效 */
 const EMPTY_TASKS: readonly StudioTask[] = []
@@ -102,9 +125,14 @@ const TaskRow: React.FC<{
   stopping: boolean
   onStop: (task: StudioTask) => void
   onView?: (task: StudioTask) => void
-}> = ({ task, now, stopping, onStop, onView }) => {
+  /** 传入后整行可点击，进入任务详情子视图 */
+  onSelect?: (task: StudioTask) => void
+}> = ({ task, now, stopping, onStop, onView, onSelect }) => {
   const Icon = KIND_ICONS[task.kind] || Wrench
   const running = task.status === "running"
+  // 排队中（submitted）的任务尚未被 Worker 领取，同样可以直接取消；
+  // 生图 / 视频等非 llm 任务统一走台账 job id 取消，不再按 kind 挡住。
+  const cancellable = task.status === "running" || task.status === "submitted"
   const badge = getStudioTaskStatusPresentation(task.status)
   const elapsed = running ? now - task.started_at : task.elapsed
 
@@ -115,11 +143,19 @@ const TaskRow: React.FC<{
 
   // 90 秒无新输出：只提示、不自动停（停止是用户的决定）。
   // 活性含流内事件：模型在吐字时台账 updated_at 可能不动，事件在滚就绝不标黄。
+  // 双键记账取较大值：流内 request_id（有 request_started 的流）与台账 job id
+  // （心跳携带 job_id / 重附着后未收到 request_started 的流）任一在滚都算活。
   const stall = taskStallInfoOf(task, now, {
-    lastStreamEventAt: getStreamActivity(streamRequestIdOf(task.meta)),
+    lastStreamEventAt: Math.max(
+      getStreamActivity(streamRequestIdOf(task.meta)),
+      getStreamActivity(task.id),
+    ),
   })
-  // 只有大模型任务能从任务中心停；其余任务去各自页面停
+  // 统一任务总线优先：资产提取/提示词补全等任务没有独立 llm request_id，
+  // 但都能按台账 job id 调 /api/tasks/{job_id}/cancel。
+  const cancelId = taskCancelIdOf(task)
   const stopRequest = taskStopRequestOf(task)
+  const canStop = Boolean(cancelId || stopRequest)
   const viewTarget = taskViewTargetOf(task)
   const canView = Boolean(viewTarget && onView)
 
@@ -129,7 +165,8 @@ const TaskRow: React.FC<{
   } else if (running && isBatch) {
     percent = Math.min(99, Math.max(0, ((batchIndex - 1) / batchTotal) * 100))
   } else if (running && task.progress != null) {
-    percent = task.progress * 100
+    // 服务端契约 progress 已是 0..100，这里只钳位；再乘 100 会把 45% 变成 4500%。
+    percent = Math.min(100, Math.max(0, task.progress))
   }
 
   const subtitle = [task.detail, task.meta?.project, batchLabel ? `批量 ${batchLabel}` : ""]
@@ -138,8 +175,23 @@ const TaskRow: React.FC<{
 
   return (
     <div
+      role={onSelect ? "button" : undefined}
+      tabIndex={onSelect ? 0 : undefined}
+      onClick={onSelect ? () => onSelect(task) : undefined}
+      onKeyDown={
+        onSelect
+          ? (event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault()
+                onSelect(task)
+              }
+            }
+          : undefined
+      }
       className={cn(
         "rounded-xl border border-border/70 bg-card/70 p-3.5 shadow-2xs transition-all hover:shadow-xs",
+        onSelect &&
+          "cursor-pointer hover:border-border focus-visible:ring-ring/50 focus-visible:ring-[3px] focus-visible:outline-none",
         running && "border-info/40 bg-info/[0.04]",
         // 超时用红色：设计系统只保留「正常 / 出问题」两档，卡住就是需要处理的问题
         stall.stalled && "border-destructive/50 bg-destructive/[0.06]",
@@ -210,27 +262,38 @@ const TaskRow: React.FC<{
             <div className="text-muted-foreground mt-1.5 break-words text-ui-body leading-relaxed">{task.note}</div>
           ) : null}
 
-          {(running || canView) && (
+          {(cancellable || canView) && (
             <div className="mt-2.5 flex min-w-0 items-center gap-2">
-              {running && stopRequest ? (
+              {cancellable && canStop ? (
                 <Button
                   size="xs"
                   variant="outline"
                   disabled={stopping}
-                  onClick={() => onStop(task)}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onStop(task)
+                  }}
                   className="gap-1 shadow-2xs"
                 >
                   <Square className="size-3" />
                   {stopping ? "正在停…" : "停止"}
                 </Button>
               ) : null}
-              {running && !stopRequest && task.kind !== "llm" ? (
+              {cancellable && !canStop && task.kind !== "llm" ? (
                 <span className="text-muted-foreground text-ui-label truncate">
                   {`${task.kind_label || "这类"}任务请到对应页面停止`}
                 </span>
               ) : null}
               {canView ? (
-                <Button size="xs" variant="outline" onClick={() => onView?.(task)} className="gap-1 shadow-2xs">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onView?.(task)
+                  }}
+                  className="gap-1 shadow-2xs"
+                >
                   <Eye className="size-3" />
                   查看
                 </Button>
@@ -238,6 +301,495 @@ const TaskRow: React.FC<{
             </div>
           )}
         </div>
+      </div>
+    </div>
+  )
+}
+
+/* ===================== 模型调用留痕（llm-trace，C-TRACE-UI@1） ===================== */
+
+const EMPTY_TRACES: readonly LlmTraceSummary[] = []
+
+/** raw_output 超过该字数默认折叠展示，一键可展开全文 */
+const RAW_COLLAPSE_CHARS = 2000
+
+type TraceBadgeVariant = NonNullable<React.ComponentProps<typeof Badge>["variant"]>
+
+/** status 六态徽章：ok=绿 / running=蓝（进行中）/ cache_hit=灰 / error=红 / refusal=黄 / cancelled=灰 */
+const TRACE_STATUS_META: Record<
+  string,
+  { label: string; variant: TraceBadgeVariant; className?: string }
+> = {
+  ok: { label: "成功", variant: "success" },
+  running: {
+    label: "进行中",
+    variant: "outline",
+    // 后端派生态：begin 占位未收口 = 调用正在流式进行，蓝色与任务行 running 视觉对齐
+    className: "border-info/30 bg-info/10 text-info-strong",
+  },
+  cache_hit: { label: "缓存", variant: "muted" },
+  error: { label: "失败", variant: "destructive" },
+  refusal: {
+    label: "拒答",
+    variant: "outline",
+    // 设计系统已删除 warning 档（Badge 无 warning variant，index.css 也无 --warning 色阶），
+    // 原来的 border-warning/30 是死类名、实际不生效；拒答按「注意但非错误」并入 destructive。
+    className: "border-destructive/30 text-destructive-strong",
+  },
+  cancelled: { label: "已取消", variant: "muted" },
+}
+
+function TraceStatusBadge({ status }: { status: string }) {
+  const meta = TRACE_STATUS_META[status]
+  return (
+    <Badge
+      variant={meta?.variant ?? "outline"}
+      size="sm"
+      className={cn("shrink-0", meta?.className)}
+    >
+      {meta?.label ?? (status || "未知")}
+    </Badge>
+  )
+}
+
+/** 门禁三态：true=✓ / false=✗ / null 不显示 */
+function TraceGateMark({ gateOk }: { gateOk: boolean | null }) {
+  if (gateOk == null) return null
+  const ok = Boolean(gateOk)
+  return (
+    <span
+      className={cn("shrink-0", ok ? "text-success-strong" : "text-destructive")}
+      title={ok ? "门禁通过" : "门禁未通过"}
+    >
+      {ok ? <CheckCircle2 className="size-3.5" /> : <XCircle className="size-3.5" />}
+    </span>
+  )
+}
+
+/** trace started_at 是 Unix 秒；relativeTimeLabel 吃 ISO 字符串，这里桥接 */
+function formatTraceTime(startedAt: number): string {
+  if (!Number.isFinite(startedAt) || startedAt <= 0) return ""
+  const iso = new Date(startedAt * 1000).toISOString()
+  return relativeTimeLabel(iso) || formatClock(startedAt)
+}
+
+/** duration_ms 可读化：≥1000 显示秒，其余显示毫秒 */
+function formatTraceDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return ""
+  if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`
+  return `${Math.round(ms)}ms`
+}
+
+/** messages 字段是后端 Any（契约）：正常为 [{role, content}]，畸形时整体退化为一条 raw JSON */
+function traceMessagesOf(messages: unknown): Array<{ role: string; content: string }> {
+  if (messages == null) return []
+  if (!Array.isArray(messages)) {
+    return [{ role: "raw", content: JSON.stringify(messages, null, 2) }]
+  }
+  return (messages as unknown[]).map((item) => {
+    const entry = (item ?? {}) as Record<string, unknown>
+    const role = typeof entry.role === "string" ? entry.role : "unknown"
+    const content =
+      typeof entry.content === "string"
+        ? entry.content
+        : entry.content == null
+          ? ""
+          : JSON.stringify(entry.content, null, 2)
+    return { role, content }
+  })
+}
+
+function traceGateOf(gate: unknown): LlmTraceGate | null {
+  if (gate == null || typeof gate !== "object" || Array.isArray(gate)) return null
+  const entry = gate as Record<string, unknown>
+  return {
+    name: typeof entry.name === "string" ? entry.name : "",
+    ok: Boolean(entry.ok),
+    errors: Array.isArray(entry.errors) ? entry.errors.map((item) => String(item)) : [],
+  }
+}
+
+/**
+ * 单条留痕展开详情面板：错误摘要 / 门禁结果（name + errors 逐条）/
+ * messages 提示词（默认折叠可展开 + 一键复制）/ raw_output（超长折叠+展开 + 一键复制）/
+ * 次要信息行。全文在面板打开时按需拉取。
+ */
+const TraceDetailPanel: React.FC<{
+  traceId: string
+  onCopyTraceField: (label: string, text: string) => void
+}> = ({ traceId, onCopyTraceField }) => {
+  const detailQuery = useLlmTraceDetailQuery(traceId)
+  const [messagesOpen, setMessagesOpen] = React.useState(false)
+  const [rawExpanded, setRawExpanded] = React.useState(false)
+  const traceDetail = detailQuery.data?.trace ?? null
+
+  if (detailQuery.isPending) {
+    return (
+      <div className="text-muted-foreground border-border/60 border-t px-3 py-3 text-ui-label">
+        正在加载调用详情…
+      </div>
+    )
+  }
+  if (detailQuery.isError || !traceDetail) {
+    return (
+      <div className="text-destructive border-border/60 border-t px-3 py-3 text-ui-label">
+        调用详情读取失败，请稍后重试
+      </div>
+    )
+  }
+
+  const gate = traceGateOf(traceDetail.gate)
+  const messages = traceMessagesOf(traceDetail.messages)
+  const messagesText = messages.map((message) => `[${message.role}]\n${message.content}`).join("\n\n")
+  const rawLong = traceDetail.raw_output.length > RAW_COLLAPSE_CHARS
+  const metaRows = [
+    { label: "base_url", value: traceDetail.base_url },
+    {
+      label: "temperature",
+      value: traceDetail.temperature == null ? "" : String(traceDetail.temperature),
+    },
+    { label: "schema_name", value: traceDetail.schema_name },
+    {
+      label: "tokens",
+      value:
+        (traceDetail.total_tokens || 0) > 0
+          ? `${traceDetail.total_tokens?.toLocaleString()} (提示: ${traceDetail.prompt_tokens || 0} / 输出: ${traceDetail.completion_tokens || 0})`
+          : "",
+    },
+    { label: "attempts", value: traceDetail.attempts > 0 ? String(traceDetail.attempts) : "" },
+    { label: "finish_reason", value: traceDetail.finish_reason },
+    { label: "run_id", value: traceDetail.run_id },
+  ].filter((row) => row.value)
+
+  return (
+    <div className="border-border/60 bg-muted/20 space-y-3 border-t px-3 py-3">
+      {traceDetail.error && (
+        <div className="text-destructive text-ui-body leading-relaxed break-words">
+          {traceDetail.error}
+        </div>
+      )}
+
+      {gate && (
+        <div className="border-border/60 bg-card/60 rounded-lg border p-2.5">
+          <div className="flex items-center gap-2">
+            <span className="text-ui-label font-semibold">门禁 {gate.name || "未命名"}</span>
+            <TraceGateMark gateOk={gate.ok} />
+          </div>
+          {gate.errors.length > 0 ? (
+            <div className="mt-1.5 space-y-1">
+              {gate.errors.map((err, index) => (
+                <div
+                  key={index}
+                  className="text-destructive text-ui-body leading-relaxed break-words"
+                >
+                  {err}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-muted-foreground mt-1 text-ui-label">
+              {gate.ok ? "校验通过，无错误项" : "门禁未返回具体错误"}
+            </div>
+          )}
+        </div>
+      )}
+
+      {messages.length > 0 && (
+        <div className="border-border/60 bg-card/60 rounded-lg border p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setMessagesOpen((value) => !value)}
+              className="hover:bg-accent flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-ui-label font-semibold"
+              aria-expanded={messagesOpen}
+            >
+              <ChevronDown
+                className={cn("size-3.5 shrink-0 transition-transform", !messagesOpen && "-rotate-90")}
+              />
+              提示词（{messages.length} 条）
+            </button>
+            <Button
+              size="xs"
+              variant="ghost"
+              className="gap-1 text-ui-label"
+              onClick={() => onCopyTraceField("提示词", messagesText)}
+            >
+              <Copy className="size-3" />
+              复制
+            </Button>
+          </div>
+          {messagesOpen && (
+            <div className="mt-2 space-y-2">
+              {messages.map((message, index) => (
+                <div key={index} className="space-y-1">
+                  <Badge variant="outline" size="sm">{message.role}</Badge>
+                  <pre className="bg-muted/50 max-h-64 overflow-auto rounded-md p-2.5 font-mono text-ui-body leading-relaxed break-all whitespace-pre-wrap">
+                    {message.content}
+                  </pre>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="border-border/60 bg-card/60 rounded-lg border p-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-ui-label font-semibold">原始返回</span>
+          <Button
+            size="xs"
+            variant="ghost"
+            className="gap-1 text-ui-label"
+            onClick={() => onCopyTraceField("原始返回", traceDetail.raw_output)}
+          >
+            <Copy className="size-3" />
+            复制
+          </Button>
+        </div>
+        <pre
+          className={cn(
+            "bg-muted/50 mt-2 overflow-auto rounded-md p-2.5 font-mono text-ui-body leading-relaxed break-all whitespace-pre-wrap",
+            rawLong && !rawExpanded && "max-h-64",
+          )}
+        >
+          {traceDetail.raw_output || "（模型原始返回为空）"}
+        </pre>
+        {rawLong && (
+          <button
+            type="button"
+            onClick={() => setRawExpanded((value) => !value)}
+            className="text-primary mt-1.5 text-ui-label hover:underline"
+          >
+            {rawExpanded ? "收起" : `展开全部（${traceDetail.raw_output.length} 字）`}
+          </button>
+        )}
+      </div>
+
+      {metaRows.length > 0 && (
+        <div className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
+          {metaRows.map((row) => (
+            <div key={row.label} className="flex min-w-0 items-baseline gap-1.5 text-ui-label">
+              <span className="text-muted-foreground shrink-0 font-mono">{row.label}</span>
+              <span className="min-w-0 truncate font-mono" title={row.value}>
+                {row.value}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 留痕列表行：时间 / stage / model / status 徽章 / 耗时 / 门禁 ✓✗，点击展开详情面板 */
+const TraceRow: React.FC<{
+  item: LlmTraceSummary
+  open: boolean
+  onTraceToggle: (traceId: string) => void
+  onCopyTraceField: (label: string, text: string) => void
+}> = ({ item, open, onTraceToggle, onCopyTraceField }) => {
+  return (
+    <div className="border-border/60 bg-card/60 overflow-hidden rounded-lg border">
+      <button
+        type="button"
+        onClick={() => onTraceToggle(item.trace_id)}
+        className="hover:bg-muted/40 flex w-full items-center gap-2 px-3 py-2 text-left"
+        aria-expanded={open}
+      >
+        <ChevronRight
+          className={cn("text-muted-foreground size-3.5 shrink-0 transition-transform", open && "rotate-90")}
+        />
+        <span className="text-muted-foreground shrink-0 font-mono text-ui-label tabular-nums">
+          {formatTraceTime(item.started_at) || "—"}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-ui-body font-medium">
+          {item.stage || "未知阶段"}
+        </span>
+        {item.model && (
+          <Badge variant="outline" size="sm" className="max-w-[180px] shrink-0 truncate font-mono">
+            {item.model}
+          </Badge>
+        )}
+        <TraceStatusBadge status={item.status} />
+        {(item.total_tokens || 0) > 0 && (
+          <span className="text-muted-foreground shrink-0 font-mono text-ui-label tabular-nums">
+            {item.total_tokens?.toLocaleString()} tok
+          </span>
+        )}
+        <span className="text-muted-foreground shrink-0 font-mono text-ui-label tabular-nums">
+          {item.status === "running" ? "…" : formatTraceDuration(item.duration_ms) || "—"}
+        </span>
+        <TraceGateMark gateOk={item.gate_ok} />
+      </button>
+      {open && <TraceDetailPanel traceId={item.trace_id} onCopyTraceField={onCopyTraceField} />}
+    </div>
+  )
+}
+
+/**
+ * 任务详情「模型调用」折叠区块：留痕列表（started_at 降序，后端保证）+
+ * 行点击逐条展开。任务运行中或含未决 trace 时自动轮询刷新。
+ */
+const TaskLlmTraceSection: React.FC<{ task: StudioTask }> = ({ task }) => {
+  const [openTraceId, setOpenTraceId] = React.useState<string | null>(null)
+  const isRunning = task.status === "running"
+  const llmTracesQuery = useTaskLlmTracesQuery(task.id, isRunning)
+  const llmTraces = llmTracesQuery.data?.items ?? EMPTY_TRACES
+  const total = llmTracesQuery.data?.total ?? 0
+
+  const onTraceToggle = React.useCallback((traceId: string) => {
+    setOpenTraceId((current) => (current === traceId ? null : traceId))
+  }, [])
+
+  const onCopyTraceField = React.useCallback((label: string, text: string) => {
+    if (!text) return
+    navigator.clipboard
+      .writeText(text)
+      .then(() => toast.success(`已复制${label}`))
+      .catch(() => toast.error("复制失败，请手动选择文本复制"))
+  }, [])
+
+  return (
+    <section className="border-border/60 bg-card/40 rounded-xl border">
+      <Collapsible defaultOpen>
+        <div className="hover:bg-muted/30 flex w-full items-center gap-2 rounded-xl px-3.5 py-2.5 text-left">
+          <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-2 text-left">
+            <MessageSquareText className="text-muted-foreground size-4 shrink-0" />
+            <span className="text-ui-body font-semibold">模型调用</span>
+            {total > 0 && (
+              <Badge variant="muted" size="sm" className="px-1 py-0 text-ui-micro font-mono">
+                {total}
+              </Badge>
+            )}
+            <ChevronDown className="text-muted-foreground ml-auto size-4" />
+          </CollapsibleTrigger>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            className="text-muted-foreground hover:text-foreground size-6 shrink-0"
+            onClick={(e) => {
+              e.stopPropagation()
+              llmTracesQuery.refetch()
+            }}
+            title="刷新模型调用记录"
+            disabled={llmTracesQuery.isFetching}
+          >
+            <RotateCw className={cn("size-3.5", llmTracesQuery.isFetching && "animate-spin")} />
+          </Button>
+        </div>
+        <CollapsibleContent>
+          <div className="px-3.5 pb-3.5">
+            {llmTracesQuery.isError ? (
+              <div className="border-destructive/40 bg-destructive/[0.06] text-destructive rounded-lg border px-3 py-2.5 text-ui-body">
+                模型调用记录读取失败，请稍后重试
+              </div>
+            ) : llmTracesQuery.isPending ? (
+              <div className="text-muted-foreground px-1 py-2.5 text-ui-label">
+                正在加载模型调用记录…
+              </div>
+            ) : total === 0 || llmTraces.length === 0 ? (
+              <div className="border-border/60 rounded-lg border border-dashed px-3.5 py-4 text-center">
+                {isRunning ? (
+                  <div className="flex items-center justify-center gap-2 text-ui-label text-muted-foreground">
+                    <span className="size-2 rounded-full bg-info animate-pulse" />
+                    <span>模型调用排队或正在推理中，稍后将自动刷新…</span>
+                  </div>
+                ) : task.meta?.degraded || task.note?.includes("规则") || task.note?.includes("兜底") ? (
+                  <div className="space-y-1.5 text-left">
+                    <div className="flex items-center gap-1.5 text-destructive-strong text-ui-body font-medium">
+                      <AlertCircle className="size-4 shrink-0" />
+                      <span>未发起远端大模型调用（已降级为确定性规则/本地兜底完成）</span>
+                    </div>
+                    <div className="text-muted-foreground text-ui-label pl-5">
+                      原因：{task.meta?.degraded_reason || task.note || "未配置 API Key 或模型网关异常"}
+                    </div>
+                  </div>
+                ) : task.kind !== "llm" ? (
+                  <div className="text-muted-foreground text-ui-label">
+                    当前任务类型为【{task.kind_label || task.kind}】，由专用管线执行，不产生大模型文本调用
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    <div className="text-muted-foreground text-ui-label">
+                      本任务暂无大模型调用记录
+                    </div>
+                    <div className="text-muted-foreground text-ui-micro">
+                      若预期发起调用，请在「工作室设置」中检查 API Key 与模型配置
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {llmTraces.map((item) => (
+                  <TraceRow
+                    key={item.trace_id}
+                    item={item}
+                    open={openTraceId === item.trace_id}
+                    onTraceToggle={onTraceToggle}
+                    onCopyTraceField={onCopyTraceField}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+    </section>
+  )
+}
+
+/** 任务详情子视图：返回列表 + 任务概要 + 「模型调用」留痕区块 */
+const TaskDetailView: React.FC<{
+  task: StudioTask
+  onBack: () => void
+}> = ({ task, onBack }) => {
+  const Icon = KIND_ICONS[task.kind] || Wrench
+  const badge = getStudioTaskStatusPresentation(task.status)
+  const subtitle = [task.detail, task.meta?.project].filter(Boolean).join(" · ")
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="border-border/60 border-b px-6 pt-3 pb-3.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="shrink-0"
+            onClick={onBack}
+            aria-label="返回任务列表"
+          >
+            <ArrowLeft className="size-4" />
+          </Button>
+          <span className="border-border/40 bg-muted text-muted-foreground flex size-7 shrink-0 items-center justify-center rounded-lg border">
+            <Icon className="size-4" />
+          </span>
+          <span className="min-w-0 flex-1 truncate text-ui-body font-semibold">{task.title}</span>
+          <Badge variant={badge.variant} size="sm" className="shrink-0">
+            {badge.label}
+          </Badge>
+        </div>
+        {subtitle && (
+          <div
+            className="text-muted-foreground mt-1.5 truncate pl-11 text-ui-body leading-relaxed"
+            title={subtitle}
+          >
+            {subtitle}
+          </div>
+        )}
+        {task.error && (
+          <div className="text-destructive mt-1.5 line-clamp-3 pl-11 text-ui-body leading-relaxed">
+            {task.error}
+          </div>
+        )}
+      </div>
+      <div className="min-h-0 flex-1 px-6">
+        <ScrollArea className="h-full min-h-0">
+          <div className="py-4 pr-3">
+            <TaskLlmTraceSection key={task.id} task={task} />
+          </div>
+        </ScrollArea>
       </div>
     </div>
   )
@@ -254,11 +806,14 @@ export const TaskCenterModal: React.FC<TaskCenterModalProps> = ({
   onRefresh,
 }) => {
   const [filter, setFilter] = React.useState<"all" | StudioTaskKind>("all")
+  const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("all")
   // 默认只看当前剧目；没有当前剧目时只能看全部
   const [scope, setScope] = React.useState<Scope>(currentProject ? "project" : "all")
   const [now, setNow] = React.useState(() => Date.now() / 1000)
   const [clearing, setClearing] = React.useState(false)
   const [stoppingId, setStoppingId] = React.useState<string | null>(null)
+  // 任务详情子视图：点击任务行进入，返回按钮回到列表
+  const [detailTaskId, setDetailTaskId] = React.useState<string | null>(null)
 
   React.useEffect(() => {
     if (!open) return
@@ -266,7 +821,15 @@ export const TaskCenterModal: React.FC<TaskCenterModalProps> = ({
     return () => clearInterval(timer)
   }, [open])
 
+  // 详情视图是会话内导航：弹窗关闭后回到任务列表
+  React.useEffect(() => {
+    if (!open) setDetailTaskId(null)
+  }, [open])
+
   const tasks = data?.tasks ?? EMPTY_TASKS
+  const detailTask = detailTaskId
+    ? tasks.find((task) => task.id === detailTaskId) ?? null
+    : null
 
   // 剧目范围优先，再叠加类型筛选：两个条件互不掩盖
   const scoped = React.useMemo(() => {
@@ -288,8 +851,11 @@ export const TaskCenterModal: React.FC<TaskCenterModalProps> = ({
   const finished = countClearableStudioTasks(counts)
 
   const filtered = React.useMemo(
-    () => (filter === "all" ? scoped : scoped.filter((t) => t.kind === filter)),
-    [scoped, filter],
+    () => scoped.filter((task) =>
+      (filter === "all" || task.kind === filter) &&
+      (statusFilter === "all" || task.status === statusFilter),
+    ),
+    [scoped, filter, statusFilter],
   )
 
   const handleClear = async () => {
@@ -302,8 +868,9 @@ export const TaskCenterModal: React.FC<TaskCenterModalProps> = ({
   }
 
   const handleStop = async (task: StudioTask) => {
+    const cancelId = taskCancelIdOf(task)
     const request = taskStopRequestOf(task)
-    if (!request || stoppingId) return
+    if ((!cancelId && !request) || stoppingId) return
     // 后端按项目校验 request_id：跨剧目停止注定被拒，先让用户切到那个剧目
     if (currentProject && !taskBelongsToProject(task, currentProject)) {
       toast.info("这个任务属于另一个剧目，先切换到该剧目再停止")
@@ -313,9 +880,11 @@ export const TaskCenterModal: React.FC<TaskCenterModalProps> = ({
     try {
       if (onStop) {
         await onStop(task)
+      } else if (cancelId) {
+        await api.cancelTask(cancelId)
       } else {
-        // 缺省实现：直接打后端的取消接口，旧入口（工作台）也能停
-        await api.cancelLLMRequest(request.requestId, request.project)
+        // 兜底：旧 llm/cancel 入口（工作台内直接发起、没有任务台账的请求）
+        await api.cancelLLMRequest(request!.requestId, request!.project)
       }
       toast.success("已发出停止请求，这一次不会再继续生成")
       onRefresh?.()
@@ -328,7 +897,7 @@ export const TaskCenterModal: React.FC<TaskCenterModalProps> = ({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-2xl">
+      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-2xl surface-inset">
         <SheetHeader className="border-b border-border/60 px-6 pt-6 pb-3 pr-12">
           <div className="flex items-center gap-3">
             <div className="bg-primary/10 text-primary flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/20 shadow-2xs">
@@ -350,6 +919,13 @@ export const TaskCenterModal: React.FC<TaskCenterModalProps> = ({
             </div>
           </div>
         </SheetHeader>
+
+        {data?.worker_online === false ? (
+          <div className="border-destructive/40 bg-destructive/[0.06] text-destructive mx-6 mt-3 rounded-xl border px-3.5 py-2.5 text-ui-body leading-relaxed">
+            后台执行进程（Worker）未启动或已离线：新任务会入队失败，已排队任务不会被执行。
+            请在服务器上运行 scripts/start_worker.ps1 后重试。
+          </div>
+        ) : null}
 
         <div className="mx-6 mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border/60 bg-muted/20 px-3.5 py-2.5 shadow-2xs">
           <ToggleGroup
@@ -394,6 +970,26 @@ export const TaskCenterModal: React.FC<TaskCenterModalProps> = ({
           </div>
         </div>
 
+        {detailTask ? (
+          <TaskDetailView task={detailTask} onBack={() => setDetailTaskId(null)} />
+        ) : (
+        <>
+        <div className="mx-6 mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="任务状态筛选">
+          {STATUS_FILTERS.map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              aria-pressed={statusFilter === item.value}
+              onClick={() => setStatusFilter(item.value)}
+              className={cn(
+                "cursor-pointer rounded-md border px-2.5 py-1 text-ui-label transition-colors",
+                statusFilter === item.value ? "border-primary/40 bg-primary/10 text-primary" : "border-border text-muted-foreground hover:bg-accent",
+              )}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
         <Tabs value={filter} onValueChange={(v) => setFilter(v as typeof filter)} className="flex min-h-0 flex-1 flex-col gap-3 px-6 pt-4">
           <TabsList className="grid h-10 w-full grid-cols-5 p-1">
             {KIND_FILTERS.map((item) => {
@@ -402,7 +998,7 @@ export const TaskCenterModal: React.FC<TaskCenterModalProps> = ({
                   ? scoped.length
                   : scoped.filter((t) => t.kind === item.value).length
               return (
-                <TabsTrigger key={item.value} value={item.value} className="text-ui-label">
+                <TabsTrigger key={item.value} value={item.value} className="text-ui-label dark:data-[state=active]:bg-secondary">
                   <span>{item.label}</span>
                   {n > 0 && (
                     <Badge variant="muted" size="sm" className="ml-1 px-1 py-0 text-ui-micro font-mono">
@@ -439,6 +1035,7 @@ export const TaskCenterModal: React.FC<TaskCenterModalProps> = ({
                     stopping={stoppingId === task.id}
                     onStop={(target) => void handleStop(target)}
                     onView={onView}
+                    onSelect={(target) => setDetailTaskId(target.id)}
                   />
                 ))
               )}
@@ -446,6 +1043,8 @@ export const TaskCenterModal: React.FC<TaskCenterModalProps> = ({
             </ScrollArea>
           </TabsContent>
         </Tabs>
+        </>
+        )}
 
         <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/60 bg-muted/20 px-6 py-3.5">
           <span className="text-muted-foreground text-ui-label">

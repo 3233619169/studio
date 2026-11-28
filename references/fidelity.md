@@ -1,6 +1,6 @@
 # 改编保真契约（每集一张证据表）
 
-> **何时读**：写第一集前读一次；之后每集的骨架由 `ledger.py fill --project <项目目录> --episode N` 装配（台词逐字出处它去找、找不到的打 `{{TODO_QUOTE_n}}` 槽），你只填 `{{TODO_*}}` 判断位，再跑 `check_fidelity.py`。
+> **何时读**：写第一集前读一次；之后每集的骨架在 Web 剧本页「改编保真」里生成（台词逐字出处它去找、找不到的打 `{{TODO_QUOTE_n}}` 槽），你只填 `{{TODO_*}}` 判断位，保存时自动跑保真门。
 >
 > **保真 ≠ 逐字照搬。** 60 秒一集必须压缩、合并、重排；保真的是**因果链、人物、世界规则、关键证据、结局**，不是句数。
 > 本文件是惯例层方法，不是 H3 官方规定。依据：Hutcheon《A Theory of Adaptation》（fidelity 只是改编的一种视角，不是唯一成功标准）+ McKee 场景价值翻转 + Story Grid 五问（激励事件/递进复杂/危机/高潮/结局）+ Ed Hooks 表演三要素（目标/障碍/战术）。出处见 `evidence.md` §十。
@@ -185,7 +185,7 @@
 3. **写场次意图**：每个场景填 `function`、价值翻转、目标/障碍/战术/潜台词、3-5 个节拍。
 4. **写剧本**：逐镜写，每一镜回指 `facts` 或 `additions`。
 5. **补台词出处**：逐句填 `dialogue`；叙述转台词的标 `narration_to_dialogue`。
-6. **跑门禁**：`python <技能目录>/scripts/check_fidelity.py --project <项目目录>`，FAIL 清零再写下一集。
+6. **跑门禁**：在 Web 剧本页打开本章「改编保真」诊断，FAIL 清零再写下一集。
 
 ---
 
@@ -207,11 +207,11 @@
 
 **第 9 条为什么从 WARN 提上来**：原文读不到时，老写法是「无从核对就闭嘴」，报表照样打勾——那是编戏口子最大的一个：清单里写什么都能过。「没核对」不等于「核对通过」，所以默认 FAIL。报表始终显示 `出处核对 18/25`，分母是清单里的引文条数。
 
-**唯一合法放行**：连载输入只有片段、原著暂时切不进 `chapters/` 时，加 `--allow-unverified-source`（`verify_all.py` 同名开关透传）。它只把这条降级成 WARN，**报表仍写「N 条无原文可核」，交付话里也必须带上这个数**；补进原文后必须重跑。⛔ 别为了让门闭嘴删引文或清空 `source_file`。
+**唯一合法放行**：连载输入只有片段、原著暂时切不进 `chapters/` 时，加 `--allow-unverified-source`（`check_fidelity.py` 同名开关）。它只把这条降级成 WARN，**报表仍写「N 条无原文可核」，交付话里也必须带上这个数**；补进原文后必须重跑。⛔ 别为了让门闭嘴删引文或清空 `source_file`。
 
 **机检查不到、必须人核的**：合并角色是否伤及主线、删掉的支线是否影响后文回收。
 
-**清单没动、第 9 条却成片 FAIL**（引文「在原文里找不到」）：多半是原著那一章改过。跑 `ledger.py revise --project ... --chapter N --note 改了什么` 打标，它会列出过期的已完成集；按新稿重写这些集的 `source_quote` 与对应台词/事实，核过后 `--clear` 撤标。⛔ 删引文、清空 `source_file` 或放宽门禁都不算修好。
+**清单没动、第 9 条却成片 FAIL**（引文「在原文里找不到」）：多半是原著那一章改过。在 Web 项目台「台账/分集」把本章标为修订稿，它会列出过期的已完成集；按新稿重写这些集的 `source_quote` 与对应台词/事实，核过后撤销标记。⛔ 删引文、清空 `source_file` 或放宽门禁都不算修好。
 
 ---
 
@@ -282,14 +282,14 @@
 
 ```bash
 # 从分集计划生成/刷新三本账（可重复跑）
-python <技能目录>/scripts/ledger.py narrative build --project <项目目录>
+剧本页的叙事台账面板
 
 # 人工补因果：只补缺的，不要为了好看编因果
-python <技能目录>/scripts/ledger.py narrative set --project <项目目录> \
+剧本页的叙事台账面板 \
     --event EV-001-02 --trigger "张超逼交凝气丹" --result "叶飞出手反击"
 
 # 人工补兑现：payoff_episode=3；--pay-ep 0 改回未兑现
-python <技能目录>/scripts/ledger.py narrative set --project <项目目录> \
+剧本页的叙事台账面板 \
     --hook HK-001-01 --pay-ep 3 --hook-type 身份反转
 ```
 
@@ -314,10 +314,10 @@ python <技能目录>/scripts/ledger.py narrative set --project <项目目录> \
 
 ```bash
 # 三本账人类可读视图；--episode 只看一集；--json 出原始账本
-python <技能目录>/scripts/ledger.py narrative show --project <项目目录> [--episode 7] [--json]
+剧本页的叙事台账面板 [--episode 7] [--json]
 
 # status 会自动读账本，输出「跨集叙事账」块与「最近钩子」
-python <技能目录>/scripts/ledger.py status --project <项目目录>
+项目台进度
 ```
 
 `status` 的「最近钩子」只来自 `hook_ledger`（未兑现、按抛出集倒序取 3 条）；`emotion_beats.note` 不再冒充钩子兑现数据，只作为「最近情绪节拍」备注保留。账本缺失时 `status` 只打印建账命令，不报警、不改退出码。
@@ -337,4 +337,4 @@ paid(e)  = payoff_episode == e 的钩子数
 - **不新增门禁**：`build/set/show/status` 都不产生 FAIL/WARN，不阻断流程。没有「未兑现钩子超过 N 条就 FAIL」这类判定。
 - **不改 `episode_plan.json` 必填结构**：`narrative_events` / `narrative_hooks` 是可选字段；旧 plan（没有这两个字段）按 `major_beats` / `hook` / `exit_state` 记账，仍缺的写「待填」。
 - **不进投喂/出片链路**：账本只被 `status` 与人工查询读，不写进 prompts、不参与分镜与交付门。
-- **将来若要升级为门**：应挂在内容门（`check_delivery` / `verify_all` 的内容层，与 C1-C16 同层），单独立项、单独定阈值；不要在 `ledger.py status` 里把打印改成报错。
+- **将来若要升级为门**：应挂在内容门（`check_delivery` 的内容层，与 C1-C16 同层），单独立项、单独定阈值；不要在 `ledger.py status` 里把打印改成报错。

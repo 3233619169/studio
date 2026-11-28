@@ -58,7 +58,9 @@ def main() -> int:
 
     text = _upsert(text, "STUDIO_AUTH_PASSWORD_HASH", hash_password(password))
     text = _upsert(text, "STUDIO_AUTH_USERNAME", args.username)
-    if "STUDIO_SESSION_SECRET=" not in text:
+    secret_match = re.search(r"^STUDIO_SESSION_SECRET=(.*)$", text, re.MULTILINE)
+    current_secret = secret_match.group(1).strip() if secret_match else ""
+    if current_secret in {"", "change-me-to-a-long-random-string", "dev-only-change-me"}:
         text = _upsert(text, "STUDIO_SESSION_SECRET", secrets.token_urlsafe(32))
     if args.enable:
         text = _upsert(text, "STUDIO_AUTH_ENABLED", "true")

@@ -109,14 +109,13 @@ novel 现有硬指标见 `script-format.md` 硬指标表与 check_script.py（�
 
 ### 5.1 怎么跑
 
-```bash
-python scripts/check_dialogue.py --project <项目目录>    # 查 <项目>/scripts/ 下的 ep-*.md
-python scripts/check_dialogue.py <剧本文件>
-python scripts/check_dialogue.py <文件> --track 3        # 解说类旁白赛道：豁免 A/B/C，D/F 仍查
-python scripts/check_dialogue.py --self-test
+```text
+剧本页保存后，剧本门诊断卡列出 ch-*.md 的台词拟人化 WARN
+交付页的剧本诊断可读取同一份结构化结果
+该门自检由 pytest 覆盖
 ```
 
-退出码永远是 **0**（有 WARN 也是 0），只有路径不存在/用法错误才是 2。它**不并入** `verify_all` 的 FAIL 集，也不影响 `check_script.py` 的既有判据。项目里有 `address_ledger.json` 时自动启用 **E 类**（见 5.2 与 dialogue-prescription.md §一）。
+退出码永远是 **0**（有 WARN 也是 0），只有路径不存在/用法错误才是 2。它**不并入**其它交付门禁，也不影响 `check_script.py` 的既有判据。项目里有 `address_ledger.json` 时自动启用 **E 类**（见 5.2 与 dialogue-prescription.md §一）。
 
 每条 WARN 附带 `fix_hint`（≤3 条候选改法，A/B/C/D/E/F 全覆盖）。**处方只换说法、不加信息**——细则与越界示例见 `dialogue-prescription.md`。
 

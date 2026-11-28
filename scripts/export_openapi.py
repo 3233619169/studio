@@ -8,6 +8,7 @@ Run from the repository root:
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
@@ -20,13 +21,19 @@ from server.app import app  # noqa: E402
 
 
 def main() -> int:
-    output = os.path.join(ROOT, "frontend", "contracts", "openapi.json")
-    os.makedirs(os.path.dirname(output), exist_ok=True)
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--output",
+        default=os.path.join(ROOT, "frontend", "contracts", "openapi.json"),
+    )
+    args = parser.parse_args()
+
     spec = app.openapi()
-    with open(output, "w", encoding="utf-8") as handle:
+    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
+    with open(args.output, "w", encoding="utf-8") as handle:
         json.dump(spec, handle, ensure_ascii=False, indent=2, sort_keys=True)
         handle.write("\n")
-    print(f"wrote {output}: {len(spec.get('paths', {}))} paths")
+    print(f"wrote {args.output}: {len(spec.get('paths', {}))} paths")
     return 0
 
 

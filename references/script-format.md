@@ -75,7 +75,7 @@
 
 ### 逐镜模式的机检口径
 
-镜头行是元数据，**不计入正文字数**；字数软护栏 500-900（真源：`check_script.py` 的 `SHOT_MODE_MIN/MAX`，人看的口径在 SKILL.md ④ 硬指标表）。台词按 4.5 字/秒（与容量口径同一真源 `episode_budget.SPEECH_RATE`）折成说话时长，须落在片长的 30%-75%（打戏 18%-75%）——占比比旧格式宽，因为逐镜动作天然更长，但「说话要念得完、画面不能全是嘴」这条底线换了个更准的算法。
+镜头行是元数据，**不计入正文字数**；字数软护栏 500-900（真源：`check_script.py` 的 `SHOT_MODE_MIN/MAX`，人看的口径在 docs/production-rules.md ④ 硬指标表）。台词按 4.5 字/秒（与容量口径同一真源 `episode_budget.SPEECH_RATE`）折成说话时长，须落在片长的 30%-75%（打戏 18%-75%）——占比比旧格式宽，因为逐镜动作天然更长，但「说话要念得完、画面不能全是嘴」这条底线换了个更准的算法。
 
 ### 进阶约束（行业对照）
 
@@ -568,7 +568,7 @@
 真正交给导演、演员、制片时，跑一次转换：
 
 ```bash
-python <技能目录>/scripts/export_script.py --project <项目目录> --out <项目目录>/项目名-交付稿.md
+python scripts/export_script.py --project <项目目录> --out <项目目录>/项目名-交付稿.md
 ```
 
 转换规则：
@@ -587,14 +587,14 @@ python <技能目录>/scripts/export_script.py --project <项目目录> --out <�
 
 ## 交付前自检 → 交给机检，人核只剩两条
 
-**别在这里手抄清单**（抄一份就会漂一份）。`python <技能目录>/scripts/verify_all.py --project <项目目录> --all` 六道门已经把下面这些查死了：单集字数、台词说话时长占比、场景数、集末钩子（有没有、几个、在不在最后）、集号连续、高危词与占位词（「打斗同上」这类）、人物表 ↔ 台账、保真清单、H3 段长与投喂上限、素材形态与图号台账。数值只看 SKILL.md 硬指标表，跑完机检只看末行结论，FAIL 清零。
+**别在这里手抄清单**（抄一份就会漂一份）。`check_script.py`、`check_h3.py`、`check_delivery.py` 已经把下面这些查死了：单集字数、台词说话时长占比、场景数、集末钩子（有没有、几个、在不在最后）、集号连续、高危词与占位词（「打斗同上」这类）、人物表 ↔ 台账、保真清单、H3 段长与投喂上限、素材形态与图号台账。数值只看 docs/production-rules.md 硬指标表，跑完机检只看末行结论，FAIL 清零。
 
 机检看不见、必须逐集人核的两条：
 
 ① **称呼与台账 `characters.relation` 一致**——改了人物关系没回头改台词，六个脚本谁都不报，成片就是叫错人。
 ② **前 3 秒没上字幕卡**——滑动流前三秒给静态文字＝直接划走，脚本判不了画面层。
 
-改过本文件的范例或口径，重跑 `check_script.py --self-test` 与 `check_consistency.py`（见 `troubleshooting.md` 六）。
+改过本文件的范例或口径，重跑 pytest 契约测试（`tests/test_web_only.py` / `tests/test_storyboard_gates_v2.py` 等，见 `troubleshooting.md` 六）。
 
 
 

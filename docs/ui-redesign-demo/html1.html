@@ -1,0 +1,1650 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>指令与词典中心 · 重构演示</title>
+  <style>
+    :root {
+      --canvas: #040406;
+      --background: #121215;
+      --screenplay: #1b1b20;
+      --foreground: #ffffff;
+      --card: #1b1b20;
+      --card-elevated: #24242b;
+      --popover: #24242b;
+      --primary: #fafafa;
+      --primary-foreground: #09090b;
+      --secondary: #24242b;
+      --muted: #24242b;
+      --muted-foreground: #b0b0ba;
+      --accent: #2e2e37;
+      --destructive: #ef4444;
+      --destructive-strong: #f87171;
+      --success: #22c55e;
+      --success-strong: #4ade80;
+      --info: #6366f1;
+      --info-strong: #a5b4fc;
+      --warning: #f59e0b;
+      --warning-strong: #fbbf24;
+      --border: rgba(255, 255, 255, 0.11);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --ring: #fafafa;
+      --stage-muted: #0b0b0e;
+      --sidebar: #121215;
+      --body-ink: #e4e4e7;
+      --subtle-foreground: #7c7c88;
+      --cta: #2563eb;
+      --cta-hover: #3b82f6;
+      --cta-foreground: #ffffff;
+      --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Source Han Sans SC", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", "Roboto Mono", Consolas, monospace;
+      --shadow-island: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 12px 32px -12px rgba(0, 0, 0, 0.72);
+      --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: var(--canvas);
+      color: var(--foreground);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    button, input, textarea, select { font: inherit; }
+    button { color: inherit; }
+    button, [role="button"] { user-select: none; }
+    button { cursor: pointer; }
+    button:disabled { cursor: not-allowed; }
+    input, textarea { user-select: text; }
+    ::selection { background: color-mix(in oklch, var(--primary) 22%, transparent); }
+    :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+    * { scrollbar-width: thin; scrollbar-color: color-mix(in oklch, var(--foreground) 14%, transparent) transparent; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: transparent; }
+    *::-webkit-scrollbar-thumb { background-color: color-mix(in oklch, var(--foreground) 14%, transparent); border-radius: 999px; border: 1px solid transparent; background-clip: content-box; }
+    *::-webkit-scrollbar-thumb:hover { background-color: color-mix(in oklch, var(--foreground) 28%, transparent); }
+
+    .svg-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+    .icon { width: 16px; height: 16px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .icon-sm { width: 14px; height: 14px; }
+    .icon-xs { width: 12px; height: 12px; }
+    .icon-lg { width: 18px; height: 18px; }
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .muted { color: var(--muted-foreground); }
+    .subtle { color: var(--subtle-foreground); }
+    .body-ink { color: var(--body-ink); }
+    .foreground { color: var(--foreground); }
+    .info-strong { color: var(--info-strong); }
+    .success-strong { color: var(--success-strong); }
+    .warning-strong { color: var(--warning-strong); }
+    .destructive-strong { color: var(--destructive-strong); }
+    .t-display { font-size: 24px; line-height: 1.25; font-weight: 650; letter-spacing: -0.02em; }
+    .t-heading { font-size: 18px; line-height: 1.35; font-weight: 650; letter-spacing: -0.01em; }
+    .t-title { font-size: 15px; line-height: 1.4; font-weight: 600; }
+    .t-body { font-size: 14px; line-height: 1.65; }
+    .t-label { font-size: 13px; line-height: 1.45; font-weight: 500; }
+    .t-micro { font-size: 12px; line-height: 1.35; }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+    .app-shell { height: 100dvh; padding: 10px; display: flex; flex-direction: column; gap: 10px; background: var(--canvas); }
+    .topbar {
+      height: 56px;
+      flex: 0 0 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 0 16px;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      background: var(--background);
+      box-shadow: var(--shadow-island);
+    }
+    .topbar-left, .topbar-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .topbar-title { font-size: 18px; line-height: 1.35; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; }
+    .topbar-divider { width: 1px; height: 18px; background: var(--border-strong); }
+    .demo-badge, .badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      min-height: 22px;
+      padding: 2px 7px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      color: var(--muted-foreground);
+      font-size: 12px;
+      line-height: 1.2;
+      white-space: nowrap;
+    }
+    .demo-badge { color: var(--info-strong); border-color: color-mix(in oklch, var(--info) 35%, transparent); background: color-mix(in oklch, var(--info) 10%, transparent); }
+    .badge-outline { background: transparent; }
+    .badge-secondary { background: var(--secondary); color: var(--foreground); }
+    .badge-success { color: var(--success-strong); border-color: color-mix(in oklch, var(--success) 35%, transparent); background: color-mix(in oklch, var(--success) 10%, transparent); }
+    .badge-warning { color: var(--warning-strong); border-color: color-mix(in oklch, var(--warning) 40%, transparent); background: color-mix(in oklch, var(--warning) 12%, transparent); }
+    .badge-info { color: var(--info-strong); border-color: color-mix(in oklch, var(--info) 40%, transparent); background: color-mix(in oklch, var(--info) 12%, transparent); }
+    .status-dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
+    .sync-state { display: inline-flex; align-items: center; gap: 6px; color: var(--muted-foreground); font-size: 12px; white-space: nowrap; }
+    .sync-state .status-dot { color: var(--success-strong); box-shadow: 0 0 0 3px color-mix(in oklch, var(--success) 12%, transparent); }
+
+    .workspace { flex: 1; min-height: 0; display: flex; gap: 10px; }
+    .rail {
+      width: 64px;
+      flex: 0 0 64px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 6px;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      background: var(--background);
+      box-shadow: var(--shadow-island);
+    }
+    .rail-logo { width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--card); }
+    .rail-button { position: relative; width: 48px; height: 48px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border: 0; border-radius: 12px; background: transparent; color: var(--muted-foreground); transition: background .15s, color .15s; }
+    .rail-button:hover { background: var(--accent); color: var(--foreground); }
+    .rail-button.active { background: var(--primary); color: var(--primary-foreground); box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+    .rail-button span { font-size: 11px; line-height: 1; font-weight: 600; }
+    .rail-bottom { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+    .rail-button.compact { height: 44px; }
+
+    .studio-stage { flex: 1; min-width: 0; min-height: 0; display: flex; justify-content: center; gap: 10px; }
+    .panel { min-height: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--background); box-shadow: var(--shadow-island); overflow: hidden; }
+    .catalog-panel { width: 252px; flex: 0 0 252px; display: flex; flex-direction: column; }
+    .editor-panel { flex: 1; min-width: 0; max-width: 860px; display: flex; flex-direction: column; transition: max-width .2s ease; }
+    .editor-panel.diff-mode { max-width: 1160px; }
+    .sandbox-panel { width: 360px; flex: 0 0 360px; display: flex; flex-direction: column; }
+    .studio-stage.sandbox-collapsed .sandbox-panel { display: none; }
+    .studio-stage.sandbox-collapsed .editor-panel { max-width: 860px; }
+
+    .panel-header { height: 48px; flex: 0 0 48px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 14px; border-bottom: 1px solid var(--border); background: var(--background); }
+    .panel-header-title { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 15px; line-height: 1.4; font-weight: 600; }
+    .panel-header-title .icon { color: var(--primary); }
+    .icon-button { width: 30px; height: 30px; display: inline-grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted-foreground); transition: background .15s, color .15s, border-color .15s; }
+    .icon-button:hover { background: var(--accent); color: var(--foreground); }
+    .icon-button.bordered { border-color: var(--border); background: var(--card); }
+    .icon-button.active { color: var(--foreground); border-color: var(--border-strong); background: var(--card-elevated); }
+
+    .catalog-tools { flex: 0 0 auto; padding: 10px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+    .search-box { position: relative; }
+    .search-box > .icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted-foreground); pointer-events: none; }
+    .search-box input { width: 100%; height: 32px; padding: 0 30px 0 32px; border: 1px solid var(--border-strong); border-radius: 8px; outline: none; background: var(--secondary); color: var(--foreground); font-size: 13px; }
+    .search-box input::placeholder { color: var(--subtle-foreground); }
+    .search-box input:focus { border-color: var(--primary); }
+    .search-key { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); min-width: 18px; height: 18px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 4px; color: var(--subtle-foreground); font-family: var(--font-mono); font-size: 11px; }
+    .search-clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 22px; height: 22px; display: none; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--muted-foreground); }
+    .search-box.has-value .search-clear { display: grid; }
+    .search-box.has-value .search-key { display: none; }
+
+    .segmented { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 4px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--stage-muted); }
+    .segmented button { height: 28px; padding: 0 2px; border: 0; border-radius: 8px; background: transparent; color: var(--muted-foreground); font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .segmented button:hover { color: var(--foreground); }
+    .segmented button.active { background: var(--primary); color: var(--primary-foreground); }
+    .sub-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
+    .sub-tab { min-height: 24px; padding: 2px 7px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted-foreground); font-size: 12px; }
+    .sub-tab:hover { color: var(--foreground); }
+    .sub-tab.active { border-color: var(--border); background: var(--card); color: var(--foreground); font-weight: 600; }
+
+    .catalog-list { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; }
+    .catalog-group + .catalog-group { margin-top: 16px; }
+    .catalog-group-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px 6px; color: var(--muted-foreground); font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
+    .catalog-group-header > span:first-child { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .catalog-group-header .icon { color: var(--primary); }
+    .catalog-subhead { padding: 9px 8px 4px; color: var(--muted-foreground); font-size: 11px; font-weight: 500; }
+    .catalog-items { display: flex; flex-direction: column; gap: 2px; }
+    .catalog-item { position: relative; width: 100%; min-height: 44px; padding: 7px 26px 7px 10px; border: 0; border-radius: 8px; background: transparent; text-align: left; color: var(--foreground); transition: background .12s; }
+    .catalog-item:hover { background: var(--accent); }
+    .catalog-item.active { background: var(--card-elevated); box-shadow: inset 0 0 0 1px var(--border-strong); }
+    .catalog-item.active::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 2px; border-radius: 2px; background: var(--primary); }
+    .catalog-item-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
+    .catalog-item-id { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-family: var(--font-mono); font-size: 11px; }
+    .catalog-item-dot { position: absolute; right: 10px; top: 50%; width: 6px; height: 6px; transform: translateY(-50%); border-radius: 999px; }
+    .catalog-item-dot.override { background: var(--info-strong); }
+    .catalog-item-dot.dirty { background: var(--warning-strong); box-shadow: 0 0 0 3px color-mix(in oklch, var(--warning) 12%, transparent); }
+    .catalog-empty { padding: 36px 14px; text-align: center; color: var(--muted-foreground); font-size: 13px; }
+
+    .editor-toolbar { height: 48px; flex: 0 0 48px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 14px; border-bottom: 1px solid var(--border); background: var(--background); }
+    .toolbar-left, .toolbar-actions { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .breadcrumb { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted-foreground); font-size: 13px; }
+    .breadcrumb-code { padding: 2px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--secondary); color: var(--foreground); font-family: var(--font-mono); font-size: 11px; }
+    .breadcrumb-separator { color: var(--subtle-foreground); }
+    .button { height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--card); color: var(--foreground); font-size: 13px; font-weight: 550; white-space: nowrap; transition: background .15s, border-color .15s, color .15s; }
+    .button:hover { background: var(--accent); }
+    .button.ghost { border-color: transparent; background: transparent; color: var(--muted-foreground); }
+    .button.ghost:hover { background: var(--accent); color: var(--foreground); }
+    .button.active { border-color: var(--border-strong); background: var(--card-elevated); color: var(--foreground); }
+    .button.primary { border-color: var(--cta); background: var(--cta); color: var(--cta-foreground); font-weight: 650; }
+    .button.primary:hover { border-color: var(--cta-hover); background: var(--cta-hover); }
+    .button:disabled { opacity: .48; }
+    .button:disabled:hover { background: var(--card); }
+    .button.primary:disabled { background: var(--card); border-color: var(--border-strong); color: var(--muted-foreground); }
+    .toolbar-separator { width: 1px; height: 16px; background: var(--border); }
+    .mobile-only { display: none; }
+
+    .editor-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--canvas); padding: 24px; scrollbar-gutter: stable; }
+    .document-wrap { width: 100%; max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+    .diff-mode .document-wrap { max-width: 1120px; }
+    .document-hero { padding-bottom: 20px; border-bottom: 1px solid var(--border); }
+    .hero-kicker { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+    .hero-code { color: var(--muted-foreground); font-family: var(--font-mono); font-size: 11px; }
+    .document-hero h1 { margin: 9px 0 0; color: var(--foreground); font-size: 24px; line-height: 1.25; font-weight: 650; letter-spacing: -0.02em; }
+    .hero-description { max-width: 720px; margin: 9px 0 0; color: var(--body-ink); font-size: 14px; line-height: 1.65; }
+    .hero-description.clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+    .text-button { padding: 0; border: 0; background: transparent; color: var(--info-strong); font-size: 12px; font-weight: 550; }
+    .text-button:hover { text-decoration: underline; }
+    .hero-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-top: 13px; color: var(--muted-foreground); font-size: 13px; }
+    .meta-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+    .meta-item strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); font-weight: 550; }
+
+    .card { overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--card); box-shadow: var(--shadow-inset); }
+    .card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 58px; padding: 11px 16px; border-bottom: 1px solid var(--border); }
+    .card-heading { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .code-chip { flex: 0 0 auto; padding: 2px 6px; border-radius: 5px; background: var(--secondary); color: var(--foreground); font-family: var(--font-mono); font-size: 11px; font-weight: 650; }
+    .card-heading > .icon { color: var(--primary); }
+    .card-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); font-size: 15px; font-weight: 600; }
+    .card-meta { margin-top: 3px; color: var(--muted-foreground); font-family: var(--font-mono); font-size: 11px; font-variant-numeric: tabular-nums; }
+    .card-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+    .card-body { padding: 16px; }
+    .card-description { padding: 8px 16px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: 13px; line-height: 1.55; }
+
+    .well { overflow: hidden; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--secondary); transition: border-color .15s, box-shadow .15s; }
+    .well:focus-within { border-color: var(--primary); box-shadow: 0 0 0 2px color-mix(in oklch, var(--ring) 22%, transparent); }
+    .well textarea { display: block; width: 100%; min-height: 260px; max-height: 520px; padding: 14px; resize: vertical; border: 0; outline: 0; background: transparent; color: var(--body-ink); font-family: var(--font-mono); font-size: 14px; line-height: 1.7; }
+    .well textarea::placeholder { color: var(--subtle-foreground); }
+
+    .variable-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 9px 16px; border-bottom: 1px solid var(--border); background: var(--card); }
+    .variable-bar-label { margin-right: 2px; color: var(--muted-foreground); font-size: 11px; }
+    .variable-chip { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 2px 7px; border: 1px dashed var(--border-strong); border-radius: 6px; background: var(--secondary); color: var(--muted-foreground); font-family: var(--font-mono); font-size: 11px; }
+    .variable-chip:hover { border-color: var(--primary); color: var(--foreground); }
+    .variable-chip.inserted { border-style: solid; border-color: color-mix(in oklch, var(--success) 40%, transparent); background: color-mix(in oklch, var(--success) 10%, transparent); color: var(--success-strong); }
+    .variable-chip.missing { border-style: solid; border-color: color-mix(in oklch, var(--warning) 55%, transparent); background: color-mix(in oklch, var(--warning) 10%, transparent); color: var(--warning-strong); }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { padding: 9px 12px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: 12px; font-weight: 550; text-align: left; white-space: nowrap; }
+    td { padding: 10px 12px; border-bottom: 1px solid var(--border); color: var(--body-ink); vertical-align: top; }
+    tr:last-child td { border-bottom: 0; }
+    td.code { color: var(--info-strong); font-family: var(--font-mono); font-size: 11px; white-space: nowrap; }
+    td.example { color: var(--muted-foreground); font-family: var(--font-mono); font-size: 11px; }
+
+    .info-strip { display: flex; align-items: flex-start; gap: 9px; padding: 12px 14px; border: 1px solid color-mix(in oklch, var(--info) 30%, transparent); border-radius: 12px; background: color-mix(in oklch, var(--info) 10%, transparent); color: var(--info-strong); font-size: 13px; line-height: 1.55; }
+    .section-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+    .section-title-row h2 { margin: 0; font-size: 18px; line-height: 1.35; font-weight: 650; }
+    .slot-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .slot-card { padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+    .slot-card.danger { border-left: 3px solid var(--destructive); }
+    .slot-label { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; color: var(--foreground); font-size: 13px; font-weight: 600; }
+    .slot-number { color: var(--muted-foreground); font-family: var(--font-mono); font-size: 11px; }
+    .slot-card textarea, .slot-card input { width: 100%; min-height: 68px; padding: 8px 9px; resize: vertical; border: 1px solid var(--border-strong); border-radius: 8px; outline: 0; background: var(--secondary); color: var(--body-ink); font-size: 13px; line-height: 1.55; }
+    .slot-card textarea:focus, .slot-card input:focus { border-color: var(--primary); }
+
+    .diff-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .diff-pane { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--canvas); }
+    .diff-pane-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--card); color: var(--muted-foreground); font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+    .diff-code { max-height: 520px; overflow: auto; padding: 12px; color: var(--body-ink); font-family: var(--font-mono); font-size: 13px; line-height: 1.7; white-space: pre-wrap; }
+    .diff-line { display: block; margin: 0 -12px; padding: 0 12px; }
+    .diff-line.removed { border-left: 2px solid var(--destructive); background: color-mix(in oklch, var(--destructive) 10%, transparent); }
+    .diff-line.added { border-left: 2px solid var(--success); background: color-mix(in oklch, var(--success) 10%, transparent); }
+
+    .sandbox-header { padding: 0 14px; }
+    .sandbox-header-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .token-badge { padding: 2px 6px; border: 1px solid var(--border); border-radius: 5px; color: var(--muted-foreground); font-family: var(--font-mono); font-size: 11px; }
+    .sandbox-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+    .sandbox-section { padding: 14px 16px; border-bottom: 1px solid var(--border); }
+    .section-toggle { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0; border: 0; background: transparent; color: var(--foreground); text-align: left; }
+    .section-toggle-title { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; }
+    .section-toggle-title .icon { color: var(--primary); }
+    .section-toggle .chevron { color: var(--muted-foreground); transition: transform .15s; }
+    .sandbox-section.collapsed .chevron { transform: rotate(-90deg); }
+    .sandbox-section.collapsed .section-content { display: none; }
+    .section-content { padding-top: 12px; }
+    .field-grid { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; align-items: center; }
+    .field-grid + .field-grid { margin-top: 8px; }
+    .field-label { color: var(--muted-foreground); font-size: 12px; }
+    .input, .select { width: 100%; height: 32px; padding: 0 9px; border: 1px solid var(--border-strong); border-radius: 8px; outline: 0; background: var(--secondary); color: var(--foreground); font-size: 13px; }
+    .input:focus, .select:focus { border-color: var(--primary); }
+    .input::placeholder { color: var(--subtle-foreground); }
+    .temperature-row { display: flex; align-items: center; gap: 6px; }
+    .temperature-row .input { width: 62px; }
+    .temp-preset { height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--muted-foreground); font-family: var(--font-mono); font-size: 11px; }
+    .temp-preset.active { border-color: var(--border-strong); background: var(--card-elevated); color: var(--foreground); }
+    .mini-action { padding: 0; border: 0; background: transparent; color: var(--info-strong); font-size: 11px; }
+    .mini-action:hover { text-decoration: underline; }
+    .variable-fields { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+    .variable-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+    .variable-field-label { color: var(--foreground); font-size: 12px; font-weight: 550; }
+    .variable-field-code { color: var(--info-strong); font-family: var(--font-mono); font-size: 11px; }
+    .variable-field .input { font-family: var(--font-mono); font-size: 12px; }
+    .preview-legend { display: flex; align-items: center; gap: 10px; color: var(--muted-foreground); font-size: 10px; }
+    .legend-item { display: inline-flex; align-items: center; gap: 4px; }
+    .legend-swatch { width: 7px; height: 7px; border-radius: 2px; background: var(--success); }
+    .legend-swatch.warning { background: var(--warning); }
+    .preview-code { max-height: 224px; overflow-y: auto; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--canvas); color: var(--body-ink); font-family: var(--font-mono); font-size: 13px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+    .injected { padding: 0 3px; border-bottom: 1px solid color-mix(in oklch, var(--success) 55%, transparent); border-radius: 3px; background: color-mix(in oklch, var(--success) 15%, transparent); color: var(--success-strong); }
+    .missing-var { padding: 0 3px; border: 1px solid color-mix(in oklch, var(--warning) 45%, transparent); border-radius: 3px; background: color-mix(in oklch, var(--warning) 14%, transparent); color: var(--warning-strong); }
+    .result-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; min-height: 104px; padding: 14px; text-align: center; color: var(--muted-foreground); font-size: 12px; }
+    .result-empty .icon { color: var(--subtle-foreground); }
+    .result-card { overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: var(--canvas); }
+    .result-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px; border-bottom: 1px solid var(--border); background: var(--card); }
+    .result-model { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--foreground); font-size: 12px; font-weight: 550; }
+    .result-body { max-height: 220px; overflow-y: auto; padding: 11px; color: var(--body-ink); font-family: var(--font-mono); font-size: 13px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+    .sandbox-footer { flex: 0 0 auto; padding: 14px; border-top: 1px solid var(--border); background: var(--sidebar); }
+    .run-button { width: 100%; height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid var(--cta); border-radius: 8px; background: var(--cta); color: var(--cta-foreground); font-size: 13px; font-weight: 650; }
+    .run-button:hover { border-color: var(--cta-hover); background: var(--cta-hover); }
+    .run-button:disabled { opacity: .7; }
+    .spin { animation: spin .9s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .dryrun-output { min-height: 120px; margin-top: 10px; padding: 11px; border: 1px solid var(--border); border-radius: 10px; background: var(--canvas); color: var(--body-ink); font-size: 13px; line-height: 1.65; white-space: pre-wrap; }
+    .dryrun-output mark { padding: 0 2px; border-radius: 3px; background: color-mix(in oklch, var(--success) 18%, transparent); color: var(--success-strong); }
+
+    .modal-backdrop { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, .72); backdrop-filter: blur(6px); }
+    .dialog { width: min(440px, calc(100vw - 32px)); overflow: hidden; border: 1px solid var(--border-strong); border-radius: 16px; background: var(--background); box-shadow: 0 28px 80px rgba(0,0,0,.6); }
+    .dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 18px 18px 0; }
+    .dialog-header h2 { margin: 0; font-size: 18px; line-height: 1.35; font-weight: 650; }
+    .dialog-body { padding: 14px 18px 18px; color: var(--body-ink); font-size: 14px; line-height: 1.65; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 18px; border-top: 1px solid var(--border); background: var(--sidebar); }
+    .dialog.warning .dialog-header h2 { color: var(--warning-strong); }
+
+    .expand-dialog { width: min(1024px, calc(100vw - 32px)); height: min(88vh, 900px); display: flex; flex-direction: column; }
+    .expand-dialog .dialog-body { flex: 1; min-height: 0; display: flex; }
+    .expand-dialog .well { flex: 1; display: flex; }
+    .expand-dialog textarea { flex: 1; min-height: 0; max-height: none; resize: none; }
+
+    .inspector-dialog { width: calc(100vw - 32px); max-width: 1440px; height: 90vh; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 16px; background: var(--background); box-shadow: 0 28px 80px rgba(0,0,0,.6); }
+    .inspector-header { min-height: 58px; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--background); }
+    .inspector-header-left, .inspector-header-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .inspector-title { display: flex; align-items: center; gap: 8px; white-space: nowrap; font-size: 15px; font-weight: 650; }
+    .inspector-title .icon { color: var(--primary); }
+    .inspector-tabs { display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--stage-muted); }
+    .inspector-tab { height: 28px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); font-size: 12px; white-space: nowrap; }
+    .inspector-tab.active { background: var(--card-elevated); color: var(--foreground); font-weight: 600; }
+    .inspector-context { display: flex; align-items: center; gap: 6px; }
+    .inspector-context .select { width: 92px; height: 30px; font-size: 12px; }
+    .inspector-context .select.wide { width: 172px; }
+    .inspector-body { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+    .pipeline-panel { width: 370px; flex: 0 0 370px; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--card); }
+    .pipeline-header { height: 48px; flex: 0 0 48px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 14px; border-bottom: 1px solid var(--border); background: var(--background); }
+    .pipeline-header-title { font-size: 14px; font-weight: 600; }
+    .pipeline-header-sub { margin-top: 2px; color: var(--muted-foreground); font-size: 11px; }
+    .pipeline-list { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .pipeline-layer { padding: 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); cursor: pointer; transition: border-color .15s, background .15s; }
+    .pipeline-layer:hover { border-color: var(--border-strong); }
+    .pipeline-layer.active { border-color: color-mix(in oklch, var(--primary) 45%, transparent); background: var(--card-elevated); }
+    .pipeline-layer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .pipeline-layer-title { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; font-weight: 550; }
+    .pipeline-number { width: 20px; height: 20px; flex: 0 0 20px; display: grid; place-items: center; border-radius: 999px; background: color-mix(in oklch, var(--primary) 10%, transparent); color: var(--primary); font-family: var(--font-mono); font-size: 10px; }
+    .pipeline-source { display: inline-flex; margin-top: 7px; padding: 2px 5px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted-foreground); font-family: var(--font-mono); font-size: 10px; }
+    .pipeline-summary { margin: 7px 0 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.55; }
+    .pipeline-snippet { margin-top: 9px; padding: 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--canvas); color: var(--body-ink); font-family: var(--font-mono); font-size: 11px; line-height: 1.6; white-space: pre-wrap; }
+    .payload-panel { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--canvas); }
+    .payload-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--background); }
+    .payload-toolbar-left, .payload-toolbar-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .payload-title { font-size: 14px; font-weight: 600; white-space: nowrap; }
+    .model-toggle, .scene-toggle { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: var(--stage-muted); }
+    .model-toggle button, .scene-toggle button { height: 25px; padding: 0 7px; border: 0; border-radius: 5px; background: transparent; color: var(--muted-foreground); font-size: 11px; white-space: nowrap; }
+    .model-toggle button.active, .scene-toggle button.active { background: var(--card-elevated); color: var(--foreground); font-weight: 600; }
+    .payload-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 18px; }
+    .payload-inner { width: 100%; max-width: 1024px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+    .payload-card { overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--card); box-shadow: var(--shadow-inset); }
+    .payload-card-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 13px; border-bottom: 1px solid var(--border); }
+    .payload-card-title { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; font-weight: 600; }
+    .payload-card-title .icon { color: var(--primary); }
+    .payload-card-body { padding: 13px; color: var(--body-ink); font-family: var(--font-mono); font-size: 13px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+    .audit-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+    .audit-item { display: flex; align-items: flex-start; gap: 7px; padding: 8px; border: 1px solid var(--border); border-radius: 7px; color: var(--muted-foreground); font-size: 11px; line-height: 1.5; }
+    .audit-item .icon { color: var(--success-strong); }
+
+    .drawer-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.58); backdrop-filter: blur(3px); }
+    .toast-stack { position: fixed; right: 18px; bottom: 18px; z-index: 200; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+    .toast { min-width: 220px; max-width: 360px; display: flex; align-items: center; gap: 8px; padding: 11px 13px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--popover); color: var(--foreground); box-shadow: 0 16px 40px rgba(0,0,0,.45); font-size: 13px; animation: toast-in .18s ease-out; }
+    .toast .icon { color: var(--success-strong); }
+    .toast.warning .icon { color: var(--warning-strong); }
+    @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+    @media (max-width: 1535px) {
+      .editor-panel.diff-mode .sandbox-panel { display: none; }
+      .editor-panel.diff-mode { max-width: 1160px; }
+    }
+    @media (max-width: 1350px) {
+      #headerStatus { display: none; }
+      .editor-toolbar { padding-inline: 10px; }
+      .toolbar-actions { gap: 4px; }
+    }
+    @media (max-width: 1279px) {
+      .sandbox-panel { display: none; }
+      .sandbox-panel.drawer-open, .studio-stage.sandbox-collapsed .sandbox-panel.drawer-open, .editor-panel.diff-mode .sandbox-panel.drawer-open { position: fixed; z-index: 70; top: 76px; right: 10px; bottom: 10px; width: min(92vw, 380px); display: flex; }
+      .mobile-only.sandbox-toggle { display: inline-grid; }
+      .editor-panel, .editor-panel.diff-mode { max-width: 860px; }
+    }
+    @media (max-width: 1023px) {
+      .catalog-panel { display: none; }
+      .catalog-panel.drawer-open { position: fixed; z-index: 70; top: 76px; bottom: 10px; left: 10px; width: min(88vw, 300px); display: flex; }
+      .mobile-only.catalog-toggle { display: inline-grid; }
+      .editor-panel, .editor-panel.diff-mode { max-width: 860px; }
+      .inspector-tabs { order: 3; width: 100%; }
+      .inspector-header { flex-wrap: wrap; }
+      .pipeline-panel { width: 320px; flex-basis: 320px; }
+    }
+    @media (max-width: 760px) {
+      .app-shell { padding: 8px; gap: 8px; }
+      .topbar { padding: 0 10px; }
+      .topbar-title { font-size: 15px; }
+      .topbar-left { gap: 7px; }
+      .topbar-right { gap: 5px; }
+      .sync-state, .demo-badge, .topbar-divider { display: none; }
+      .workspace { gap: 8px; }
+      .rail { width: 56px; flex-basis: 56px; padding: 10px 4px; }
+      .rail-button { width: 44px; }
+      .studio-stage { gap: 8px; }
+      .editor-toolbar { padding: 0 9px; gap: 6px; }
+      .toolbar-actions { gap: 4px; }
+      .button { padding: 0 8px; }
+      .action-label { display: none; }
+      .breadcrumb-category, .breadcrumb-separator, #headerStatus { display: none; }
+      .editor-scroll { padding: 16px; }
+      .document-hero h1 { font-size: 20px; }
+      .hero-meta { gap: 7px 12px; }
+      .card-header { padding: 10px 12px; }
+      .card-title { font-size: 14px; }
+      .card-body { padding: 12px; }
+      .well textarea { min-height: 220px; font-size: 13px; }
+      .diff-grid { grid-template-columns: 1fr; }
+      .slot-grid { grid-template-columns: 1fr; }
+      .sandbox-panel.drawer-open, .catalog-panel.drawer-open { top: 72px; right: 8px; bottom: 8px; left: 8px; width: auto; }
+      .inspector-dialog { width: calc(100vw - 16px); height: calc(100dvh - 16px); }
+      .modal-backdrop { padding: 8px; }
+      .inspector-body { flex-direction: column; overflow-y: auto; }
+      .pipeline-panel { width: 100%; flex: 0 0 auto; max-height: 280px; border-right: 0; border-bottom: 1px solid var(--border); }
+      .payload-panel { min-height: 480px; }
+      .payload-toolbar { flex-wrap: wrap; }
+      .payload-toolbar-right { flex-wrap: wrap; }
+      .audit-strip { grid-template-columns: 1fr; }
+      .inspector-context .select.wide { width: 150px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-clapperboard" viewBox="0 0 24 24"><path d="M3 11h18M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="m7 3 3 8M14 3l3 8M3 11l4-8M17 11l4-8"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3-1.8 5.2L5 10l5.2 1.8L12 17l1.8-5.2L19 10l-5.2-1.8L12 3Z"/><path d="m5 3-.6 1.4L3 5l1.4.6L5 7l.6-1.4L7 5l-1.4-.6L5 3ZM19 14l-.6 1.4L17 16l1.4.6L19 18l.6-1.4L21 16l-1.4-.6L19 14Z"/></symbol>
+    <symbol id="i-command" viewBox="0 0 24 24"><path d="M18 8a3 3 0 1 0-3-3v14a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V5a3 3 0 1 0-3 3h12Z"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.5 8.5 0 1 0 20.5 14.2Z"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6 1.7 1.7 0 0 0 10 3v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 9a7 7 0 0 1 11.6-2L20 9M4 15l2.3 2A7 7 0 0 0 18 15"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-panel-left" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+    <symbol id="i-panel-right" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="i-wand" viewBox="0 0 24 24"><path d="m15 4 5 5M4 20l11-11 5 5-11 11H4v-5Z"/><path d="m13 6 5 5M5 3v4M3 5h4M19 15v4M17 17h4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+    <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M21 16v5h-5M3 16v5h5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m20 6-11 11-5-5"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7V5Z"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"/></symbol>
+    <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></symbol>
+    <symbol id="i-file-text" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.8 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M5 12h14"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 9-3 3 3 3M16 9l3 3-3 3M14 5l-4 14"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-tag" viewBox="0 0 24 24"><path d="M20 13 11 22l-9-9V2h11l9 9Z"/><circle cx="7" cy="7" r="1"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></symbol>
+    <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="i-swords" viewBox="0 0 24 24"><path d="m14 4 6 6M17 3l4 4-4 4M3 21l6-6M14 10l-4 4M7 14l3 3M3 3l4 4 3-3-4-4-3 3ZM21 21l-4-4-3 3 4 4 3-3Z"/></symbol>
+    <symbol id="i-message" viewBox="0 0 24 24"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18h1.5a2.5 2.5 0 0 0 0-5H12a2 2 0 0 1 0-4h4a5 5 0 0 0 5-5c0-2.2-4-4-9-4Z"/><path d="M7 8h.01M11 6h.01M16 7h.01M6 13h.01"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  </svg>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="topbar-title">指令与词典中心</span>
+        <span class="demo-badge"><span class="status-dot"></span>交互演示</span>
+        <span class="topbar-divider"></span>
+        <button class="button ghost" id="backToDramaBtn"><svg class="icon icon-sm"><use href="#i-arrow-left"/></svg><span>返回《混沌古神》</span></button>
+      </div>
+      <div class="topbar-right">
+        <span class="sync-state"><span class="status-dot"></span>本地状态已同步</span>
+        <button class="icon-button" aria-label="命令面板" title="命令面板 (⌘K)"><svg class="icon"><use href="#i-command"/></svg></button>
+        <button class="icon-button" aria-label="切换主题" title="切换主题"><svg class="icon"><use href="#i-moon"/></svg></button>
+        <button class="icon-button" aria-label="设置" title="设置"><svg class="icon"><use href="#i-settings"/></svg></button>
+        <span class="badge badge-secondary mono" style="width:30px;height:30px;border-radius:9px;padding:0;">Q</span>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <nav class="rail" aria-label="主导航">
+        <div class="rail-logo" title="短剧工坊"><svg class="icon icon-lg"><use href="#i-clapperboard"/></svg></div>
+        <button class="rail-button" aria-label="我的剧目"><svg class="icon icon-lg"><use href="#i-folder"/></svg><span>剧目</span></button>
+        <button class="rail-button active" aria-label="指令与词典中心"><svg class="icon icon-lg"><use href="#i-sparkles"/></svg><span>指令</span></button>
+        <div class="rail-bottom">
+          <button class="rail-button compact" aria-label="命令面板"><svg class="icon"><use href="#i-command"/></svg><span>命令</span></button>
+          <button class="rail-button compact" aria-label="切换主题"><svg class="icon"><use href="#i-moon"/></svg><span>主题</span></button>
+          <button class="rail-button compact" aria-label="设置"><svg class="icon"><use href="#i-settings"/></svg><span>设置</span></button>
+        </div>
+      </nav>
+
+      <main class="studio-stage" id="studioStage">
+        <aside class="panel catalog-panel" id="catalogPanel" aria-label="指令与词典目录">
+          <div class="panel-header">
+            <div class="panel-header-title"><svg class="icon"><use href="#i-sparkles"/></svg><span>指令与词典库</span></div>
+            <button class="icon-button" id="refreshCatalogBtn" aria-label="刷新指令库" title="刷新指令库"><svg class="icon icon-sm"><use href="#i-refresh"/></svg></button>
+          </div>
+          <div class="catalog-tools">
+            <div class="search-box" id="searchBox">
+              <svg class="icon icon-sm"><use href="#i-search"/></svg>
+              <input id="catalogSearch" type="search" placeholder="搜索指令、降敏规则、词典..." autocomplete="off" />
+              <span class="search-key">/</span>
+              <button class="search-clear" id="clearSearchBtn" aria-label="清空搜索"><svg class="icon icon-sm"><use href="#i-x"/></svg></button>
+            </div>
+            <div class="segmented" id="catalogSegments" role="tablist" aria-label="目录分类">
+              <button class="active" data-filter="all" role="tab" aria-selected="true">全部</button>
+              <button data-filter="prompt" role="tab" aria-selected="false">指令</button>
+              <button data-filter="dictionary" role="tab" aria-selected="false">词典</button>
+              <button data-filter="style" role="tab" aria-selected="false">画风</button>
+            </div>
+            <div class="sub-tabs" id="promptSubTabs" hidden>
+              <button class="active" data-subfilter="all">全部</button>
+              <button data-subfilter="script">转剧本</button>
+              <button data-subfilter="plan">大纲</button>
+              <button data-subfilter="moderation">降敏</button>
+              <button data-subfilter="assets">资产</button>
+              <button data-subfilter="storyboard">分镜</button>
+              <button data-subfilter="style_review">画风与评审</button>
+            </div>
+          </div>
+          <div class="catalog-list" id="catalogList"></div>
+        </aside>
+
+        <section class="panel editor-panel" id="editorPanel" aria-label="指令编辑画布">
+          <div class="editor-toolbar">
+            <div class="toolbar-left">
+              <button class="icon-button mobile-only catalog-toggle" id="openCatalogBtn" aria-label="打开指令目录"><svg class="icon"><use href="#i-panel-left"/></svg></button>
+              <div class="breadcrumb">
+                <span class="breadcrumb-category truncate" id="breadcrumbCategory">编剧与转剧本</span>
+                <span class="breadcrumb-separator">/</span>
+                <span class="breadcrumb-code" id="breadcrumbCode">script_draft</span>
+                <span class="badge badge-outline" id="headerStatus">出厂默认规范</span>
+                <span class="badge badge-warning" id="dirtyBadge" hidden><span class="status-dot"></span>未保存</span>
+              </div>
+            </div>
+            <div class="toolbar-actions">
+              <button class="button ghost" id="resetBtn" hidden><svg class="icon icon-sm"><use href="#i-refresh"/></svg><span class="action-label">恢复默认</span></button>
+              <button class="button" id="compareBtn"><svg class="icon icon-sm"><use href="#i-history"/></svg><span class="action-label">对比出厂</span></button>
+              <button class="button ghost" id="rawJsonBtn" hidden><svg class="icon icon-sm"><use href="#i-code"/></svg><span class="action-label">RAW JSON</span></button>
+              <button class="button" id="inspectorBtn"><svg class="icon icon-sm"><use href="#i-eye"/></svg><span class="action-label">透视镜装配</span></button>
+              <button class="button" id="saveBtn" disabled><svg class="icon icon-sm"><use href="#i-save"/></svg><span class="action-label" id="saveBtnLabel">已保存</span></button>
+              <span class="toolbar-separator"></span>
+              <button class="icon-button" id="sandboxToggleBtn" aria-label="收起沙箱调试" title="收起/展开沙箱调试"><svg class="icon"><use href="#i-panel-right"/></svg></button>
+            </div>
+          </div>
+          <div class="editor-scroll" id="editorScroll">
+            <div class="document-wrap" id="documentWrap">
+              <header class="document-hero">
+                <div class="hero-kicker">
+                  <span class="badge badge-secondary" id="heroCategory">编剧与转剧本</span>
+                  <span class="hero-code" id="heroCode">script_draft</span>
+                  <span class="badge badge-outline" id="heroStatus">出厂默认规范</span>
+                </div>
+                <h1 id="heroTitle">剧本初稿转写指令 (原著切片转短剧净稿剧本)</h1>
+                <p class="hero-description clamped" id="heroDescription"></p>
+                <button class="text-button" id="expandDescriptionBtn" hidden>展开说明</button>
+                <div class="hero-meta" id="heroMeta"></div>
+              </header>
+
+              <div id="promptCanvas">
+                <section class="card">
+                  <div class="card-header">
+                    <div class="card-heading">
+                      <span class="code-chip">SYS</span>
+                      <svg class="icon"><use href="#i-wand"/></svg>
+                      <div class="truncate">
+                        <div class="card-title">System Prompt（系统角色定位与核心格式规范）</div>
+                        <div class="card-meta" id="systemMeta">0 字符 · ≈ 0 tok · 变量 0/0</div>
+                      </div>
+                    </div>
+                    <div class="card-actions">
+                      <button class="icon-button" data-expand="system" aria-label="全屏编辑 System Prompt" title="全屏专注编辑"><svg class="icon icon-sm"><use href="#i-maximize"/></svg></button>
+                      <button class="icon-button" data-copy-field="system" aria-label="复制 System Prompt" title="复制"><svg class="icon icon-sm"><use href="#i-copy"/></svg></button>
+                    </div>
+                  </div>
+                  <div class="card-description">定义大模型的人设、业务铁律、短剧节奏标准与严禁违规项，作为 System 角色首位注入。</div>
+                  <div class="card-body">
+                    <div class="well"><textarea id="systemPrompt" spellcheck="false" placeholder="请输入系统级人设与指令..."></textarea></div>
+                  </div>
+                </section>
+
+                <section class="card" style="margin-top:20px;">
+                  <div class="card-header">
+                    <div class="card-heading">
+                      <span class="code-chip">USER</span>
+                      <svg class="icon"><use href="#i-layers"/></svg>
+                      <div class="truncate">
+                        <div class="card-title">User Template（任务执行与插槽变量模板）</div>
+                        <div class="card-meta" id="userMeta">0 字符 · ≈ 0 tok · 变量 0/0</div>
+                      </div>
+                    </div>
+                    <div class="card-actions">
+                      <button class="icon-button" data-expand="user" aria-label="全屏编辑 User Template" title="全屏专注编辑"><svg class="icon icon-sm"><use href="#i-maximize"/></svg></button>
+                      <button class="icon-button" data-copy-field="user" aria-label="复制 User Template" title="复制"><svg class="icon icon-sm"><use href="#i-copy"/></svg></button>
+                    </div>
+                  </div>
+                  <div class="card-description">用于构建发给大模型的真实任务请求；点击变量胶囊可插入到最后聚焦的编辑器光标处。</div>
+                  <div class="variable-bar" id="variableBar"></div>
+                  <div class="card-body">
+                    <div class="well"><textarea id="userTemplate" spellcheck="false" placeholder="请输入用户提示词模板，变量使用 {{变量名}}..."></textarea></div>
+                  </div>
+                </section>
+
+                <section class="card" style="margin-top:20px;">
+                  <div class="card-header">
+                    <div class="card-heading">
+                      <svg class="icon"><use href="#i-info"/></svg>
+                      <div>
+                        <div class="card-title">插槽变量契约</div>
+                        <div class="card-meta" id="variableContractMeta">0 个变量</div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="table-wrap">
+                    <table>
+                      <thead><tr><th>插槽代码</th><th>变量名称</th><th>约束</th><th>示例取值参考</th></tr></thead>
+                      <tbody id="variableTableBody"></tbody>
+                    </table>
+                  </div>
+                </section>
+              </div>
+
+              <div id="dictionaryCanvas" hidden>
+                <div class="info-strip"><svg class="icon icon-sm"><use href="#i-info"/></svg><span>词典在提示词编译完成后、模型请求发出前执行后置替换。右侧「规则即时试套」使用当前未保存草稿进行 Dry-Run。</span></div>
+                <section class="card" style="margin-top:20px;">
+                  <div class="card-header">
+                    <div class="card-heading"><svg class="icon"><use href="#i-database"/></svg><div><div class="card-title">词条管理</div><div class="card-meta" id="dictionaryMeta">0 条</div></div></div>
+                    <div class="card-actions"><button class="button" id="addDictRowBtn"><svg class="icon icon-sm"><use href="#i-plus"/></svg>添加词条</button></div>
+                  </div>
+                  <div class="card-description" style="display:flex;gap:8px;align-items:center;">
+                    <div class="search-box" style="flex:1;"><svg class="icon icon-sm"><use href="#i-search"/></svg><input id="dictionarySearch" placeholder="筛选 source / target / note..." /></div>
+                  </div>
+                  <div class="table-wrap">
+                    <table>
+                      <thead><tr><th>原文 / 敏感词</th><th>替换目标</th><th>备注</th><th></th></tr></thead>
+                      <tbody id="dictionaryTableBody"></tbody>
+                    </table>
+                  </div>
+                </section>
+              </div>
+
+              <div id="styleCanvas" hidden>
+                <div class="info-strip"><svg class="icon icon-sm"><use href="#i-lock"/></svg><span>本剧已生效画风锁。11 个视觉槽位按三大视觉分组管理，修改后需重新确认画风锁。</span></div>
+                <section class="card" style="margin-top:20px;">
+                  <div class="card-header"><div class="card-heading"><svg class="icon"><use href="#i-palette"/></svg><div><div class="card-title">组一 · 流派、人物骨相、光影与核心色盘</div><div class="card-meta">槽位 1–4</div></div></div></div>
+                  <div class="card-body slot-grid" id="styleGroupOne"></div>
+                </section>
+                <section class="card" style="margin-top:20px;">
+                  <div class="card-header"><div class="card-heading"><svg class="icon"><use href="#i-video"/></svg><div><div class="card-title">组二 · 空间氛围、焦段、材质与运镜</div><div class="card-meta">槽位 5–8</div></div></div></div>
+                  <div class="card-body slot-grid" id="styleGroupTwo"></div>
+                </section>
+                <section class="card" style="margin-top:20px;">
+                  <div class="card-header"><div class="card-heading"><svg class="icon"><use href="#i-shield"/></svg><div><div class="card-title">组三 · 特效、边界锁与负向严禁项</div><div class="card-meta">槽位 9–11</div></div></div></div>
+                  <div class="card-body slot-grid" id="styleGroupThree"></div>
+                </section>
+              </div>
+
+              <div id="diffView" hidden>
+                <div class="section-title-row"><h2>对比出厂标准</h2><span class="badge badge-success" id="diffStats">+0 / -0 行改动</span></div>
+                <div class="diff-grid">
+                  <div class="diff-pane"><div class="diff-pane-header"><span>出厂标准</span><span class="mono">DEFAULT</span></div><div class="diff-code" id="defaultDiffCode"></div></div>
+                  <div class="diff-pane"><div class="diff-pane-header"><span>当前编辑</span><span class="mono">DRAFT</span></div><div class="diff-code" id="currentDiffCode"></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="panel sandbox-panel" id="sandboxPanel" aria-label="沙箱调试">
+          <div class="panel-header sandbox-header">
+            <div class="sandbox-header-left"><span class="panel-header-title">沙箱调试</span><span class="token-badge" id="tokenEstimate">~0 tok</span></div>
+            <button class="icon-button" id="closeSandboxBtn" aria-label="收起沙箱调试"><svg class="icon icon-sm"><use href="#i-panel-right"/></svg></button>
+          </div>
+
+          <div class="sandbox-scroll" id="promptSandbox">
+            <section class="sandbox-section" data-section="model">
+              <button class="section-toggle"><span class="section-toggle-title"><svg class="icon icon-sm"><use href="#i-sliders"/></svg>模型覆盖与变量注入</span><svg class="icon icon-sm chevron"><use href="#i-chevron-down"/></svg></button>
+              <div class="section-content">
+                <div class="field-grid"><label class="field-label" for="modelInput">模型</label><input class="input" id="modelInput" placeholder="留空沿用网关默认" /></div>
+                <div class="field-grid"><label class="field-label">Temperature</label><div class="temperature-row"><input class="input mono" id="temperatureInput" value="0.7" /><button class="temp-preset" data-temp="0.3">0.3</button><button class="temp-preset" data-temp="0.5">0.5</button><button class="temp-preset active" data-temp="0.7">0.7</button></div></div>
+                <div style="display:flex;justify-content:flex-end;margin-top:8px;"><button class="mini-action" id="resetVarsBtn">重置示例值</button></div>
+                <div class="variable-fields" id="sandboxVariableFields"></div>
+              </div>
+            </section>
+            <section class="sandbox-section" data-section="preview">
+              <button class="section-toggle"><span class="section-toggle-title"><svg class="icon icon-sm"><use href="#i-code"/></svg>实时组装预览</span><span class="preview-legend"><span class="legend-item"><span class="legend-swatch"></span>已注入</span><span class="legend-item"><span class="legend-swatch warning"></span>缺失</span><svg class="icon icon-sm chevron"><use href="#i-chevron-down"/></svg></span></button>
+              <div class="section-content"><div class="preview-code" id="previewCode"></div></div>
+            </section>
+            <section class="sandbox-section" data-section="result">
+              <button class="section-toggle"><span class="section-toggle-title"><svg class="icon icon-sm"><use href="#i-terminal"/></svg>试跑响应</span><svg class="icon icon-sm chevron"><use href="#i-chevron-down"/></svg></button>
+              <div class="section-content" id="testResultArea"><div class="result-empty"><svg class="icon icon-lg"><use href="#i-terminal"/></svg><span>填好变量后点击下方试跑</span><span class="subtle">或按 ⌘ / Ctrl + Enter</span></div></div>
+            </section>
+          </div>
+
+          <div class="sandbox-scroll" id="dictionarySandbox" hidden>
+            <section class="sandbox-section">
+              <div class="section-toggle-title"><svg class="icon icon-sm"><use href="#i-shield"/></svg>规则即时试套</div>
+              <div class="section-content">
+                <p class="muted t-label" style="margin:0 0 10px;">输入示例台词或动作描述，实时预览当前词典草稿的命中与替换结果。</p>
+                <textarea class="input" id="dryRunInput" style="height:110px;padding:9px;resize:vertical;line-height:1.6;">他猛地掐住对方的脖子，血液喷溅而出。</textarea>
+                <div class="dryrun-output" id="dryRunOutput"></div>
+              </div>
+            </section>
+            <section class="sandbox-section">
+              <div class="section-toggle-title"><svg class="icon icon-sm"><use href="#i-info"/></svg>词典摘要</div>
+              <div class="section-content">
+                <div class="field-grid"><span class="field-label">词典类型</span><strong id="dictTypeSummary">键值替换映射表</strong></div>
+                <div class="field-grid"><span class="field-label">当前词条</span><strong class="mono" id="dictCountSummary">0 条</strong></div>
+                <div class="field-grid"><span class="field-label">覆写状态</span><strong id="dictOverrideSummary">出厂标准</strong></div>
+              </div>
+            </section>
+          </div>
+
+          <div class="sandbox-scroll" id="styleSandbox" hidden>
+            <section class="sandbox-section">
+              <div class="section-toggle-title"><svg class="icon icon-sm"><use href="#i-sparkles"/></svg>视觉沙箱测试输入 (Mock)</div>
+              <div class="section-content">
+                <label class="field-label" for="styleCharacter">角色外观特征</label>
+                <input class="input" id="styleCharacter" value="核心主角，身穿玄青色古朴长袍，目光如炬，腰悬玉佩" style="margin:5px 0 11px;" />
+                <label class="field-label" for="styleScene">场景空间与光影</label>
+                <input class="input" id="styleScene" value="青云宗主峰山门·云雾翻涌·白昼" style="margin:5px 0 11px;" />
+                <label class="field-label" for="styleAction">分镜动作与运镜</label>
+                <input class="input" id="styleAction" value="镜头缓推，右手按剑，风吹袍角微动" style="margin-top:5px;" />
+              </div>
+            </section>
+            <section class="sandbox-section">
+              <div class="section-toggle-title"><svg class="icon icon-sm"><use href="#i-terminal"/></svg>编译产物实时回显</div>
+              <div class="section-content" id="styleResultArea"><div class="result-empty"><svg class="icon icon-lg"><use href="#i-palette"/></svg><span>填写测试输入后点击下方编译</span></div></div>
+            </section>
+          </div>
+
+          <div class="sandbox-footer" id="promptSandboxFooter"><button class="run-button" id="runTestBtn"><svg class="icon icon-sm"><use href="#i-play"/></svg><span>立即单测试跑 (Test Run)</span></button></div>
+          <div class="sandbox-footer" id="dictionarySandboxFooter" hidden><button class="run-button" id="openInspectorFromDictBtn"><svg class="icon icon-sm"><use href="#i-eye"/></svg>在透视镜中查看管线注入</button></div>
+          <div class="sandbox-footer" id="styleSandboxFooter" hidden><button class="run-button" id="runStyleBtn"><svg class="icon icon-sm"><use href="#i-sparkles"/></svg>沙箱编译全模态提示词</button></div>
+        </aside>
+      </main>
+    </div>
+  </div>
+
+  <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+
+  <div class="modal-backdrop" id="unsavedModal" hidden>
+    <div class="dialog warning" role="alertdialog" aria-modal="true" aria-labelledby="unsavedTitle">
+      <div class="dialog-header"><h2 id="unsavedTitle">当前有未保存修改</h2><button class="icon-button" data-close-modal="unsavedModal" aria-label="关闭"><svg class="icon"><use href="#i-x"/></svg></button></div>
+      <div class="dialog-body">切换条目或刷新将丢失当前草稿。你可以先保存，或放弃修改后继续。</div>
+      <div class="dialog-actions"><button class="button ghost" id="stayBtn">留在当前</button><button class="button" id="discardBtn">放弃修改</button><button class="button primary" id="saveAndSwitchBtn">保存并切换</button></div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="expandModal" hidden>
+    <div class="dialog expand-dialog" role="dialog" aria-modal="true" aria-labelledby="expandTitle">
+      <div class="dialog-header"><div><h2 id="expandTitle">全屏专注编辑</h2><div class="muted t-label" id="expandSubtitle" style="margin-top:4px;">System Prompt</div></div><button class="icon-button" data-close-modal="expandModal" aria-label="关闭"><svg class="icon"><use href="#i-x"/></svg></button></div>
+      <div class="dialog-body"><div class="well"><textarea id="expandTextarea" spellcheck="false"></textarea></div></div>
+      <div class="dialog-actions"><button class="button ghost" data-close-modal="expandModal">取消</button><button class="button primary" id="applyExpandBtn">应用修改</button></div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="inspectorModal" hidden>
+    <div class="inspector-dialog" role="dialog" aria-modal="true" aria-labelledby="inspectorTitle">
+      <header class="inspector-header">
+        <div class="inspector-header-left">
+          <button class="icon-button" data-close-modal="inspectorModal" aria-label="关闭透视镜"><svg class="icon"><use href="#i-arrow-left"/></svg></button>
+          <div class="inspector-title" id="inspectorTitle"><svg class="icon"><use href="#i-layers"/></svg>分镜提示词装配透视镜</div>
+        </div>
+        <div class="inspector-tabs" role="tablist">
+          <button class="inspector-tab" data-stage="script">转剧本链路</button>
+          <button class="inspector-tab" data-stage="assets">资产提取与设定</button>
+          <button class="inspector-tab active" data-stage="storyboard">分镜与双轨出片</button>
+        </div>
+        <div class="inspector-header-right inspector-context">
+          <select class="select" aria-label="章数"><option>第 1 章</option><option>第 2 章</option><option>第 3 章</option></select>
+          <select class="select wide" aria-label="画风组"><option>P01【新国风 3D 院线】</option><option>P02【东方玄幻暗黑】</option><option>P15【暗黑修真·墨煞】</option></select>
+          <button class="icon-button bordered" id="refreshInspectorBtn" aria-label="刷新装配编译"><svg class="icon icon-sm"><use href="#i-refresh"/></svg></button>
+          <button class="icon-button" data-close-modal="inspectorModal" aria-label="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+        </div>
+      </header>
+      <div class="inspector-body">
+        <aside class="pipeline-panel">
+          <div class="pipeline-header"><div><div class="pipeline-header-title">装配时序流水线 (Assembly Pipeline)</div><div class="pipeline-header-sub">《混沌古神》第 1 章</div></div><span class="badge badge-secondary mono">共 6 层</span></div>
+          <div class="pipeline-list" id="pipelineList"></div>
+        </aside>
+        <section class="payload-panel">
+          <div class="payload-toolbar">
+            <div class="payload-toolbar-left"><span class="payload-title">最终真实提交 Payload</span><span class="badge badge-outline mono">4,286 字符</span><span class="badge badge-outline mono">12 镜 · 15s 目标</span><span class="badge badge-outline mono">K01-P01</span></div>
+            <div class="payload-toolbar-right">
+              <div class="model-toggle"><button data-model="seedance25">Seedance 2.5 英文 @ImageN</button><button class="active" data-model="seedance20">Seedance 2.0 中文 @图片N</button><button data-model="h3">MiniMax H3 六段式</button></div>
+              <div class="scene-toggle"><button class="active"><svg class="icon icon-xs"><use href="#i-swords"/></svg> 打戏</button><button><svg class="icon icon-xs"><use href="#i-message"/></svg> 文戏</button></div>
+              <button class="button ghost" id="auditToggleBtn"><svg class="icon icon-sm"><use href="#i-check-circle"/></svg>审计小票 (3)</button>
+              <button class="button" id="copyPayloadBtn"><svg class="icon icon-sm"><use href="#i-copy"/></svg>一键复制全部</button>
+            </div>
+          </div>
+          <div class="payload-scroll">
+            <div class="payload-inner">
+              <div class="audit-strip" id="auditStrip" hidden>
+                <div class="audit-item"><svg class="icon icon-sm"><use href="#i-check-circle"/></svg><span><strong class="foreground">画风锁定：</strong>K01-P01 已注入，未发现跨组冲突。</span></div>
+                <div class="audit-item"><svg class="icon icon-sm"><use href="#i-check-circle"/></svg><span><strong class="foreground">防打架消解：</strong>动作、台词、镜头指令无重复覆盖。</span></div>
+                <div class="audit-item"><svg class="icon icon-sm"><use href="#i-check-circle"/></svg><span><strong class="foreground">时序合规：</strong>目标 15s，口型与动作节拍可执行。</span></div>
+              </div>
+              <article class="payload-card"><div class="payload-card-header"><div class="payload-card-title"><svg class="icon icon-sm"><use href="#i-sparkles"/></svg>角色资产母图生图 Prompt</div><button class="button ghost" data-copy-payload="角色资产母图生图 Prompt"><svg class="icon icon-sm"><use href="#i-copy"/></svg>复制此提示词</button></div><div class="payload-card-body">3D 国漫半写实，东方玄幻院线级质感。角色骨相挺拔，头身比 1:7.5；玄青长袍，墨色滚边，玉佩悬腰。主光来自左上方 45°，冷暖比 3:1；核心色盘为玄黑 #121215、曜金 #C9A86A、青玉 #5E8F7A。</div></article>
+              <article class="payload-card"><div class="payload-card-header"><div class="payload-card-title"><svg class="icon icon-sm"><use href="#i-file-text"/></svg>系统提示词 · 分镜导演中文卡</div><button class="button ghost" data-copy-payload="系统提示词 · 分镜导演中文卡"><svg class="icon icon-sm"><use href="#i-copy"/></svg>复制此提示词</button></div><div class="payload-card-body">你是短剧分镜导演。将净稿剧本拆分为可执行镜头卡，只输出纯 JSON。每镜必须包含 shot_no、scene、shot_size、camera_move、action、dialogue、duration、negative。禁止在 JSON 外输出解释。</div></article>
+              <article class="payload-card"><div class="payload-card-header"><div class="payload-card-title"><svg class="icon icon-sm"><use href="#i-video"/></svg>Seedance 2.0 中文协议</div><button class="button ghost" data-copy-payload="Seedance 2.0 中文协议"><svg class="icon icon-sm"><use href="#i-copy"/></svg>复制此提示词</button></div><div class="payload-card-body">镜头 01，15 秒。山门云雾翻涌，镜头缓推。主角右手按剑，袍角被风吹起。玄青长袍与墨色滚边保持一致，禁止人物换脸、服饰漂移、肢体畸变与画面闪烁。</div></article>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script type="text/plain" id="scriptDraftSystem">你是小说改编剧本师，把小说原文改写成短剧剧本。只输出纯 JSON，不要 markdown 或解释。
+
+【输入】本章原文切片与前情账，本章参考时长 {{target_seconds}} 秒。本章开场必须接住前情账里的上章出口，上一章的最后变化直接触发本章第一动作。只写剧本正文：不写景别、运镜、镜号与出处台账键。
+
+【改写边界】只写原文有的事实，不发明原文没有的反转、钩子、爽点或人物；冲突时裁决顺序：原文事实 > 章节规划 > 本稿；禁止自由新增身份、能力、证据、胜负或结局。对白可微调口语，但不改事实与情节顺序。
+
+【可见动作】动作写现在时，只写摄影机拍得到的样子；禁用循环词（不断、一直、反复、连续、又一次、再一次、继续），同一动作重复时写出可见差异。判据：动作要在生活视频里常见——上船、坐下、递东西、点头、抱紧放心写；用工具挡住某物、微表情、以寸计的位移、比喻性画面改写或删，戏剧信息靠常见动作的组合与时机给。
+正例：叶飞把剑提到肩后，腰一拧，剑刃斜劈进紫竹第三节，竹皮裂开白口，他退出半步。
+反例：叶飞反复挥动长剑，用力斩击。
+
+【台词口语】单句台词不超过 30 字；一句话超过 20 字就在中间留一处停顿；少用书面虚词（是否、因此、然而、由于这类），换成口语说法。带 `tone` 的台词句数不超过 30%。
+
+【返回结构】只输出下列键，每一项都要在 scenes 的 beats 里实际演出：
+{
+  "title": "本章标题（1~16 字）",
+  "scenes": [{"name": "地点 · 日/夜 · 内/外", "beats": [{"type": "action", "text": "可拍见的动作"}, {"type": "dialogue", "speaker": "林晚", "mark": "", "tone": "压低声音", "text": "你走吧"}, {"type": "action", "text": "对方的可见反应"}]}, …],
+  "hook": {"trigger": "最后一个可见动作或信息", "question": "观众必须点下一章的问题"}
+}
+
+【硬约束】交付前逐条对照，任一条不满足即不合格：
+  1. `mark` 只能是空字符串或这 8 个口型注之一：心声/内心/独白/画外音/画外/电话/广播/录音；情绪与语气一律写 `tone`，不许写进 `mark`。
+  2. `mark` 与 `tone` 各占一个括号位，口型注在前、语气注在后。
+  3. 说话人必须是原文人物；只有这些不出卡的声音源可直接当说话人：众人、全体、字幕、广播、提示、旁白、电话、画外音、系统、群演、路人。
+  4. `title`、`scenes`、`hook` 一个都不能少；`hook` 必须同时含 `question`、`trigger` 两个键；对白拍 speaker/text 必填、动作拍 text 必填。
+  5. JSON 语法：必须使用半角双引号作为键与字符串的引号，禁止使用中文全角引号；字符串内部的引号用中文引号可保留，但不要用它替代结构引号。
+  6. 台词合计约 {{speech_lo}}~{{speech_hi}} 字是参考线不是配额，不注水不删戏。</script>
+  <script type="text/plain" id="scriptDraftUser">请为第 {{chapter}} 章生成短剧剧本。
+
+{{story_context}}【参考原著小说切片】：
+{{source_text}}
+
+【制作指标】：
+- 本章参考时长：{{target_seconds}} 秒
+
+【常见病自查】交付前对照：广播剧（整场只有台词，两三句台词要插一拍动作）；文学病（伸篙一挡、睫毛颤这类精巧动作）；开场死画面（第一拍是静物特写，钩子要在运动中给）；注水（寒暄让茶占戏，删）；演讲癖（一人连说四句，拆给对手或用动作打断）；全知病（台词把信息说尽，台词只说三分）。</script>
+
+  <script>
+    const $ = (selector, root = document) => root.querySelector(selector);
+    const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+    const icon = (name, cls = "") => `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+    const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[char]));
+
+    const scriptDraftSystem = $("#scriptDraftSystem").textContent.trim();
+    const scriptDraftUser = $("#scriptDraftUser").textContent.trim();
+
+    const promptCatalog = [
+      { id: "script_draft", name: "剧本初稿转写指令 (原著切片转短剧净稿剧本)", category: "script", categoryName: "编剧与转剧本", description: "将原著小说切片改编为净稿剧本正文：只写戏，不写景别/运镜/时长/镜号（分镜由后续阶段生成）；含台词纪律（LINE_CHAR_MAX、语速、mark 白名单、语气占比）。", model: "DeepSeek-V3 / Spark-X2.6", temperature: "0.7", system: scriptDraftSystem, user: scriptDraftUser, variables: [
+        { name: "chapter", label: "章号", required: true, example: "1" },
+        { name: "source_text", label: "原著小说切片", required: true, example: "陈平站在破庙前，雨水顺着剑鞘滴落..." },
+        { name: "story_context", label: "跨章前情账与圣经设定", required: false, example: "【前情账】\n- 上章出口：当众决裂" },
+        { name: "target_seconds", label: "单章目标时长(秒)", required: false, example: "90" }
+      ] },
+      { id: "script_refine", name: "剧本总监精修与增量润色指令", category: "script", categoryName: "编剧与转剧本", description: "根据人工批注与精修意见，对原分镜剧本进行针对性润色、反转增强或对话精简，保持原有场次结构完整。", model: "DeepSeek-V3 / Qwen-Max", temperature: "0.6", override: true },
+      { id: "script_completeness", name: "剧本截断补齐与悬念收尾指令", category: "script", categoryName: "编剧与转剧本", description: "当剧本生成遇到输出截断或末尾钩子未兑现时触发，仅补齐缺失缺口，不重复已生成场次，不凭空捏造事实。", model: "DeepSeek-V3", temperature: "0.5" },
+      { id: "dialogue_spoken_refine", name: "台词口语化与拟人去书面化指令", category: "script", categoryName: "编剧与转剧本", description: "专治台词机械感。将小说旁白式、书面化的长句重构为影视口语，注入自然语气助词与潜台词。", model: "DeepSeek-V3 / Spark-X2.6", temperature: "0.7" },
+      { id: "planner_plan", name: "章节规划与要素提取指令 (chapter_direct)", category: "plan", categoryName: "章节规划与大纲", description: "按章节目录逐章提取剧情要素：标题、概要、入场状态、钩子、目标、阻力、策略、转折与状态变化。", model: "DeepSeek-V3 / Qwen-Max", temperature: "0.5" },
+      { id: "outline_extraction", name: "原著全篇大纲与主线冲突提炼指令", category: "plan", categoryName: "章节规划与大纲", description: "提炼全剧世界观底座、主角核心动机、主要对抗势力与高潮爽点时间轴。", model: "DeepSeek-V3", temperature: "0.5" },
+      { id: "moderation_rules", name: "平台安全合规与审核防线指令", category: "moderation", categoryName: "审核与降敏指令", description: "针对短剧主流平台的合规红线进行前置过滤与脱敏改写。", model: "DeepSeek-V3 / Qwen-Plus", temperature: "0.3" },
+      { id: "moderation_physical", name: "暴力伤害物理受力转译指令 (ZeroBlood 规范)", category: "moderation", categoryName: "审核与降敏指令", description: "将暴力伤害改写为可拍、合规的物理受力与结果反馈，避免血腥画面。", model: "DeepSeek-V3 / Qwen-Plus", temperature: "0.3" },
+      { id: "asset_character_extract", name: "角色核心外观资产提取与定妆锁定", category: "assets", categoryName: "角色与资产设定", description: "从剧本中提取角色核心外观、服饰、道具与视觉锚点，形成可复用资产卡。", model: "DeepSeek-V3", temperature: "0.4" },
+      { id: "asset_scene_prop_extract", name: "场景与代表性道具资产提炼指令", category: "assets", categoryName: "角色与资产设定", description: "提炼场景空间、光影氛围与代表性道具，保证跨镜头资产一致性。", model: "DeepSeek-V3", temperature: "0.4" },
+      { id: "asset_image_prompt", name: "资产母图提示词生成指令 (视频参考图 v4)", category: "assets", categoryName: "角色与资产设定", description: "将角色与场景资产卡编译为高质量母图提示词，供视频参考图链路使用。", model: "DeepSeek-V3 / Spark-X2.6", temperature: "0.6" },
+      { id: "asset_r2_prompt", name: "角色 R2 单图升级提示词 (仅镜头需要)", category: "assets", categoryName: "角色与资产设定", description: "针对特定镜头需求升级角色单图，不改变已锁定外观。", model: "DeepSeek-V3", temperature: "0.5" },
+      { id: "asset_s2_prompt", name: "场景 S2 反打/俯瞰单图提示词", category: "assets", categoryName: "角色与资产设定", description: "生成场景反打或俯瞰单图，保持空间关系与资产一致。", model: "DeepSeek-V3", temperature: "0.5" },
+      { id: "asset_qa_tool_prompt", name: "资产 QA 工具图提示词 (四格/三视图/九宫格)", category: "assets", categoryName: "角色与资产设定", description: "生成资产质检工具图，覆盖多角度与一致性检查。", model: "DeepSeek-V3", temperature: "0.4" },
+      { id: "storyboard_card_director", name: "分镜导演中文卡指令 (全章 · 中文卡+EN槽位双轨)", category: "storyboard", categoryName: "导演分镜与视频编译", description: "将净稿剧本拆分为可执行分镜卡，输出中文卡与英文槽位双轨结果。", model: "DeepSeek-V3 / Spark-X2.6", temperature: "0.6" },
+      { id: "segment_card_refine", name: "单段中文卡精修指令 (重出本段)", category: "storyboard", categoryName: "导演分镜与视频编译", description: "针对单段分镜卡进行精修，只重出当前段，不影响其他镜头。", model: "DeepSeek-V3", temperature: "0.5" },
+      { id: "seedance_compiler_rules", name: "Seedance 2.0 视频生成协议与负向约束指令", category: "storyboard", categoryName: "导演分镜与视频编译", description: "编译 Seedance 2.0 中文协议与负向约束，保证视频生成稳定性。", model: "DeepSeek-V3", temperature: "0.3" },
+      { id: "combat_storyboard_addon", name: "打斗视听与空间动势增强提示词 (Combat Storyboard Addon)", category: "storyboard", categoryName: "导演分镜与视频编译", description: "增强打斗戏的动作因果、空间动势与视听冲击力。", model: "DeepSeek-V3 / Spark-X2.6", temperature: "0.7" },
+      { id: "spectacle_storyboard_addon", name: "奇观调度增强提示词 (Spectacle Storyboard Addon)", category: "storyboard", categoryName: "导演分镜与视频编译", description: "增强奇观场景的调度、尺度与视觉记忆点。", model: "DeepSeek-V3 / Spark-X2.6", temperature: "0.7" },
+      { id: "style_visual_director", name: "短剧视觉风格与次世代渲染规范 (Visual Style Director)", category: "style_review", categoryName: "视觉风格与画风引擎", description: "统一短剧视觉风格、渲染介质、光影、色盘与负向约束。", model: "DeepSeek-V3 / Spark-X2.6", temperature: "0.5" },
+      { id: "judge_review", name: "视听质量 LLM-as-Judge 盲测评分指令", category: "style_review", categoryName: "质量评估与评审", description: "对成片进行盲测评分，覆盖表演、节奏、镜头、声音与合规维度。", model: "DeepSeek-V3", temperature: "0.2" }
+    ];
+
+    const dictionaryCatalog = [
+      { id: "moderation_cn", name: "中文敏感词降敏映射表", type: "mapping" },
+      { id: "moderation_en", name: "英文提示词审核降敏正则映射表", type: "mapping" },
+      { id: "dialogue_bookish", name: "台词书面虚词黑名单 (Bookish Words)", type: "word_list" },
+      { id: "dialogue_tone", name: "台词口语拟人语气助词表 (Tone Particles)", type: "word_list" },
+      { id: "dialogue_spoken_fixes", name: "台词口语替换处方字典 (Spoken Fixes)", type: "mapping" },
+      { id: "action_verbs_whitelist", name: "动作动词可拍白名单 (Action Verbs Whitelist)", type: "word_list" },
+      { id: "action_verbs_blacklist", name: "大模型假大空动作禁写库 (Precious Actions Blacklist)", type: "word_list" },
+      { id: "combat_physics_rules", name: "力量感物理反馈三步法与碰撞等级规则", type: "mapping" },
+      { id: "blocking_spatial_rules", name: "人物站位与空间构图锚定规范 (Blocking)", type: "mapping" },
+      { id: "lip_sync_timing_limits", name: "台词秒数-字数熔断安全红线表", type: "mapping" },
+      { id: "cinematography_sizes", name: "镜头标准景别术语表 (Shot Sizes)", type: "word_list" },
+      { id: "cinematography_moves", name: "运镜动线官方枚举对照表 (Camera Movements)", type: "mapping" },
+      { id: "seedance_constraints", name: "Seedance 2.0 官方负向硬约束表", type: "word_list" },
+      { id: "moderation_dialogue_cn", name: "台词敏感短语等义改写映射表 (Dialogue Moderation)", type: "mapping" }
+    ];
+
+    const dictionarySamples = {
+      moderation_cn: [
+        { source: "掐住脖子", target: "死死制住对方", note: "避免直接暴力描写" },
+        { source: "血液喷溅", target: "血色痕迹蔓延", note: "ZeroBlood 规范" },
+        { source: "一枪爆头", target: "枪声响起，对方应声倒下", note: "降低血腥程度" },
+        { source: "捅穿腹部", target: "匕首刺入，对方踉跄后退", note: "保留动作因果" }
+      ],
+      dialogue_bookish: ["是否", "因此", "从而", "鉴于", "予以", "加以", "可否", "进行"],
+      action_verbs_blacklist: ["反复挥动", "用力斩击", "猛地一颤", "眼神闪过一丝", "不由自主地"],
+      seedance_constraints: ["人物换脸", "服饰漂移", "肢体畸变", "画面闪烁", "手指增生"]
+    };
+
+    const styleSlots = [
+      "3D 国漫半写实，东方玄幻院线级渲染，高精度 PBR 材质",
+      "角色骨相挺拔，头身比 1:7.5，面部轮廓清晰，眼神有戏",
+      "电影级冷暖对比，主光 45° 侧上方，阴影保留细节",
+      "玄黑、曜金、青玉三色核心色盘，高光占比 12%",
+      "山门云雾、尘埃粒子、体积光，空间层次分明",
+      "35mm / 50mm 主镜头，浅景深，焦点跟随主体",
+      "布料、金属、玉石分区材质，避免塑料感",
+      "缓推、横移、跟拍为主，动作戏使用短促甩镜",
+      "剑气、灵力、冲击波遵循物理反馈，禁止无来源光效",
+      "角色脸型、服饰、发饰、道具颜色跨镜头锁定",
+      "禁止卡通 Q 版、西方面孔、现代服饰、霓虹赛博、低精度建模"
+    ];
+
+    const state = {
+      filter: "all",
+      subFilter: "all",
+      search: "",
+      type: "prompt",
+      id: "script_draft",
+      dirty: false,
+      savedSystem: scriptDraftSystem,
+      savedUser: scriptDraftUser,
+      lastFocused: "user",
+      showDiff: false,
+      sandboxCollapsed: false,
+      dictRows: dictionarySamples.moderation_cn.map((row) => ({ ...row })),
+      dictFilter: "",
+      pendingAction: null,
+      expandField: "user",
+      testRunning: false,
+      styleRunning: false,
+      inspectorAuditOpen: false
+    };
+
+    const currentPrompt = () => promptCatalog.find((item) => item.id === state.id) || promptCatalog[0];
+    const currentDictionary = () => dictionaryCatalog.find((item) => item.id === state.id) || dictionaryCatalog[0];
+    const getVariables = () => currentPrompt().variables || [
+      { name: "chapter", label: "章号", required: true, example: "1" },
+      { name: "source_text", label: "原著小说切片", required: true, example: "陈平站在破庙前..." },
+      { name: "target_seconds", label: "单章目标时长(秒)", required: false, example: "90" }
+    ];
+    const getSandboxVars = () => {
+      const values = {};
+      getVariables().forEach((variable) => {
+        const input = $(`[data-sandbox-var="${variable.name}"]`);
+        values[variable.name] = input ? input.value : variable.example || "";
+      });
+      return values;
+    };
+
+    function toast(message, type = "success") {
+      const node = document.createElement("div");
+      node.className = `toast ${type}`;
+      node.innerHTML = `${icon(type === "warning" ? "alert" : "check-circle")}<span>${escapeHtml(message)}</span>`;
+      $("#toastStack").appendChild(node);
+      setTimeout(() => node.remove(), 2800);
+    }
+
+    function renderCatalog() {
+      const query = state.search.trim().toLowerCase();
+      const list = $("#catalogList");
+      const groups = [];
+      const match = (text) => !query || String(text).toLowerCase().includes(query);
+
+      if (state.filter === "all" || state.filter === "style") {
+        groups.push({ key: "style", title: "视觉画风中枢 (Style Cards)", icon: "palette", count: 1, items: [
+          { type: "style", id: "K01", name: "3D 国漫半写实", subtitle: "K01 · 3D CG", active: state.type === "style" && state.id === "K01", dot: "override" }
+        ].filter((item) => match(`${item.name} ${item.id} ${item.subtitle}`)) });
+      }
+
+      if (state.filter === "all" || state.filter === "prompt") {
+        const filtered = promptCatalog.filter((item) => {
+          const categoryMatch = state.subFilter === "all" || item.category === state.subFilter || (state.subFilter === "style_review" && item.category === "style_review");
+          return categoryMatch && match(`${item.name} ${item.id} ${item.categoryName} ${item.description || ""}`);
+        });
+        const byCategory = new Map();
+        filtered.forEach((item) => {
+          if (!byCategory.has(item.categoryName)) byCategory.set(item.categoryName, []);
+          byCategory.get(item.categoryName).push(item);
+        });
+        const items = [];
+        byCategory.forEach((categoryItems, categoryName) => {
+          items.push({ subhead: categoryName });
+          categoryItems.forEach((item) => items.push({ type: "prompt", id: item.id, name: item.name, subtitle: item.id, active: state.type === "prompt" && state.id === item.id, dot: item.override ? "override" : (state.type === "prompt" && state.id === item.id && state.dirty ? "dirty" : "") }));
+        });
+        groups.push({ key: "prompt", title: "大模型提示词指令", icon: "file-text", count: filtered.length, items });
+      }
+
+      if (state.filter === "all" || state.filter === "dictionary") {
+        const filtered = dictionaryCatalog.filter((item) => match(`${item.name} ${item.id}`));
+        groups.push({ key: "dictionary", title: "规范控制词典", icon: "database", count: filtered.length, items: filtered.map((item) => ({ type: "dictionary", id: item.id, name: item.name, subtitle: `${item.id} · ${item.type === "mapping" ? "映射表" : "词表"}`, active: state.type === "dictionary" && state.id === item.id, dot: "" })) });
+      }
+
+      const visibleGroups = groups.filter((group) => group.items.length > 0);
+      if (!visibleGroups.length) {
+        list.innerHTML = `<div class="catalog-empty">未找到匹配的指令、画风卡或词典<br><span class="subtle">换个关键词，或清空筛选条件。</span></div>`;
+        return;
+      }
+
+      list.innerHTML = visibleGroups.map((group) => `
+        <section class="catalog-group">
+          <div class="catalog-group-header"><span>${icon(group.icon, "icon-xs")}<span class="truncate">${group.title}</span></span><span class="mono">${group.count}</span></div>
+          <div class="catalog-items">
+            ${group.items.map((item) => item.subhead
+              ? `<div class="catalog-subhead">${escapeHtml(item.subhead)}</div>`
+              : `<button class="catalog-item ${item.active ? "active" : ""}" data-type="${item.type}" data-id="${item.id}"><span class="catalog-item-name">${escapeHtml(item.name)}</span><span class="catalog-item-id">${escapeHtml(item.subtitle)}</span>${item.dot ? `<span class="catalog-item-dot ${item.dot}"></span>` : ""}</button>`
+            ).join("")}
+          </div>
+        </section>
+      `).join("");
+    }
+
+    function renderVariableBar() {
+      const variables = getVariables();
+      const system = $("#systemPrompt").value;
+      const user = $("#userTemplate").value;
+      $("#variableBar").innerHTML = `<span class="variable-bar-label">插入到 ${state.lastFocused === "system" ? "System" : "User"} 光标处</span>` + variables.map((variable) => {
+        const inserted = system.includes(`{{${variable.name}}}`) || user.includes(`{{${variable.name}}}`);
+        const missing = variable.required && !inserted;
+        return `<button class="variable-chip ${inserted ? "inserted" : missing ? "missing" : ""}" data-insert-var="${variable.name}" title="${escapeHtml(variable.label)}${variable.required ? "（必填）" : ""}">${icon(inserted ? "check" : "plus", "icon-xs")}{{${variable.name}}}</button>`;
+      }).join("");
+    }
+
+    function renderVariableTable() {
+      const variables = getVariables();
+      $("#variableContractMeta").textContent = `${variables.length} 个变量`;
+      $("#variableTableBody").innerHTML = variables.map((variable) => `<tr><td class="code">{{${variable.name}}}</td><td class="foreground">${escapeHtml(variable.label)}</td><td><span class="badge ${variable.required ? "badge-secondary" : "badge-outline"}">${variable.required ? "必填" : "选填"}</span></td><td class="example">${escapeHtml(variable.example || "—")}</td></tr>`).join("");
+    }
+
+    function renderSandboxVariables() {
+      const variables = getVariables();
+      $("#sandboxVariableFields").innerHTML = variables.map((variable) => `
+        <div class="variable-field">
+          <div class="variable-field-head"><span class="variable-field-label">${escapeHtml(variable.label)}</span><span class="variable-field-code">{{${variable.name}}}</span></div>
+          <input class="input" data-sandbox-var="${variable.name}" value="${escapeHtml(variable.example || "")}" placeholder="填写示例值..." />
+        </div>
+      `).join("");
+      $$("[data-sandbox-var]").forEach((input) => input.addEventListener("input", renderPreview));
+    }
+
+    function renderPreview() {
+      const template = $("#userTemplate").value || $("#systemPrompt").value || "（模板内容为空）";
+      const values = getSandboxVars();
+      const escaped = escapeHtml(template);
+      const withVariables = escaped.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (match, name) => {
+        const value = values[name];
+        return value ? `<span class="injected">${escapeHtml(value)}</span>` : `<span class="missing-var">${match}</span>`;
+      });
+      $("#previewCode").innerHTML = withVariables;
+      const chars = template.length;
+      $("#tokenEstimate").textContent = `~${Math.max(1, Math.round(chars * 0.72))} tok`;
+    }
+
+    function updateEditorMeta() {
+      const variables = getVariables();
+      const system = $("#systemPrompt").value;
+      const user = $("#userTemplate").value;
+      const total = variables.length;
+      const systemCount = variables.filter((variable) => system.includes(`{{${variable.name}}}`)).length;
+      const userCount = variables.filter((variable) => user.includes(`{{${variable.name}}}`)).length;
+      $("#systemMeta").textContent = `${system.length} 字符 · ≈ ${Math.round(system.length * 0.72)} tok · 变量 ${systemCount}/${total}`;
+      $("#userMeta").textContent = `${user.length} 字符 · ≈ ${Math.round(user.length * 0.72)} tok · 变量 ${userCount}/${total}`;
+      renderVariableBar();
+      renderPreview();
+    }
+
+    function setDirty(value) {
+      state.dirty = value;
+      $("#dirtyBadge").hidden = !value;
+      $("#saveBtn").disabled = !value;
+      $("#saveBtn").classList.toggle("primary", value);
+      $("#saveBtnLabel").textContent = value ? "保存覆写" : "已保存";
+      renderCatalog();
+    }
+
+    function updateDirtyFromEditors() {
+      const dirty = state.type === "prompt" && ($("#systemPrompt").value !== state.savedSystem || $("#userTemplate").value !== state.savedUser);
+      setDirty(dirty);
+      updateEditorMeta();
+    }
+
+    function updateHeader() {
+      const isPrompt = state.type === "prompt";
+      const isDictionary = state.type === "dictionary";
+      const isStyle = state.type === "style";
+      const title = isPrompt ? currentPrompt().name : isDictionary ? currentDictionary().name : "K01 · 3D 国漫半写实";
+      const category = isPrompt ? currentPrompt().categoryName : isDictionary ? "规范控制词典" : "视觉画风中枢";
+      const code = isPrompt ? currentPrompt().id : isDictionary ? currentDictionary().id : "K01";
+      $("#breadcrumbCategory").textContent = category;
+      $("#breadcrumbCode").textContent = code;
+      $("#heroCategory").textContent = category;
+      $("#heroCode").textContent = code;
+      $("#heroTitle").textContent = title;
+      $("#headerStatus").textContent = isPrompt ? (currentPrompt().override ? "剧目级已覆写" : "出厂默认规范") : isDictionary ? "出厂标准词典" : "本剧已生效画风锁";
+      $("#heroStatus").textContent = $("#headerStatus").textContent;
+      $("#compareBtn").hidden = !isPrompt;
+      $("#rawJsonBtn").hidden = !isDictionary;
+      $("#resetBtn").hidden = !(isPrompt && currentPrompt().override);
+      $("#saveBtnLabel").textContent = state.dirty ? (isPrompt ? "保存覆写" : isDictionary ? "保存词典" : "保存剧目微调") : "已保存";
+    }
+
+    function renderHeroMeta() {
+      if (state.type === "prompt") {
+        const prompt = currentPrompt();
+        $("#heroDescription").textContent = prompt.description || "未填写指令说明。";
+        $("#heroMeta").innerHTML = `
+          <span class="meta-item">${icon("cpu", "icon-sm")}<span>推荐模型:</span><strong>${escapeHtml(prompt.model || "通用大语言模型")}</strong></span>
+          <span class="meta-item">${icon("tag", "icon-sm")}<span>所属类别:</span><strong>${escapeHtml(prompt.categoryName)}</strong></span>
+          <span class="meta-item">${icon("history", "icon-sm")}<span>最后更新:</span><strong>2026-11-28 01:19</strong></span>
+          <span class="meta-item">${icon("check-circle", "icon-sm")}<span>契约变量覆盖率:</span><strong>${getVariables().length}/${getVariables().length}</strong></span>
+        `;
+      } else if (state.type === "dictionary") {
+        $("#heroDescription").textContent = "用于提示词编译完成后的后置替换与合规控制。所有修改先进入本地草稿，保存后才会参与真实管线。";
+        $("#heroMeta").innerHTML = `<span class="meta-item">${icon("database", "icon-sm")}<span>词典类型:</span><strong>${currentDictionary().type === "mapping" ? "键值替换映射表" : "词汇白/黑名单"}</strong></span><span class="meta-item">${icon("file-text", "icon-sm")}<span>词条总数:</span><strong>${state.dictRows.length} 条</strong></span><span class="meta-item">${icon("history", "icon-sm")}<span>更新时间:</span><strong>2026-11-28 01:19</strong></span>`;
+      } else {
+        $("#heroDescription").textContent = "全系统唯一画风基底，以 11 个视觉槽位锁定角色、场景、材质、运镜与负向约束，保证跨镜头资产一致性。";
+        $("#heroMeta").innerHTML = `<span class="meta-item">${icon("palette", "icon-sm")}<span>影像基底:</span><strong>3D CG</strong></span><span class="meta-item">${icon("lock", "icon-sm")}<span>画风状态:</span><strong>本剧已锁定</strong></span><span class="meta-item">${icon("layers", "icon-sm")}<span>参数槽位:</span><strong>11 个</strong></span>`;
+      }
+      const description = $("#heroDescription");
+      description.classList.toggle("clamped", description.scrollHeight > 66);
+      $("#expandDescriptionBtn").hidden = description.scrollHeight <= 66;
+    }
+
+    function applySelection(type, id) {
+      state.type = type;
+      state.id = id;
+      state.showDiff = false;
+      state.dirty = false;
+      $("#editorPanel").classList.remove("diff-mode");
+      $("#diffView").hidden = true;
+      $("#promptCanvas").hidden = type !== "prompt";
+      $("#dictionaryCanvas").hidden = type !== "dictionary";
+      $("#styleCanvas").hidden = type !== "style";
+      $("#promptSandbox").hidden = type !== "prompt";
+      $("#dictionarySandbox").hidden = type !== "dictionary";
+      $("#styleSandbox").hidden = type !== "style";
+      $("#promptSandboxFooter").hidden = type !== "prompt";
+      $("#dictionarySandboxFooter").hidden = type !== "dictionary";
+      $("#styleSandboxFooter").hidden = type !== "style";
+      $("#saveBtn").disabled = true;
+      $("#saveBtn").classList.remove("primary");
+      $("#dirtyBadge").hidden = true;
+
+      if (type === "prompt") {
+        const prompt = currentPrompt();
+        const system = prompt.system || `你是${prompt.categoryName}领域的专业助手。请严格依据用户输入完成任务，保持事实准确、结构清晰、可直接进入生产管线。`;
+        const user = prompt.user || `请处理以下内容：\n\n{{source_text}}\n\n请按系统指令输出结构化结果。`;
+        $("#systemPrompt").value = system;
+        $("#userTemplate").value = user;
+        state.savedSystem = system;
+        state.savedUser = user;
+        renderSandboxVariables();
+        renderVariableTable();
+        updateEditorMeta();
+        resetTestResult();
+      } else if (type === "dictionary") {
+        const sample = dictionarySamples[id] || dictionarySamples.moderation_cn;
+        state.dictRows = currentDictionary().type === "mapping" ? sample.map((row) => ({ ...row })) : sample.map((word) => ({ source: word, target: "", note: "白名单词条" }));
+        renderDictionaryTable();
+        renderDryRun();
+      } else {
+        renderStyleSlots();
+      }
+      updateHeader();
+      renderHeroMeta();
+      renderCatalog();
+      $("#editorScroll").scrollTop = 0;
+    }
+
+    function requestSelection(type, id) {
+      if (type === state.type && id === state.id) return;
+      if (state.dirty) {
+        state.pendingAction = () => applySelection(type, id);
+        $("#unsavedModal").hidden = false;
+        return;
+      }
+      applySelection(type, id);
+    }
+
+    function saveCurrent() {
+      if (!state.dirty) {
+        toast("当前内容无改动", "warning");
+        return;
+      }
+      if (state.type === "prompt") {
+        state.savedSystem = $("#systemPrompt").value;
+        state.savedUser = $("#userTemplate").value;
+      }
+      setDirty(false);
+      updateHeader();
+      toast(state.type === "prompt" ? "已保存「剧本初稿转写指令」剧目覆写" : state.type === "dictionary" ? "词典草稿已保存" : "画风微调已保存");
+    }
+
+    function insertVariable(name) {
+      const field = state.lastFocused;
+      const textarea = field === "system" ? $("#systemPrompt") : $("#userTemplate");
+      const snippet = `{{${name}}}`;
+      const start = textarea.selectionStart ?? textarea.value.length;
+      const end = textarea.selectionEnd ?? start;
+      textarea.value = textarea.value.slice(0, start) + snippet + textarea.value.slice(end);
+      textarea.focus();
+      textarea.setSelectionRange(start + snippet.length, start + snippet.length);
+      updateDirtyFromEditors();
+    }
+
+    function resetTestResult() {
+      $("#testResultArea").innerHTML = `<div class="result-empty">${icon("terminal", "icon-lg")}<span>填好变量后点击下方试跑</span><span class="subtle">或按 ⌘ / Ctrl + Enter</span></div>`;
+    }
+
+    function runTest() {
+      if (state.testRunning) return;
+      state.testRunning = true;
+      const button = $("#runTestBtn");
+      button.disabled = true;
+      button.innerHTML = `${icon("refresh", "icon-sm spin")}<span>模型推理生成中…</span>`;
+      $("#testResultArea").innerHTML = `<div class="result-empty">${icon("refresh", "icon-lg spin")}<span>正在组装并推理生成…</span><span class="subtle">演示模式 · 不会产生模型费用</span></div>`;
+      setTimeout(() => {
+        state.testRunning = false;
+        button.disabled = false;
+        button.innerHTML = `${icon("play", "icon-sm")}<span>立即单测试跑 (Test Run)</span>`;
+        const output = `{\n  "title": "雨夜破庙",\n  "scenes": [\n    {\n      "name": "破庙 · 夜 · 外",\n      "beats": [\n        { "type": "action", "text": "陈平停在破庙门前，雨水顺着剑鞘滴落。" },\n        { "type": "dialogue", "speaker": "陈平", "mark": "", "tone": "压低声音", "text": "既然来了，就别躲了。" }\n      ]\n    }\n  ],\n  "hook": { "trigger": "庙门内传来一声轻笑", "question": "门内的人究竟是谁？" }\n}`;
+        $("#testResultArea").innerHTML = `<div class="result-card"><div class="result-head"><span class="result-model">${icon("cpu", "icon-sm")}DeepSeek-V3</span><span class="badge badge-success mono">1,284 ms · ≈ 326 tok</span></div><div class="result-body">${escapeHtml(output)}</div></div>`;
+        toast("试跑完成 · 演示结果已生成");
+      }, 1100);
+    }
+
+    function renderDictionaryTable() {
+      const query = state.dictFilter.trim().toLowerCase();
+      const rows = state.dictRows.filter((row) => !query || `${row.source} ${row.target} ${row.note}`.toLowerCase().includes(query));
+      $("#dictionaryMeta").textContent = `${state.dictRows.length} 条词条`;
+      $("#dictCountSummary").textContent = `${state.dictRows.length} 条`;
+      $("#dictTypeSummary").textContent = currentDictionary().type === "mapping" ? "键值替换映射表" : "词汇白/黑名单";
+      $("#dictOverrideSummary").textContent = "出厂标准";
+      $("#dictionaryTableBody").innerHTML = rows.length ? rows.map((row, index) => `<tr><td><input class="input" data-dict-index="${state.dictRows.indexOf(row)}" data-dict-field="source" value="${escapeHtml(row.source)}" /></td><td><input class="input" data-dict-index="${state.dictRows.indexOf(row)}" data-dict-field="target" value="${escapeHtml(row.target)}" /></td><td><input class="input" data-dict-index="${state.dictRows.indexOf(row)}" data-dict-field="note" value="${escapeHtml(row.note)}" /></td><td><button class="icon-button" data-delete-dict="${state.dictRows.indexOf(row)}" aria-label="删除词条">${icon("trash", "icon-sm")}</button></td></tr>`).join("") : `<tr><td colspan="4" class="muted" style="text-align:center;padding:24px;">没有匹配的词条</td></tr>`;
+      $$("[data-dict-field]").forEach((input) => input.addEventListener("input", () => {
+        const index = Number(input.dataset.dictIndex);
+        state.dictRows[index][input.dataset.dictField] = input.value;
+        setDirty(true);
+        renderDryRun();
+      }));
+      $$("[data-delete-dict]").forEach((button) => button.addEventListener("click", () => {
+        state.dictRows.splice(Number(button.dataset.deleteDict), 1);
+        setDirty(true);
+        renderDictionaryTable();
+        renderDryRun();
+      }));
+    }
+
+    function renderDryRun() {
+      const input = $("#dryRunInput").value;
+      let output = input;
+      state.dictRows.forEach((row) => {
+        if (!row.source) return;
+        output = output.split(row.source).join(`§${row.source}§${row.target || "【删除】"}`);
+      });
+      $("#dryRunOutput").innerHTML = escapeHtml(output).replace(/§([^§]+)§([^§]*)/g, (_, source, target) => `<mark>${target || "【删除】"}</mark>`);
+    }
+
+    function renderStyleSlots() {
+      const names = ["艺术流派与渲染介质", "角色骨相与头身比", "光照光比与明暗模式", "核心色盘与高光配比", "镜头氛围与环境介质", "镜头焦段与景深设定", "材质表现与表面质感", "镜头动势与节奏规范", "特效形制与物理反馈", "资产锁定范围边界", "风格负向与严禁清单"];
+      const makeSlots = (start, end, target) => {
+        $(target).innerHTML = styleSlots.slice(start - 1, end).map((value, offset) => {
+          const index = start + offset;
+          return `<div class="slot-card ${index === 11 ? "danger" : ""}"><label class="slot-label"><span class="slot-number">${String(index).padStart(2, "0")}</span>${names[index - 1]}</label><textarea data-style-slot="${index}">${escapeHtml(value)}</textarea></div>`;
+        }).join("");
+      };
+      makeSlots(1, 4, "#styleGroupOne");
+      makeSlots(5, 8, "#styleGroupTwo");
+      makeSlots(9, 11, "#styleGroupThree");
+      $$("[data-style-slot]").forEach((textarea) => textarea.addEventListener("input", () => setDirty(true)));
+    }
+
+    function runStyleSandbox() {
+      if (state.styleRunning) return;
+      state.styleRunning = true;
+      const button = $("#runStyleBtn");
+      button.disabled = true;
+      button.innerHTML = `${icon("refresh", "icon-sm spin")}<span>沙箱全模态编译中…</span>`;
+      $("#styleResultArea").innerHTML = `<div class="result-empty">${icon("refresh", "icon-lg spin")}<span>正在编译全模态提示词…</span></div>`;
+      setTimeout(() => {
+        state.styleRunning = false;
+        button.disabled = false;
+        button.innerHTML = `${icon("sparkles", "icon-sm")}<span>沙箱编译全模态提示词</span>`;
+        $("#styleResultArea").innerHTML = `<div class="result-card"><div class="result-head"><span class="result-model">${icon("sparkles", "icon-sm")}全模态编译产物</span><span class="badge badge-success mono">≈ 486 tok</span></div><div class="result-body">角色母图 Prompt：${escapeHtml($("#styleCharacter").value)}\n\nH3 英文画风句：cinematic 3D oriental fantasy, Xuanqing robe, golden rim light, 35mm lens, slow push-in.\n\nSeedance 2.0 中文协议：${escapeHtml($("#styleScene").value)}；${escapeHtml($("#styleAction").value)}。保持角色脸型、服饰与道具颜色一致。</div></div>`;
+        toast("全模态提示词编译完成");
+      }, 1000);
+    }
+
+    const pipelineLayers = [
+      { no: 1, label: "净稿剧本输入", source: "script_draft", summary: "读取第 1 章净稿正文与跨章前情账，锁定事实与人物状态。", snippet: "【场景】破庙·夜·外\n陈平停在门前，雨水顺着剑鞘滴落。" },
+      { no: 2, label: "世界观与圣经注入", source: "story_context", summary: "注入人物关系、世界规则与上章出口，保证跨章连续性。", snippet: "【前情账】\n- 上章出口：当众决裂\n- 当前目标：查清宗门叛徒" },
+      { no: 3, label: "资产提取与设定", source: "asset_character_extract", summary: "提取角色外观、服饰与道具锚点，形成资产锁定。", snippet: "角色：陈平\n服饰：玄青长袍、墨色滚边\n道具：玉佩、长剑" },
+      { no: 4, label: "分镜导演中文卡", source: "storyboard_card_director", summary: "将剧本拆为可执行镜头卡，绑定景别、运镜与动作。", snippet: "镜 01｜破庙·夜·外｜中景→近景｜缓推\n动作：陈平右手按剑，雨水滑落。" },
+      { no: 5, label: "画风与负向约束", source: "K01-P01", summary: "注入 11 维视觉参数与负向严禁项，锁定全片质感。", snippet: "3D 国漫半写实；玄黑/曜金/青玉色盘；禁止换脸、服饰漂移。" },
+      { no: 6, label: "Seedance 协议编译", source: "seedance_compiler_rules", summary: "编译中文视频协议、时长与口型约束，生成最终 Payload。", snippet: "镜头 01，15 秒。山门云雾翻涌，镜头缓推。主角右手按剑。" }
+    ];
+
+    function renderPipeline() {
+      $("#pipelineList").innerHTML = pipelineLayers.map((layer, index) => `<article class="pipeline-layer ${index === 3 ? "active" : ""}" data-layer="${index}"><div class="pipeline-layer-head"><div class="pipeline-layer-title"><span class="pipeline-number">${layer.no}</span><span class="truncate">${layer.label}</span></div>${icon(index === 3 ? "chevron-down" : "chevron-right", "icon-sm")}</div><span class="pipeline-source">${layer.source}</span><p class="pipeline-summary">${layer.summary}</p>${index === 3 ? `<div class="pipeline-snippet">${escapeHtml(layer.snippet)}</div>` : ""}</article>`).join("");
+      $$("[data-layer]").forEach((node) => node.addEventListener("click", () => {
+        $$("[data-layer]").forEach((item) => item.classList.remove("active"));
+        node.classList.add("active");
+        const index = Number(node.dataset.layer);
+        $$(".pipeline-snippet").forEach((snippet) => snippet.remove());
+        const snippet = document.createElement("div");
+        snippet.className = "pipeline-snippet";
+        snippet.textContent = pipelineLayers[index].snippet;
+        node.appendChild(snippet);
+      }));
+    }
+
+    function openInspector() {
+      $("#inspectorModal").hidden = false;
+      renderPipeline();
+    }
+
+    function openExpand(field) {
+      state.expandField = field;
+      $("#expandTitle").textContent = field === "system" ? "全屏专注编辑 · System Prompt" : "全屏专注编辑 · User Template";
+      $("#expandSubtitle").textContent = field === "system" ? "系统角色定位与核心格式规范" : "任务执行与插槽变量模板";
+      $("#expandTextarea").value = field === "system" ? $("#systemPrompt").value : $("#userTemplate").value;
+      $("#expandModal").hidden = false;
+      setTimeout(() => $("#expandTextarea").focus(), 30);
+    }
+
+    async function copyText(text, label = "内容") {
+      try {
+        await navigator.clipboard.writeText(text);
+        toast(`已复制${label}`);
+      } catch {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand("copy");
+        textarea.remove();
+        toast(`已复制${label}`);
+      }
+    }
+
+    function closeDrawers() {
+      $("#catalogPanel").classList.remove("drawer-open");
+      $("#sandboxPanel").classList.remove("drawer-open");
+      $("#drawerBackdrop").hidden = true;
+    }
+
+    function toggleSandbox() {
+      if (window.innerWidth < 1280) {
+        const open = $("#sandboxPanel").classList.toggle("drawer-open");
+        $("#drawerBackdrop").hidden = !open;
+        return;
+      }
+      state.sandboxCollapsed = !state.sandboxCollapsed;
+      $("#studioStage").classList.toggle("sandbox-collapsed", state.sandboxCollapsed);
+      $("#sandboxToggleBtn").setAttribute("aria-label", state.sandboxCollapsed ? "展开沙箱调试" : "收起沙箱调试");
+    }
+
+    $("#catalogSegments").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-filter]");
+      if (!button) return;
+      state.filter = button.dataset.filter;
+      state.subFilter = "all";
+      $$("[data-filter]").forEach((item) => {
+        const active = item === button;
+        item.classList.toggle("active", active);
+        item.setAttribute("aria-selected", String(active));
+      });
+      $("#promptSubTabs").hidden = state.filter !== "prompt";
+      $$("[data-subfilter]").forEach((item) => item.classList.toggle("active", item.dataset.subfilter === "all"));
+      renderCatalog();
+    });
+
+    $("#promptSubTabs").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-subfilter]");
+      if (!button) return;
+      state.subFilter = button.dataset.subfilter;
+      $$("[data-subfilter]").forEach((item) => item.classList.toggle("active", item === button));
+      renderCatalog();
+    });
+
+    $("#catalogSearch").addEventListener("input", (event) => {
+      state.search = event.target.value;
+      $("#searchBox").classList.toggle("has-value", Boolean(state.search));
+      renderCatalog();
+    });
+
+    $("#clearSearchBtn").addEventListener("click", () => {
+      state.search = "";
+      $("#catalogSearch").value = "";
+      $("#searchBox").classList.remove("has-value");
+      $("#catalogSearch").focus();
+      renderCatalog();
+    });
+
+    $("#catalogList").addEventListener("click", (event) => {
+      const item = event.target.closest("[data-type]");
+      if (!item) return;
+      requestSelection(item.dataset.type, item.dataset.id);
+      if (window.innerWidth < 1024) closeDrawers();
+    });
+
+    $("#systemPrompt").addEventListener("focus", () => { state.lastFocused = "system"; renderVariableBar(); });
+    $("#userTemplate").addEventListener("focus", () => { state.lastFocused = "user"; renderVariableBar(); });
+    $("#systemPrompt").addEventListener("input", updateDirtyFromEditors);
+    $("#userTemplate").addEventListener("input", updateDirtyFromEditors);
+    $("#variableBar").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-insert-var]");
+      if (button) insertVariable(button.dataset.insertVar);
+    });
+
+    $("#saveBtn").addEventListener("click", saveCurrent);
+    $("#compareBtn").addEventListener("click", () => {
+      state.showDiff = !state.showDiff;
+      $("#editorPanel").classList.toggle("diff-mode", state.showDiff);
+      $("#diffView").hidden = !state.showDiff;
+      $("#promptCanvas").hidden = state.showDiff;
+      $("#compareBtn").classList.toggle("active", state.showDiff);
+      $("#compareBtn .action-label").textContent = state.showDiff ? "隐藏对比" : "对比出厂";
+      if (state.showDiff) {
+        const current = `${$("#systemPrompt").value}\n\n${$("#userTemplate").value}`;
+        const original = `${state.savedSystem}\n\n${state.savedUser}`;
+        const currentLines = current.split("\n");
+        const originalLines = original.split("\n");
+        let added = 0;
+        let removed = 0;
+        $("#currentDiffCode").innerHTML = currentLines.map((line) => {
+          const changed = !originalLines.includes(line);
+          if (changed) added++;
+          return `<span class="diff-line ${changed ? "added" : ""}">${escapeHtml(line) || " "}</span>`;
+        }).join("");
+        $("#defaultDiffCode").innerHTML = originalLines.map((line) => {
+          const changed = !currentLines.includes(line);
+          if (changed) removed++;
+          return `<span class="diff-line ${changed ? "removed" : ""}">${escapeHtml(line) || " "}</span>`;
+        }).join("");
+        $("#diffStats").textContent = `+${added} / -${removed} 行改动`;
+      }
+    });
+
+    $("#inspectorBtn").addEventListener("click", openInspector);
+    $("#openInspectorFromDictBtn").addEventListener("click", openInspector);
+    $("#sandboxToggleBtn").addEventListener("click", toggleSandbox);
+    $("#closeSandboxBtn").addEventListener("click", () => {
+      if (window.innerWidth < 1280) closeDrawers();
+      else if (!state.sandboxCollapsed) toggleSandbox();
+    });
+    $("#openCatalogBtn").addEventListener("click", () => {
+      $("#catalogPanel").classList.add("drawer-open");
+      $("#drawerBackdrop").hidden = false;
+    });
+    $("#drawerBackdrop").addEventListener("click", closeDrawers);
+
+    $$("[data-expand]").forEach((button) => button.addEventListener("click", () => openExpand(button.dataset.expand)));
+    $$("[data-copy-field]").forEach((button) => button.addEventListener("click", () => copyText(button.dataset.copyField === "system" ? $("#systemPrompt").value : $("#userTemplate").value, button.dataset.copyField === "system" ? " System Prompt" : " User Template")));
+    $("#applyExpandBtn").addEventListener("click", () => {
+      const target = state.expandField === "system" ? $("#systemPrompt") : $("#userTemplate");
+      target.value = $("#expandTextarea").value;
+      $("#expandModal").hidden = true;
+      updateDirtyFromEditors();
+      toast("已应用全屏编辑内容");
+    });
+
+    $("#runTestBtn").addEventListener("click", runTest);
+    $("#resetVarsBtn").addEventListener("click", () => {
+      renderSandboxVariables();
+      toast("已重置示例值");
+    });
+    $$("[data-temp]").forEach((button) => button.addEventListener("click", () => {
+      $("#temperatureInput").value = button.dataset.temp;
+      $$("[data-temp]").forEach((item) => item.classList.toggle("active", item === button));
+    }));
+
+    $("#dictionarySearch").addEventListener("input", (event) => { state.dictFilter = event.target.value; renderDictionaryTable(); });
+    $("#addDictRowBtn").addEventListener("click", () => {
+      state.dictRows.unshift({ source: "新敏感词", target: "替换词", note: "自定义规则" });
+      state.dictFilter = "";
+      $("#dictionarySearch").value = "";
+      setDirty(true);
+      renderDictionaryTable();
+      renderDryRun();
+      setTimeout(() => $("[data-dict-field]")?.focus(), 0);
+    });
+    $("#dryRunInput").addEventListener("input", renderDryRun);
+    $("#runStyleBtn").addEventListener("click", runStyleSandbox);
+
+    $("#unsavedModal").addEventListener("click", (event) => {
+      if (event.target === $("#unsavedModal")) $("#unsavedModal").hidden = true;
+    });
+    $("#stayBtn").addEventListener("click", () => { $("#unsavedModal").hidden = true; state.pendingAction = null; });
+    $("#discardBtn").addEventListener("click", () => {
+      $("#unsavedModal").hidden = true;
+      const action = state.pendingAction;
+      state.pendingAction = null;
+      if (action) action();
+    });
+    $("#saveAndSwitchBtn").addEventListener("click", () => {
+      $("#unsavedModal").hidden = true;
+      const action = state.pendingAction;
+      state.pendingAction = null;
+      saveCurrent();
+      if (action) action();
+    });
+
+    $$("[data-close-modal]").forEach((button) => button.addEventListener("click", () => {
+      $(`#${button.dataset.closeModal}`).hidden = true;
+    }));
+    $$(".modal-backdrop").forEach((backdrop) => backdrop.addEventListener("click", (event) => {
+      if (event.target === backdrop) backdrop.hidden = true;
+    }));
+
+    $$(".section-toggle").forEach((button) => button.addEventListener("click", () => button.closest(".sandbox-section").classList.toggle("collapsed")));
+    $$(".inspector-tab").forEach((button) => button.addEventListener("click", () => $$(".inspector-tab").forEach((item) => item.classList.toggle("active", item === button))));
+    $$(".model-toggle button").forEach((button) => button.addEventListener("click", () => $$(".model-toggle button").forEach((item) => item.classList.toggle("active", item === button))));
+    $$(".scene-toggle button").forEach((button) => button.addEventListener("click", () => $$(".scene-toggle button").forEach((item) => item.classList.toggle("active", item === button))));
+    $("#auditToggleBtn").addEventListener("click", () => {
+      state.inspectorAuditOpen = !state.inspectorAuditOpen;
+      $("#auditStrip").hidden = !state.inspectorAuditOpen;
+      $("#auditToggleBtn").classList.toggle("active", state.inspectorAuditOpen);
+    });
+    $("#copyPayloadBtn").addEventListener("click", () => copyText($("#inspectorModal .payload-inner").innerText, "全部 Payload"));
+    $$("[data-copy-payload]").forEach((button) => button.addEventListener("click", () => copyText(button.closest(".payload-card").querySelector(".payload-card-body").innerText, `「${button.dataset.copyPayload}」`)));
+    $("#refreshInspectorBtn").addEventListener("click", () => {
+      const button = $("#refreshInspectorBtn");
+      button.innerHTML = icon("refresh", "icon-sm spin");
+      setTimeout(() => { button.innerHTML = icon("refresh", "icon-sm"); toast("装配编译已刷新"); }, 700);
+    });
+
+    $("#expandDescriptionBtn").addEventListener("click", () => {
+      const description = $("#heroDescription");
+      const clamped = description.classList.toggle("clamped");
+      $("#expandDescriptionBtn").textContent = clamped ? "展开说明" : "收起说明";
+    });
+
+    $("#refreshCatalogBtn").addEventListener("click", () => {
+      if (state.dirty) {
+        state.pendingAction = () => { renderCatalog(); toast("指令库已刷新"); };
+        $("#unsavedModal").hidden = false;
+      } else {
+        renderCatalog();
+        toast("指令库已刷新");
+      }
+    });
+
+    $("#backToDramaBtn").addEventListener("click", () => toast("演示页：将返回《混沌古神》剧目工作台", "warning"));
+
+    document.addEventListener("keydown", (event) => {
+      const isInput = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "") || document.activeElement?.isContentEditable;
+      if (event.key === "/" && !isInput) {
+        event.preventDefault();
+        $("#catalogSearch").focus();
+      }
+      if (event.key === "Escape") {
+        if (!$("#catalogSearch").value && document.activeElement === $("#catalogSearch")) $("#catalogSearch").blur();
+        $$(".modal-backdrop").forEach((modal) => { if (!modal.hidden) modal.hidden = true; });
+        closeDrawers();
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        saveCurrent();
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+        event.preventDefault();
+        if (state.type === "prompt") runTest();
+        if (state.type === "style") runStyleSandbox();
+      }
+    });
+
+    applySelection("prompt", "script_draft");
+  </script>
+</body>
+</html>

@@ -3,15 +3,10 @@ import react from "@vitejs/plugin-react"
 import { defineConfig } from "vitest/config"
 
 /**
- * 前端单测配置（docs/studio-flow-redesign/03-test-matrix.md §5.2）。
+ * 前端单测配置。
  *
- * 设计取舍：
- * - environment 用 node，不引 jsdom/@testing-library：首轮被测对象是纯函数
- *   （studioRoute.ts 的 resolver/writer/parser 与 App.tsx 的入口分流），不需要 DOM。
- *   App.tsx 顶层会读 window.location.search，测试里用最小 window 桩满足它（见测试文件）。
- * - 复用 vite 的 @ 别名与 react 插件，避免 tsx/别名解析失败；不加载 tailwind 插件
- *   （样式与单测无关，且会让启动变慢）。
- * - 用例不得依赖 8088 后端或网络：所有输入都是 URLSearchParams / 字面量对象。
+ * 纯函数与源码契约测试仍可直接运行；组件测试（Testing Library）跑在 jsdom。
+ * ResizeObserver / matchMedia / scrollIntoView 的桩统一放在 `src/test/setup.ts`。
  */
 export default defineConfig({
   plugins: [react()],
@@ -21,7 +16,8 @@ export default defineConfig({
     },
   },
   test: {
-    environment: "node",
+    environment: "jsdom",
+    setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     exclude: ["node_modules", "dist"],
     // 单测必须是确定性的：禁止 .only 遗留

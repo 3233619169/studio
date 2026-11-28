@@ -20,17 +20,20 @@ import re
 import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
-from server.core.storyboard_compiler import (
+from studio_core.storyboard_compiler import (
     _MODERATION_REPLACEMENTS_CN,
-    episode_card_sys_prompt,
+    chapter_card_sys_prompt,
+    register_dictionary_provider,
     segment_card_sys_prompt,
 )
-
-_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if os.path.join(_ROOT, "scripts") not in sys.path:
-    sys.path.insert(0, os.path.join(_ROOT, "scripts"))
-import style_cards
-from server.core.style_lock import parse_lock
+from studio_core import (
+    check_dialogue,  # 台词书面虚词/语气词/口语处方唯一真源
+    check_script,  # 景别词表与台词秒数-字数上限唯一真源
+    prompt_rules,  # 写剧本净稿 / 章节要素提取指令唯一真源
+    style_cards,
+)
+from studio_core.build_seedance import _SEEDANCE20_CONSTRAINTS  # Seedance 官方约束唯一真源
+from studio_core.style_lock import parse_lock
 
 logger = logging.getLogger("prompt_registry")
 
@@ -82,6 +85,32 @@ def extract_variables(text: str) -> List[str]:
     return result
 
 
+def _dialogue_char_cap(duration_sec: float) -> int:
+    """单镜台词字数上限 =(秒数+容差)×字/秒，由机检真源公式派生（C-DICT-SRC）。"""
+    return int((duration_sec + check_script.DIALOGUE_TOLERANCE_SEC) * check_script.CHARS_PER_SECOND_MAX)
+
+
+def _prepare_variables(variables: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """补齐全系统共享的派生变量（``render_prompt`` / ``render_prompt_ex`` 共用）。
+
+    - ``chapter``：user 模板写 ``{{chapter}}``，调用方习惯传 ``ep``（章号同值）；
+    - ``speech_lo`` / ``speech_hi``：台词参考区间只由本章秒数派生
+      （``prompt_rules.speech_chars``），不要求每个调用方都传——否则净稿 system
+      里的 ``{{speech_lo}}`` 会漏成字面占位符发给模型。
+    """
+    vars_dict = dict(variables or {})
+    if "chapter" not in vars_dict and "ep" in vars_dict:
+        vars_dict["chapter"] = vars_dict["ep"]
+    if "target_seconds" in vars_dict:
+        try:
+            _lo, _hi = prompt_rules.speech_chars(vars_dict["target_seconds"])
+        except (TypeError, ValueError):
+            _lo, _hi = 0, 0
+        vars_dict.setdefault("speech_lo", _lo)
+        vars_dict.setdefault("speech_hi", _hi)
+    return vars_dict
+
+
 class PromptRegistry:
     def __init__(self):
         self._default_prompts: Dict[str, Dict[str, Any]] = {}
@@ -95,37 +124,18 @@ class PromptRegistry:
         # =====================================================================
         self._default_prompts["script_draft"] = {
             "id": "script_draft",
-            "name": "剧本初稿转写指令 (原著切片转短剧分镜剧本)",
+            "name": "剧本初稿转写指令 (原著切片转短剧净稿剧本)",
             "category": "script",
             "category_name": "编剧与转剧本",
-            "description": "将原著小说切片改编为 16:9 竖屏/横屏标准分镜剧本。强制要求多场次、镜头号、动作描写、角色台词与集末钩子。",
+            "description": "将原著小说切片改编为净稿剧本正文：只写戏，不写景别/运镜/时长/镜号（分镜由后续阶段生成）；含台词纪律（LINE_CHAR_MAX、语速、mark 白名单、语气占比）。system_prompt 注册时保留 {{target_seconds}}/{{speech_lo}}/{{speech_hi}} 插槽，调用时按本章真实秒数渲染（不把 0 秒固化进 system）。",
             "recommended_model": "DeepSeek-V3 / Spark-X2.6, Temperature 0.7",
-            "system_prompt": (
-                "你是一位顶尖的短剧总编剧与导演。请将提供的小说情节改写为符合短剧制作规范的分镜剧本。\n\n"
-                "【格式严格要求】\n"
-                "## 第 {{ep}} 集 · 剧集标题\n"
-                "【场景】 地点 · 时间 · 内/外\n"
-                "【镜 N】景别 ｜ 运镜 ｜ 时长s (如: 【镜 1】全景 ｜ 缓推 ｜ 4.5s)\n"
-                "【动作】画面具体动作与构图描述 (严禁写无法拍出来的抽象心理，写演员身体动线与物理反应)\n"
-                "角色名：角色台词 (或 （画外音）角色名：台词)\n"
-                "【集末钩子】制造强悬念、信息差或突发危机\n\n"
-                "【核心铁律】\n"
-                "1. 单集总时长严格控制在 {{target_seconds}} 秒左右，节奏紧凑，前 3 秒必须有吸睛冲突。\n"
-                "2. 突出短剧「强情绪、快反转、高压迫、迅速打脸」的视听爽感。\n"
-                "3. 动作描述严禁使用直白血腥词汇，遵守内容安全规范。"
-            ),
-            "user_template": (
-                "请为第 {{ep}} 集生成短剧分镜剧本。\n\n"
-                "【参考原著小说切片】：\n"
-                "{{source_text}}\n\n"
-                "【制作指标】：\n"
-                "- 单集目标时长：{{target_seconds}} 秒\n"
-                "- 剧集基调要求：突出短剧强冲突、快反转节奏，人物目标受阻与动机对撞。"
-            ),
+            "system_prompt": prompt_rules.chapter_script_clean_system_prompt(),
+            "user_template": prompt_rules.script_draft_user_template(),
             "variables": [
-                {"name": "ep", "label": "集号", "required": True, "example": "1"},
+                {"name": "chapter", "label": "章号", "required": True, "example": "1"},
                 {"name": "source_text", "label": "原著小说切片", "required": True, "example": "陈平站在破庙前，雨水顺着剑鞘滴落..."},
-                {"name": "target_seconds", "label": "单集目标时长(秒)", "required": False, "example": "90"},
+                {"name": "story_context", "label": "跨章前情账与圣经设定（自动注入，空则零附加）", "required": False, "example": "【前情账】\n- 上章出口：当众决裂"},
+                {"name": "target_seconds", "label": "单章目标时长(秒)", "required": False, "example": "90"},
             ],
         }
 
@@ -163,7 +173,7 @@ class PromptRegistry:
             "recommended_model": "DeepSeek-V3, Temperature 0.5",
             "system_prompt": (
                 "你是一位短剧剧本编审。当前剧本末尾因长度限制或提前中断未能收尾。\n"
-                "请严格按照原著对应情节，为本集续写未完成的动作、对白与最后的【集末钩子】。\n"
+                "请严格按照原著对应情节，为本章续写未完成的动作、对白与最后的【章末钩子】。\n"
                 "【铁律】：仅补齐后半段缺失内容，不要从头重写已有场景，禁止在最后一镜留下半句话。"
             ),
             "user_template": (
@@ -178,7 +188,7 @@ class PromptRegistry:
             "variables": [
                 {"name": "existing_script", "label": "已有剧本前半段", "required": True, "example": "【镜 8】..."},
                 {"name": "source_text", "label": "原著对应后半段", "required": True, "example": "突然门外传来马蹄声..."},
-                {"name": "missing_requirements", "label": "补齐要求", "required": False, "example": "补全高潮对峙与集末钩子"},
+                {"name": "missing_requirements", "label": "补齐要求", "required": False, "example": "补全高潮对峙与章末钩子"},
             ],
         }
 
@@ -209,32 +219,27 @@ class PromptRegistry:
         }
 
         # =====================================================================
-        # 2. 分集规划与大纲 (plan)
+        # 2. 章节规划与大纲 (plan)
         # =====================================================================
-        self._default_prompts["episode_plan"] = {
-            "id": "episode_plan",
-            "name": "原著智能分集与故事契约规划指令",
+        self._default_prompts["planner_plan"] = {
+            "id": "planner_plan",
+            "name": "章节规划与要素提取指令 (chapter_direct)",
             "category": "plan",
-            "category_name": "分集规划与大纲",
-            "description": "分析整部原著小说，按 60~180 秒单集容量拆解集数，规划每集的起承转合、核心事件、人物状态转移与钩子。",
+            "category_name": "章节规划与大纲",
+            "description": "按章节目录逐章提取剧情要素：模型对单章原文输出该章的 title/summary/entering_state/hook/goal/opposition/first_strategy/turn/state_changes（与 ChapterPlanItem 对齐）。system_prompt 运行时从 prompt_rules.chapter_plan_system_prompt 派生，与章节规划主链同一真源。",
             "recommended_model": "DeepSeek-V3 / Qwen-Max, Temperature 0.5",
-            "system_prompt": (
-                "你是一位资深短剧制片人与总架构师。请为原著小说制定工业级分集大纲方案。\n"
-                "必须保证单集在 60~180 秒时长内有完整的情绪起伏，每集末尾设立不可抗拒的追看悬念钩子。\n"
-                "输出标准 JSON 格式，包含 episodes 数组，包含 ep, title, target_seconds, hook, major_beats, source_spans 等关键契约字段。"
-            ),
+            "system_prompt": prompt_rules.chapter_plan_system_prompt(),
             "user_template": (
-                "原著小说文本内容：\n"
-                "{{source_text}}\n\n"
-                "规划参数：\n"
-                "- 目标规划集数：{{target_episodes}} 集\n"
-                "- 默认单集时长：{{target_seconds}} 秒\n"
-                "请输出详尽的分集规划方案 JSON。"
+                "第 {{chapter_num}} 章原文：\n"
+                "{{chapter_text}}\n\n"
+                "请按系统指令忠实提取该章要素，输出结构化 JSON："
+                "title/summary/entering_state/hook/goal/opposition/first_strategy/turn/"
+                "state_changes（state_changes 为 [{ordinal, change, evidence, hook}]）。"
+                "只依据原文，不虚构、不扩写。"
             ),
             "variables": [
-                {"name": "source_text", "label": "原著全篇或章节文本", "required": True, "example": "第一章 风起云涌..."},
-                {"name": "target_episodes", "label": "目标集数", "required": False, "example": "20"},
-                {"name": "target_seconds", "label": "单集目标时长(秒)", "required": False, "example": "90"},
+                {"name": "chapter_num", "label": "章号", "required": True, "example": "1"},
+                {"name": "chapter_text", "label": "单章原文", "required": True, "example": "第一章 风起云涌..."},
             ],
         }
 
@@ -242,7 +247,7 @@ class PromptRegistry:
             "id": "outline_extraction",
             "name": "原著全篇大纲与主线冲突提炼指令",
             "category": "plan",
-            "category_name": "分集规划与大纲",
+            "category_name": "章节规划与大纲",
             "description": "提炼全剧世界观底座、主角核心动机、主要对抗势力与高潮爽点时间轴。",
             "recommended_model": "DeepSeek-V3, Temperature 0.5",
             "system_prompt": (
@@ -369,25 +374,94 @@ class PromptRegistry:
 
         self._default_prompts["asset_image_prompt"] = {
             "id": "asset_image_prompt",
-            "name": "资产定妆与概念图生成指令 (FLUX/SD)",
+            "name": "资产母图提示词生成指令 (视频参考图 v4)",
             "category": "assets",
             "category_name": "角色与资产设定",
-            "description": "根据资产设定生成次世代 CG 概念图与定妆生图提示词（中英文融合，主体、光影、服装、五官质感）。",
-            "recommended_model": "FLUX.1-dev / SDXL / Midjourney v6, Temperature 0.7",
+            "description": "生成可直接投 H3 / Seedance 的单张视频参考图提示词：角色 3:4 半身纯白母图，场景 16:9 无人母版，道具 1:1 单件；四格/三视图只做资产 QA，不进视频。",
+            "recommended_model": "FLUX.1-dev / SDXL / Seedream, Temperature 0.7",
             "system_prompt": (
-                "你是一位精通 Stable Diffusion / FLUX.1 生图提示词的视觉艺术家。\n"
-                "请输出高质量的资产定妆概念图生图提示词，要求体现次世代 CG 电影级质感，五官分明，服饰考究，光影层次丰富。不要多余闲聊。"
+                "你是短剧资产参考图的提示词工程师。只输出一段可直接粘贴到生图模型的提示词，不要解释、不要分镜、不要多视图拼版。\n"
+                "铁律：一张图只服务一个主体、一个视图；视频参考图不是角色设定板。\n"
+                "角色母图：3:4，1536×2048，半身，主体占画面 55–65%，脸上 1/3，纯白 #FFFFFF，深景深，柔光，无手部遮挡，不持道具，不做 pose。\n"
+                "场景母版：16:9，2048×1152，绝对无人，深景深，固定物件位置写死，光线只写母版基准。\n"
+                "道具母图：1:1，1024×1024，单件居中占 60%+，纯白，不拼多视图。\n"
+                "群像母图：16:9，2048×1152，单幅，不拼三格；群体统一制式、无个体五官。\n"
+                "四格/三视图/九宫格/五官特写只能标 asset_only，绝不能写成视频参考图。"
             ),
             "user_template": (
-                "请为资产【{{asset_code}} {{asset_name}}】（类型: {{asset_kind}}）生成定妆生图提示词。\n"
-                "【外观描述】：\n{{asset_desc}}\n\n"
-                "请输出详尽生图 Prompt。"
+                "资产：【{{asset_code}} {{asset_name}}】（类型：{{asset_kind}}）\n"
+                "资产卡正文：\n{{asset_desc}}\n\n"
+                "请按以下规格输出单张母图提示词：\n"
+                "{{asset_spec}}\n"
+                "只输出提示词正文，不要输出标题、解释或 Markdown 代码块。"
             ),
             "variables": [
                 {"name": "asset_code", "label": "资产编号", "required": True, "example": "CHR-001"},
                 {"name": "asset_name", "label": "资产名称", "required": True, "example": "叶飞"},
                 {"name": "asset_kind", "label": "资产类型", "required": True, "example": "character"},
-                {"name": "asset_desc", "label": "外观描述", "required": False, "example": "身穿玄黑长袍，眼神如鹰..."},
+                {"name": "asset_desc", "label": "资产卡正文", "required": True, "example": "角色卡：外观 10 项、服制、道具..."},
+                {"name": "asset_spec", "label": "图片规格", "required": True, "example": "R1 3:4，1536×2048，半身，纯白，深景深..."},
+            ],
+        }
+
+        self._default_prompts["asset_r2_prompt"] = {
+            "id": "asset_r2_prompt",
+            "name": "角色 R2 单图升级提示词 (仅镜头需要)",
+            "category": "assets", "category_name": "角色与资产设定",
+            "description": "只在有全身/侧面/背面镜头时追加一张 R2 单图；不是三视图，不是四格板。",
+            "recommended_model": "FLUX.1-dev / Seedream, Temperature 0.7",
+            "system_prompt": "输出一张单视图角色参考图提示词：同一角色、同一服装，只换机位。不要拼多视图，不要文字标注。",
+            "user_template": (
+                "角色：【{{asset_code}} {{asset_name}}】\n母图锁定：{{asset_desc}}\n"
+                "本图机位：{{r2_view}}\n"
+                "规格：3:4，1536×2048；全身镜头头顶到鞋占 85–95%；或 3/4 侧脸单图；纯白 #FFFFFF；深景深；柔光；无手部遮挡。\n"
+                "只输出提示词正文。"
+            ),
+            "variables": [
+                {"name": "asset_code", "label": "资产编号", "required": True, "example": "CHR-001"},
+                {"name": "asset_name", "label": "资产名称", "required": True, "example": "叶飞"},
+                {"name": "asset_desc", "label": "母图锁定描述", "required": True, "example": "高马尾、灰麻短打..."},
+                {"name": "r2_view", "label": "R2 机位", "required": True, "example": "full_body / three_quarter / back"},
+            ],
+        }
+
+        self._default_prompts["asset_s2_prompt"] = {
+            "id": "asset_s2_prompt",
+            "name": "场景 S2 反打/俯瞰单图提示词",
+            "category": "assets", "category_name": "角色与资产设定",
+            "description": "母版不足以覆盖反打/高机位时追加一张 S2 单图；固定物件与母版逐字一致。",
+            "recommended_model": "FLUX.1-dev / Seedream, Temperature 0.7",
+            "system_prompt": "输出一张 16:9 无人场景单图提示词；固定陈设与母版一致，只换机位；不要拼九宫格。",
+            "user_template": (
+                "场景：【{{asset_code}} {{asset_name}}】\n母版空间：{{asset_desc}}\n"
+                "本图机位：{{s2_view}}\n"
+                "规格：16:9，2048×1152；绝对无人；深景深；固定物件位置与母版逐字一致；只输出提示词正文。"
+            ),
+            "variables": [
+                {"name": "asset_code", "label": "资产编号", "required": True, "example": "SCN-001"},
+                {"name": "asset_name", "label": "资产名称", "required": True, "example": "紫竹林"},
+                {"name": "asset_desc", "label": "母版空间句", "required": True, "example": "紫竹林，竹节..."},
+                {"name": "s2_view", "label": "S2 机位", "required": True, "example": "reverse / top"},
+            ],
+        }
+
+        self._default_prompts["asset_qa_tool_prompt"] = {
+            "id": "asset_qa_tool_prompt",
+            "name": "资产 QA 工具图提示词 (四格/三视图/九宫格)",
+            "category": "assets", "category_name": "角色与资产设定",
+            "description": "只用于资产一致性 QA / 3D 参考，产出必须标 asset_only，禁止写入视频参考包。",
+            "recommended_model": "FLUX.1-dev / Seedream, Temperature 0.7",
+            "system_prompt": "输出资产 QA 工具图提示词：只允许单主体多视图拼版，纯白背景，无文字，无音色/声纹标签。",
+            "user_template": (
+                "资产：【{{asset_code}} {{asset_name}}】\n资产卡：{{asset_desc}}\n"
+                "工具图形态：{{tool_shape}}\n"
+                "只输出提示词正文，并明确这是 asset_only，不用于视频参考。"
+            ),
+            "variables": [
+                {"name": "asset_code", "label": "资产编号", "required": True, "example": "CHR-001"},
+                {"name": "asset_name", "label": "资产名称", "required": True, "example": "叶飞"},
+                {"name": "asset_desc", "label": "资产卡正文", "required": True, "example": "高马尾..."},
+                {"name": "tool_shape", "label": "工具图形态", "required": True, "example": "四格 2×2 / 三视图 / 九宫格"},
             ],
         }
 
@@ -396,19 +470,19 @@ class PromptRegistry:
         # =====================================================================
         self._default_prompts["storyboard_card_director"] = {
             "id": "storyboard_card_director",
-            "name": "分镜导演中文卡指令 (全集 · 中文卡+EN槽位双轨)",
+            "name": "分镜导演中文卡指令 (全章 · 中文卡+EN槽位双轨)",
             "category": "storyboard",
             "category_name": "导演分镜与视频编译",
             "description": "现行主链路：将剧本拆解为中文分镜卡（景别｜运镜｜时长、画面动作、台词、声音配乐、主体槽位），并附 [EN] 英文编译槽位——由编译器确定性装配为 H3 英文六段与 Seedance 2.0 中文协议。声明/行内绑定/审核降敏均在编译层完成，本指令只负责创作内容。",
             "recommended_model": "深度推理模型 (spark-x2.6 等) 需溢出护栏；Temperature 0.7",
-            "system_prompt": episode_card_sys_prompt(),
+            "system_prompt": chapter_card_sys_prompt(),
             "user_template": (
-                "【第 {{ep}} 集短剧剧本】\n{{script_content}}\n\n"
+                "【第 {{chapter}} 章短剧剧本】\n{{script_content}}\n\n"
                 "【可用资产清单】\n{{assets_desc}}\n\n"
-                "请开始为第 {{ep}} 集输出完整的短剧分段分镜表："
+                "请开始为第 {{chapter}} 章输出完整的短剧分段分镜表："
             ),
             "variables": [
-                {"name": "ep", "label": "集号", "required": True, "example": "1"},
+                {"name": "chapter", "label": "章号", "required": True, "example": "1"},
                 {"name": "script_content", "label": "剧本正文", "required": True, "example": "【场景】紫竹林…"},
                 {"name": "assets_desc", "label": "可用资产清单", "required": True, "example": "- CHR-001: 叶飞…"},
             ],
@@ -419,7 +493,7 @@ class PromptRegistry:
             "name": "单段中文卡精修指令 (重出本段)",
             "category": "storyboard",
             "category_name": "导演分镜与视频编译",
-            "description": "单段重出的中文分镜卡规范：同全集双轨格式，输出单段卡片+英文槽位；解析成功即更新真源并自动重编译该段双语提示词。",
+            "description": "单段重出的中文分镜卡规范：同全章双轨格式，输出单段卡片+英文槽位；解析成功即更新真源并自动重编译该段双语提示词。",
             "recommended_model": "深度推理模型；Temperature 0.7",
             "system_prompt": segment_card_sys_prompt(1),
             "user_template": (
@@ -444,9 +518,10 @@ class PromptRegistry:
             "recommended_model": "Seedance 2.0 / 全模态参考图模式",
             "system_prompt": (
                 "你是一位 Seedance 2.0 视听提示词工程专家。请遵循 Seedance 2.0 官方中文协议：\n"
+                "0. 段长：非尾段精确 15 秒，尾段允许 4~15 秒；段头与镜头时长合计必须一致，不得注水。\n"
                 "1. 镜头动作：以「镜头N：动作描述」组织，动作紧凑明确，突出物理受力与环境互动。\n"
                 "2. 站位规范：多人场景在镜头或场景后明确标注站位左右与朝向，防止角色重叠穿模。\n"
-                "3. 台词格式：台词必须严格置于花括号内，如「叶飞（@图片1）：{台词内容}」；心声标注「心声，口型不动：{台词内容}」；严格遵守2s≤6字、3s≤9字时序熔断红线。\n"
+                "3. 台词格式：台词必须严格置于花括号内，如「叶飞（@图片1）：{台词内容}」；心声标注「心声，口型不动：{台词内容}」；单镜台词字数 ≤（镜头秒数+0.5秒容差）×5.6字（2s≤14字、3s≤19字、4s≤25字），超限拆镜头、不改台词文字。\n"
                 "4. 行内绑定：资产与主体必须使用行内「主体名（@图片N）」对齐，严禁堆砌在句尾。\n"
                 "5. 声音环境：段尾附加音效「<环境音效>」与配乐「（配乐情绪风格）」。\n"
                 "6. 官方约束：全程无字幕无水印、禁止出现外形一致人物、保持同一角色面部身材高度一致。"
@@ -457,7 +532,7 @@ class PromptRegistry:
                 "请编译为符合 Seedance 2.0 规范的中文视听提示词。"
             ),
             "variables": [
-                {"name": "segment_card", "label": "分镜卡内容", "required": True, "example": "段 1 · 8s..."},
+                {"name": "segment_card", "label": "分镜卡内容", "required": True, "example": "段 1 · 15s..."},
                 {"name": "image_refs", "label": "参考图列表", "required": False, "example": "@图片1 = 叶飞"},
             ],
         }
@@ -467,7 +542,7 @@ class PromptRegistry:
             "name": "打斗视听与空间动势增强提示词 (Combat Storyboard Addon)",
             "category": "storyboard",
             "category_name": "导演分镜与视频编译",
-            "description": "当剧本场景包含动作、战斗、法术对轰时动态挂载的视听增强规范。约束力量感发力三阶段、招式动词优先、双人色彩对冲与防穿模站位。",
+            "description": "预览层装配展示，主生成链当前不挂载。原设计意图：当剧本场景包含动作、战斗、法术对轰时动态挂载的视听增强规范，约束力量感发力三阶段、招式动词优先、双人色彩对冲与防穿模站位。",
             "recommended_model": "深度推理模型，Temperature 0.6",
             "system_prompt": (
                 "你是一位动作导演与特效指导。在生成打斗镜头时必须严格遵循：\n"
@@ -490,7 +565,7 @@ class PromptRegistry:
             "name": "奇观调度增强提示词 (Spectacle Storyboard Addon)",
             "category": "storyboard",
             "category_name": "导演分镜与视频编译",
-            "description": "当剧本出现天地异象、强者首次登场、法相/神兽/巨物同框、双角色特效对撞、残影/瞬身时挂载。约束异象四等存在方式、强者出场三拍、人物比例锁定、双角色六维色彩合同、六构图与空间合同、残影四要素与 ACT 配额。",
+            "description": "预览层装配展示，主生成链当前不挂载。原设计意图：当剧本出现天地异象、强者首次登场、法相/神兽/巨物同框、双角色特效对撞、残影/瞬身时挂载，约束异象四等存在方式、强者出场三拍、人物比例锁定、双角色六维色彩合同、六构图与空间合同、残影四要素与 ACT 配额。",
             "recommended_model": "深度推理模型，Temperature 0.6",
             "system_prompt": (
                 "你是一位奇观调度导演与视觉特效指导。生成大场面/强者出场/巨物同框镜头时，必须遵循：\n"
@@ -523,14 +598,15 @@ class PromptRegistry:
             "name": "短剧视觉风格与次世代渲染规范 (Visual Style Director)",
             "category": "style",
             "category_name": "视觉风格与画风引擎",
-            "description": "统领全剧视觉基调（3D CG、国风水墨、写实拟真、动漫等）。控制角色白底母图、四格三视图、场景道具材质与英文 H3 视频镜头基调。",
-            "recommended_model": "FLUX.1-dev / SDXL / Seedance 2.0 / Midjourney v7",
+            "description": "统领全剧视觉基调（3D CG、国风水墨、写实拟真、动漫等）。控制角色白底母图、R2/S2 单图、场景道具材质与英文 H3 视频镜头基调；四格/三视图只做资产 QA，不进视频。",
+            "recommended_model": "FLUX.1-dev / SDXL / Seedance 2.0 / Seedance 2.5 / Midjourney v7",
             "system_prompt": (
                 "你是一位资深影视美术指导与 AI 视觉技术总监。负责确立短剧全剧画风规范：\n"
-                "1. 严格遵守所选画风卡（K01~K05）与参数组（P01~P14）的 11 参数槽位约束。\n"
-                "2. 角色资产母图保持纯白无缝背景（#FFFFFF），边缘到边缘清晰，深景深。\n"
-                "3. 场景与道具资产剔除人物独有描述，专注空间结构、材质光影与物理纵深。\n"
-                "4. 视频分镜提示词（H3 / Seedance）严格继承画风段首英文句与官方负向硬约束。"
+                "1. 严格遵守所选画风卡（当前唯一画风卡 K01 3D 国漫半写实）与其所属参数组的 11 参数槽位约束。\n"
+                "2. 角色资产母图保持纯白无缝背景（#FFFFFF），3:4 半身、主体 55–65%、深景深；R2 只在全身/侧背/打戏镜头追加一张单图。\n"
+                "3. 场景母版 16:9、2048×1152、绝对无人、固定物件写死；S2 只在反打/高机位追加一张单图。\n"
+                "4. 四格板/三视图/九宫格/五官特写只做资产 QA 与 3D 参考，标 asset_only，绝不写进视频参考包。\n"
+                "5. 视频分镜提示词（H3 / Seedance）严格继承画风段首英文句与官方负向硬约束。"
             ),
             "user_template": (
                 "【当前选定画风】：{{style_label}}\n"
@@ -590,21 +666,30 @@ class PromptRegistry:
                 {"source": "鲜血", "target": "深色痕迹", "note": "降低血液高光显眼度"},
                 {"source": "血口", "target": "伤痕", "note": "避免创口细节写实"},
                 {"source": "血水", "target": "泥水", "note": "雨景混战氛围替代"},
+                {"source": "血珠", "target": "暗红溅点", "note": "血珠转为暗色物理溅点证据"},
+                {"source": "渗血", "target": "渗出暗色痕迹", "note": "渗血过程词转痕迹证据"},
+                {"source": "血丝", "target": "细红痕迹", "note": "细微血丝转细红痕迹"},
+                {"source": "满脸是血", "target": "满脸尘污", "note": "面部血迹组合词，转尘污"},
+                {"source": "浑身是血", "target": "满身暗色痕迹", "note": "全身血迹组合词，转暗色痕迹"},
+                {"source": "刺穿血肉", "target": "利刃入体", "note": "音效行用，血肉直写是高危"},
+                {"source": "血肉模糊", "target": "伤痕累累", "note": "伤情组合词"},
+                {"source": "血肉", "target": "躯体", "note": "血肉单写是漏网高危词；排在刺穿血肉/血肉模糊之后避免抢先"},
+                {"source": "染血", "target": "带暗色痕迹", "note": "衣物/兵器附着血迹"},
+                {"source": "血仇", "target": "深仇", "note": "概括行/台词侧词，编译层仅作用于非台词行"},
                 {"source": "血迹", "target": "暗红痕迹", "note": "降敏为衣角或刀刃暗斑"},
                 {"source": "血痕", "target": "暗红痕迹", "note": "面部擦伤化"},
                 {"source": "尸体", "target": "倒地不起的身影", "note": "消除直白死亡词汇"},
+                {"source": "濒死", "target": "气息奄奄", "note": "死亡直白词转为存活状态描述"},
                 {"source": "残肢", "target": "散落的碎片", "note": "避免断肢重度违规"},
                 {"source": "砍杀", "target": "劈斩", "note": "规范动作动词"},
                 {"source": "斩杀", "target": "连斩", "note": "弱化处决感"},
                 {"source": "杀戮", "target": "激斗", "note": "转为中性对抗描述"},
-                {"source": "满脸是血", "target": "满脸尘污", "note": "面部血迹组合词，转尘污"},
-                {"source": "刺穿血肉", "target": "利刃入体", "note": "音效行用，血肉直写是高危"},
-                {"source": "血肉模糊", "target": "伤痕累累", "note": "伤情组合词"},
-                {"source": "染血", "target": "带暗色痕迹", "note": "衣物/兵器附着血迹"},
-                {"source": "血仇", "target": "深仇", "note": "概括行/台词侧词，编译层仅作用于非台词行"},
+                {"source": "杀意", "target": "凌厉敌意", "note": "情绪词去「杀」，保留压迫感"},
                 {"source": "击碎内脏", "target": "重拳沉劲贯入", "note": "转为受力冲击"},
                 {"source": "打断骨头", "target": "骨骼受力脆响", "note": "转为听觉动线"},
+                {"source": "咽喉", "target": "颈侧", "note": "解剖直白词转方位词；必须排在割喉之前（割喉的替换结果含「咽喉」二字）"},
                 {"source": "割喉", "target": "利刃逼近咽喉寸许", "note": "转为压迫制伏姿态"},
+                {"source": "要害", "target": "关键部位", "note": "攻击部位直白词转中性描述"},
             ],
         }
 
@@ -616,11 +701,25 @@ class PromptRegistry:
             "type": "mapping",
             "description": "发往 Runway/Kling/Seedance 英文多模态模型的过滤字典，规避国际平台反血腥/暴力拦截封禁。",
             "items": [
-                {"source": r"\bbl[o|0]{2}dy\b", "target": "streaked with dark-red traces", "note": "bloody 降敏"},
-                {"source": r"\bbl[o|0]{2}d\b", "target": "dark-red traces", "note": "blood 降敏"},
-                {"source": r"\bcorpse(s)?\b", "target": "fallen figures", "note": "尸体降敏"},
+                {"source": r"\bbl[o|0]{2}dy\b", "target": "dark-red-streaked", "note": "bloody 降敏为形容词"},
+                {"source": r"\bbl[o|0]{2}died\b", "target": "dark-red-streaked", "note": "bloodied 降敏为形容词"},
+                {"source": r"\bbl[o|0]{2}d[- ]soaked\b", "target": "dark-red-soaked", "note": "blood-soaked 复合词降敏"},
+                {"source": r"\bbl[o|0]{2}dstained\b", "target": "dark-red-stained", "note": "bloodstained 复合词降敏"},
+                {"source": r"\bbl[o|0]{2}d\s+stain\b", "target": "dark-red stain", "note": "blood stain 单数名词短语降敏"},
+                {"source": r"\bbl[o|0]{2}d\s+stains\b", "target": "dark-red stains", "note": "blood stains 复数名词短语降敏"},
+                {"source": r"\bsplattered\s+with\s+bl[o|0]{2}d\b", "target": "spattered with dark-red staining", "note": "splattered with blood 动词短语降敏"},
+                {"source": r"\bsplattered\s+with\s+gore\b", "target": "spattered with gritty wear", "note": "splattered with gore 动词短语降敏"},
+                {"source": r"\bsplattered\s+across\b", "target": "spattered with dark droplets across", "note": "splattered across 动词短语降敏"},
+                {"source": r"\bsplattered\s+over\b", "target": "spattered with dark droplets over", "note": "splattered over 动词短语降敏"},
+                {"source": r"\bsplattered\s+on\b", "target": "spattered with dark droplets on", "note": "splattered on 动词短语降敏"},
+                {"source": r"\bsplattered\b", "target": "dark-droplet-spattered", "note": "splattered 形容词降敏"},
+                {"source": r"\bbl[o|0]{2}d\b", "target": "dark-red staining", "note": "blood 降敏为不可数名词"},
+                {"source": r"\bcorpses\b", "target": "fallen figures", "note": "尸体复数降敏"},
+                {"source": r"\bcorpse\b", "target": "fallen figure", "note": "尸体单数降敏"},
+                {"source": r"\bgore[- ]covered\b", "target": "gritty wear", "note": "gore-covered 复合词降敏"},
                 {"source": r"\bgore\b", "target": "gritty wear", "note": "重口血腥降敏"},
-                {"source": r"\bsplatter\b", "target": "splash of dark droplets", "note": "喷溅降敏"},
+                {"source": r"\bsplatter\s+marks?\b", "target": "dark droplet marks", "note": "splatter marks 名词短语降敏"},
+                {"source": r"\bsplatter\b", "target": "dark droplets", "note": "喷溅降敏"},
             ],
         }
 
@@ -630,11 +729,8 @@ class PromptRegistry:
             "category": "dialogue",
             "category_name": "台词与声音",
             "type": "word_list",
-            "description": "短剧对白严禁使用的书面虚词。出现在台词中会破坏口语自然感，导致 AI 机械味过重。",
-            "items": [
-                "是否", "因此", "从而", "鉴于", "予以", "加以", "可否", "何以",
-                "进而", "毋庸置疑", "显而易见", "总而言之", "进行", "开展", "落实",
-            ],
+            "description": "短剧对白严禁使用的书面虚词。出现在台词中会破坏口语自然感，导致 AI 机械味过重。items 运行时从机检真源 check_dialogue.BOOKISH_WORDS 派生。",
+            "items": list(check_dialogue.BOOKISH_WORDS),
         }
 
         self._default_dictionaries["dialogue_tone"] = {
@@ -643,8 +739,8 @@ class PromptRegistry:
             "category": "dialogue",
             "category_name": "台词与声音",
             "type": "word_list",
-            "description": "影视口语高频语气词。机检会评估场景内台词是否缺乏语气助词（零语气词往往意味着书面化严重）。",
-            "items": ["啊", "呀", "吧", "呢", "嘛", "哦", "唉", "哎", "喂", "嗯", "哈"],
+            "description": "影视口语高频语气词。机检会评估场景内台词是否缺乏语气助词（零语气词往往意味着书面化严重）。items 运行时从机检真源 check_dialogue.TONE_WORDS 派生。",
+            "items": list(check_dialogue.TONE_WORDS),
         }
 
         self._default_dictionaries["dialogue_spoken_fixes"] = {
@@ -653,17 +749,11 @@ class PromptRegistry:
             "category": "dialogue",
             "category_name": "台词与声音",
             "type": "mapping",
-            "description": "书面词转换为短剧对白生活化口语的处方对照表。",
+            "description": "书面词转换为短剧对白生活化口语的处方对照表。items 运行时从机检处方真源 check_dialogue.SPOKEN_FIXES 派生（target 为该词全部候选改法）。",
             "items": [
-                {"source": "十分", "target": "特别", "note": "日常口语替换"},
-                {"source": "极其", "target": "太", "note": "日常口语替换"},
-                {"source": "尚未", "target": "还没", "note": "口语化替换"},
-                {"source": "前往", "target": "去", "note": "口语化替换"},
-                {"source": "立刻", "target": "马上", "note": "生活化替换"},
-                {"source": "询问", "target": "打听", "note": "生活化替换"},
-                {"source": "答复", "target": "回话", "note": "生活化替换"},
-                {"source": "倘若", "target": "要是", "note": "口语化替换"},
-                {"source": "立即", "target": "赶紧", "note": "增强紧迫感"},
+                {"source": word, "target": " / ".join(fixes),
+                 "note": "机检 A 类处方（check_dialogue.SPOKEN_FIXES）"}
+                for word, fixes in check_dialogue.SPOKEN_FIXES.items()
             ],
         }
 
@@ -673,13 +763,8 @@ class PromptRegistry:
             "category": "action",
             "category_name": "动作与机位",
             "type": "word_list",
-            "description": "镜头画面能被摄影机拍到、演员可执行的身体动线动词白名单（融合国漫漫剧招式优先动词）。",
-            "items": [
-                "劈", "砍", "刺", "挡", "格", "撞", "推", "拽", "绊", "扑",
-                "翻", "滚", "跃", "退", "挥", "砸", "扫", "挑", "捅", "斩",
-                "削", "撩", "架", "锁", "卸", "引", "拨", "蹬", "踏", "腾",
-                "旋", "滑", "弹射", "震", "压碎", "贯穿", "撕裂", "旋斩",
-            ],
+            "description": "镜头画面能被摄影机拍到、演员可执行的身体动线动词白名单（融合国漫漫剧招式优先动词）。items 运行时从 prompt_rules.ACTION_VERBS 派生（与动作重复检测同一套词）。",
+            "items": list(prompt_rules.ACTION_VERBS),
         }
 
         self._default_dictionaries["action_verbs_blacklist"] = {
@@ -688,7 +773,7 @@ class PromptRegistry:
             "category": "action",
             "category_name": "动作与机位",
             "type": "word_list",
-            "description": "大模型最爱写但实际拍摄几乎无法捕捉或极其油腻的文学化修饰动作、模糊打斗词（机检命中报 WARN）。",
+            "description": "大模型最爱写但实际拍摄几乎无法捕捉或极其油腻的文学化修饰动作、模糊打斗词（机检命中报 WARN）。展示用，未接入生成链。",
             "items": [
                 "指尖点穴", "睫毛一颤", "瞳孔骤缩", "眉梢一挑", "倒吸一口凉气", "嘴角勾起一抹冷笑",
                 "两人打斗起来", "激烈交手", "展开对决", "发起攻击", "进行反击", "不相上下", "打得难解难分",
@@ -701,7 +786,7 @@ class PromptRegistry:
             "category": "action",
             "category_name": "动作与机位",
             "type": "mapping",
-            "description": "打斗动作力量感物理反馈优先级与碰撞三级响应体系规范。",
+            "description": "打斗动作力量感物理反馈优先级与碰撞三级响应体系规范。展示用，未接入生成链。",
             "items": [
                 {"source": "优先级铁律", "target": "姿态受力形变 > 地面破坏碎石飞散 > 冲击波气环 > 光效爆发", "note": "严禁用光污染掩盖肢体动作"},
                 {"source": "轻碰撞", "target": "水墨黑白微冲击，轴向微震，火星飞溅", "note": "擦身格挡/点刺"},
@@ -716,7 +801,7 @@ class PromptRegistry:
             "category": "action",
             "category_name": "动作与机位",
             "type": "mapping",
-            "description": "防止 AI 视频人物融化、同框重叠、左右朝向混乱的空间坐标锚定规则。",
+            "description": "防止 AI 视频人物融化、同框重叠、左右朝向混乱的空间坐标锚定规则。展示用，未接入生成链。",
             "items": [
                 {"source": "双人对峙", "target": "角色A在画面左前，角色B在画面右侧，相距N步相对而立", "note": "严禁站位模糊"},
                 {"source": "视听轴线", "target": "严格遵守180度假想轴线，左侧角色面朝右，右侧角色面朝左", "note": "禁止无故越轴"},
@@ -731,11 +816,11 @@ class PromptRegistry:
             "category": "dialogue",
             "category_name": "台词与声音",
             "type": "mapping",
-            "description": "镜头物理时长与配音对白字数安全上限对照，防止口型与 TTS 溢出导致视频面部扭曲。",
+            "description": "镜头物理时长与配音对白字数安全上限对照，上限=(秒数+0.5容差)×5.6字（由机检真源 check_script.CHARS_PER_SECOND_MAX/DIALOGUE_TOLERANCE_SEC 公式派生），防止口型与 TTS 溢出导致视频面部扭曲。",
             "items": [
-                {"source": "2秒镜头", "target": "对白≤6字，内心独白≤8字", "note": "超长需拆镜头"},
-                {"source": "3秒镜头", "target": "对白≤9字，内心独白≤12字", "note": "标准镜头水位"},
-                {"source": "4秒镜头", "target": "对白≤12字，内心独白≤16字", "note": "长对话水位"},
+                {"source": "2秒镜头", "target": "对白≤%d字" % _dialogue_char_cap(2), "note": "超长需拆镜头"},
+                {"source": "3秒镜头", "target": "对白≤%d字" % _dialogue_char_cap(3), "note": "标准镜头水位"},
+                {"source": "4秒镜头", "target": "对白≤%d字" % _dialogue_char_cap(4), "note": "长对话水位"},
                 {"source": "心声独白", "target": "必须显式标注「心声，口型不动 / silent lips」", "note": "禁止张嘴"},
                 {"source": "画外音", "target": "必须显式标注「画外音 / off-screen voiceover」", "note": "全员闭口"},
             ],
@@ -747,8 +832,8 @@ class PromptRegistry:
             "category": "action",
             "category_name": "动作与机位",
             "type": "word_list",
-            "description": "短剧分镜景别统一词表，用于【镜 N】行规范机检。",
-            "items": ["大特写", "特写", "近景", "中近景", "中景", "中全景", "全景", "远景", "大远景"],
+            "description": "短剧分镜景别统一词表（12 档），用于【镜 N】行规范机检。items 运行时从机检真源 check_script.SIZE_TO_CLASS 的键派生。",
+            "items": list(check_script.SIZE_TO_CLASS.keys()),
         }
 
         self._default_dictionaries["cinematography_moves"] = {
@@ -757,7 +842,7 @@ class PromptRegistry:
             "category": "action",
             "category_name": "动作与机位",
             "type": "mapping",
-            "description": "中文运镜动线与渲染引擎/英文提示词 Motion 对应表。",
+            "description": "中文运镜动线与渲染引擎/英文提示词 Motion 对应表。展示用；运行时词汇以分镜卡解析与编译为准（三套词汇系统并存）。",
             "items": [
                 {"source": "推", "target": "Push In (缓推镜头接近主体)", "note": "聚焦人物表情或关键道具"},
                 {"source": "拉", "target": "Pull Out (拉远镜头展现环境)", "note": "揭示危机或环境全貌"},
@@ -776,11 +861,24 @@ class PromptRegistry:
             "category": "storyboard",
             "category_name": "分镜与视频编译",
             "type": "word_list",
-            "description": "Seedance 2.0 官方推荐的三大负向硬约束（防变形、防字幕泄漏、防多主体混淆），编译时确定性注入出片提示词【约束】段落。",
+            "description": "Seedance 2.0 官方推荐的三大负向硬约束（防字幕泄漏、防多主体混淆、防形象变形）。items 运行时从唯一真源 scripts/build_seedance._SEEDANCE20_CONSTRAINTS 派生（C-SEED-CONST：Web 编译 fallback、CLI 编译、registry 词典展示三处同源）。",
+            "items": list(_SEEDANCE20_CONSTRAINTS),
+        }
+
+        self._default_dictionaries["moderation_dialogue_cn"] = {
+            "id": "moderation_dialogue_cn",
+            "name": "台词敏感短语等义改写映射表 (Dialogue Moderation)",
+            "category": "dialogue",
+            "category_name": "台词与声音",
+            "type": "mapping",
+            "description": "编译层台词改写映射（开关默认关，studio_config.moderation.dialogue_rewrite 控制；项目级覆盖生效）。items 为短语级等义映射（source=完整短语，target=等义短语，语义等价且保持语气）；真源分镜卡与剧本台词不做自动改写，仅作用于编译产物台词行。",
             "items": [
-                "1. 全程无字幕、无文字叠加、无水印",
-                "2. 禁止出现外形、着装、配饰完全一致的人物",
-                "3. 保持同一角色面部特征与身材比例高度一致",
+                {"source": "我敢杀你", "target": "我敢取你性命", "note": "长短语在前，避免被短语条目抢先匹配"},
+                {"source": "杀了你", "target": "取你性命", "note": "威胁性直白暴力转为等义表达"},
+                {"source": "血债血偿", "target": "以血还血", "note": "保留复仇语义，弱化「血债」直写"},
+                {"source": "杀无赦", "target": "一个不留", "note": "处决口吻转为中性表达"},
+                {"source": "斩草除根", "target": "断除后患", "note": "去除「斩/根」暴力具象"},
+                {"source": "死无葬身之地", "target": "下场凄凉", "note": "死亡威胁转为状态描述"},
             ],
         }
 
@@ -931,20 +1029,86 @@ class PromptRegistry:
             os.replace(tmp_path, file_path)
         return True
 
+    def render_prompt_ex(
+        self,
+        prompt_id: str,
+        variables: Optional[Dict[str, Any]] = None,
+        project_dir: Optional[str] = None,
+        target: Optional[str] = None,
+        signals: Optional[List[str]] = None,
+        include_contract: bool = True,
+    ) -> Dict[str, Any]:
+        """三层合成：创作层（项目覆盖） + 硬契约层（规则片段） + 项目批注层。
+
+        硬契约只追加在 system 末尾；项目覆盖永远只作用于创作层。返回
+        `{system, user, blocks:[{layer,id,source,hash}], source_hash}`。
+        """
+        import hashlib
+        info = self.get_prompt(prompt_id, project_dir)
+        if not info:
+            raise ValueError("未知的指令 ID: %s" % prompt_id)
+        vars_dict = _prepare_variables(variables)
+        sys_p = render_template(info["system_prompt"], vars_dict)
+        user_p = render_template(info["user_template"], vars_dict)
+        blocks = [{"layer": "creative", "id": prompt_id,
+                   "source": "project" if info.get("is_override") else "default",
+                   "hash": "sha256:" + hashlib.sha256(sys_p.encode("utf-8")).hexdigest()[:16]}]
+
+        from server.core import studio_rules
+        target = target or {
+            "script_draft": "script_draft",
+            "storyboard_card_director": "storyboard_card_director",
+            "segment_card_director": "storyboard_card_director",
+        }.get(prompt_id, "asset_prompt" if prompt_id.startswith("asset_") else "")
+        if include_contract and target:
+            frags = studio_rules.fragments_for(target, signals, project_dir or "")
+            if frags:
+                body = "\n\n【硬契约层 · 不可覆盖】\n" + "\n".join(
+                    "- %s" % f.get("text", "") for f in frags)
+                sys_p += body
+                blocks.extend({"layer": "contract", "id": f.get("id", ""),
+                               "source": f.get("doc", "") + "#" + f.get("section", ""),
+                               "hash": f.get("source_sha", "")} for f in frags)
+
+        if project_dir:
+            ann = self._project_annotations(project_dir).get(prompt_id)
+            if ann:
+                sys_p += "\n\n【项目批注层】\n" + str(ann)
+                blocks.append({"layer": "annotation", "id": prompt_id,
+                               "source": ".studio/prompt_annotations.json",
+                               "hash": "sha256:" + hashlib.sha256(str(ann).encode("utf-8")).hexdigest()[:16]})
+
+        source_hash = "sha256:" + hashlib.sha256((sys_p + "\n" + user_p).encode("utf-8")).hexdigest()
+        return {"system": sys_p, "user": user_p, "blocks": blocks, "source_hash": source_hash}
+
+    @staticmethod
+    def _project_annotations(project_dir: str) -> Dict[str, str]:
+        import json
+        path = os.path.join(project_dir, ".studio", "prompt_annotations.json")
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            return {}
+        return data if isinstance(data, dict) else {}
+
     def render_prompt(
         self,
         prompt_id: str,
         variables: Optional[Dict[str, Any]] = None,
         project_dir: Optional[str] = None,
     ) -> Tuple[str, str]:
-        """渲染指定指令，返回 (system_prompt, user_prompt)。"""
+        """旧签名保持不变：只渲染创作层，不追加契约/批注；新调用方走 ex。
+
+        变量与 ex 走同一个 ``_prepare_variables``（ep→chapter、秒数→台词区间），
+        否则旧入口渲染净稿 system 时 ``{{speech_lo}}`` 会漏成字面占位符。
+        """
         info = self.get_prompt(prompt_id, project_dir)
         if not info:
-            raise ValueError(f"未知的指令 ID: {prompt_id}")
-        vars_dict = variables or {}
-        sys_p = render_template(info["system_prompt"], vars_dict)
-        user_p = render_template(info["user_template"], vars_dict)
-        return sys_p, user_p
+            raise ValueError("未知的指令 ID: %s" % prompt_id)
+        variables = _prepare_variables(variables)
+        return (render_template(info["system_prompt"], variables),
+                render_template(info["user_template"], variables))
 
     # =========================================================================
     # Dictionaries 核心接口
@@ -1060,14 +1224,22 @@ class PromptRegistry:
         items = d.get("items") or []
         return [(item["source"], item["target"]) for item in items if "source" in item and "target" in item]
 
+    def get_dialogue_moderation_replacements(self, project_dir: Optional[str] = None) -> List[Tuple[str, str]]:
+        """获取台词等义改写映射 [(source, target), ...]（moderation_dialogue_cn 词典）。
+
+        与 get_moderation_replacements_cn 同构：读 Built-in + 项目覆盖级联词典，
+        解析失败/词典缺失返回 []（调用方原样返回台词，不阻断编译）。
+        """
+        d = self.get_dictionary("moderation_dialogue_cn", project_dir)
+        if not d:
+            return []
+        items = d.get("items") or []
+        return [(item["source"], item["target"]) for item in items if "source" in item and "target" in item]
+
     def get_seedance_constraints(self, project_dir: Optional[str] = None) -> List[str]:
         """获取 Seedance 2.0 官方硬约束列表。"""
         d = self.get_dictionary("seedance_constraints", project_dir)
-        fallback = [
-            "1. 全程无字幕、无文字叠加、无水印",
-            "2. 禁止出现外形、着装、配饰完全一致的人物",
-            "3. 保持同一角色面部特征与身材比例高度一致",
-        ]
+        fallback = list(_SEEDANCE20_CONSTRAINTS)
         if not d:
             return fallback
         items = d.get("items") or []
@@ -1351,15 +1523,22 @@ class PromptRegistry:
         prop_base_style = asset_prompts.get("prop", "")
         h3_opening = style_info.get("h3_opening", "")
 
-        # 1. 角色资产母图与四视图 Prompt
+        # 1. 角色母图与 R2 单图 Prompt（四格/三视图只做 QA，不再作为视频参考图）
         char_input = character_desc.strip() or "核心主角，身穿玄青色古朴长袍，目光如炬，腰悬玉佩"
-        char_master_prompt = f"{char_base_style}\n\n【角色外观特征锚点】：\n{char_input}"
-        char_four_view_prompt = (
+        char_master_prompt = (
             f"{char_base_style}\n\n"
-            f"【四格三视图规范】：四格连续视角（正面全身、侧面站姿、背面全貌、面部特写），"
-            f"相同服装与五官发型绝对一致；纯白无缝背景（#FFFFFF），边缘到边缘清晰。\n"
+            f"【角色外观特征锚点】：\n{char_input}\n\n"
+            f"【母图规格】：3:4，1536×2048，半身，主体占画面 55–65%，脸上 1/3，"
+            f"纯白 #FFFFFF，深景深，柔光，无手部遮挡，不持道具，无 pose。"
+        )
+        char_r2_prompt = (
+            f"{char_base_style}\n\n"
+            f"【R2 单图规格】：3:4，1536×2048；同一角色、同一服装，只换机位；"
+            f"全身镜头头顶至鞋占 85–95%，或 3/4 侧脸单图；纯白 #FFFFFF，深景深，柔光，无手部遮挡。\n"
             f"【角色特征】：{char_input}"
         )
+        # 兼容旧字段名，但内容已经是 R2 单图，不再是四格三视图。
+        char_four_view_prompt = char_r2_prompt
 
         # 2. 场景与道具材质 Prompt
         scene_input = scene_desc.strip() or "青云宗主峰山门·云雾翻涌·白昼"
@@ -1397,6 +1576,7 @@ class PromptRegistry:
             "card_code": card_code,
             "group_code": style_info["group_code"],
             "character_master_prompt": char_master_prompt,
+            "character_r2_prompt": char_r2_prompt,
             "character_four_view_prompt": char_four_view_prompt,
             "scene_master_prompt": scene_master_prompt,
             "prop_master_prompt": prop_master_prompt,
@@ -1409,5 +1589,11 @@ class PromptRegistry:
         }
 
 
-# 全局单例
+# 全局单例，并注入 studio_core.storyboard_compiler 运行时词典提供者
 prompt_registry = PromptRegistry()
+register_dictionary_provider(prompt_registry)
+
+
+def render_prompt_ex(prompt_id: str, project_dir: str = "", **kwargs: Any) -> Dict[str, Any]:
+    """模块级入口：`from server.core.prompt_registry import render_prompt_ex`。"""
+    return prompt_registry.render_prompt_ex(prompt_id, project_dir=project_dir or None, **kwargs)

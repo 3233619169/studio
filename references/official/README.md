@@ -17,7 +17,7 @@
 - 抓取日期：2026-10-25
 - 上游自己的说明（仓库 README「Prompt Writing Skill」节）：这两份是随 `h3-prompt-writing` 技能分发的两份提示词指南，`base-en.txt` 管文本/关键帧模式，`ref-en.txt` 管全参考模式。
 
-**校验**：`check_consistency.py` 的「官方副本 ↔ 逐字校验」门会重算 sha256 与这张表对账，并复查下面第三节那些「官方零规定」的检索词在两份文件里仍然是 0 命中。所以：
+**校验**：交付前用 `Get-FileHash` / `sha256sum` 重算 sha256 与这张表对账，并复查下面第三节那些「官方零规定」的检索词在两份文件里仍然是 0 命中。所以：
 
 ⛔ **一个字都别改。** 改内容 → sha256 对不上，门直接红；换版本 → 必须整批重抓、同步这张表与提交号，再重新逐词核对全套「官方」结论。想只改一句来让某条门过关，是这套件最不能犯的错。
 
@@ -36,7 +36,7 @@
 
 ## 三、这两份里**没有**的东西（同样重要）
 
-两组词逐词检索，两份各 0 命中（2026-10-25 用本地副本重跑确认；`check_consistency.py` 每次交付都重搜一遍）：
+两组词逐词检索，两份各 0 命中（2026-10-25 用本地副本重跑确认；每次改动副本都重搜一遍）：
 
 - **参考图与负面词**：`white background` · `plain background` · `resolution` · `turnaround` · `conflicting` · `obstruction` · `clear defining features` · `negative prompt`
 - **内容安全**：`safety` · `moderation` · `nsfw` · `pornograph` · `copyright` · `celebrity` · `public figure` · `likeness` · `watermark` · `gore`
@@ -56,6 +56,6 @@
 1. 拉上游对应文件，逐字替换本目录两份；顺带重抓 README，核对 `readme-specs.md` 的四段节选还逐字成立（它的 sha256 也要跟着更新）。
 2. 重算 sha256、字节数，更新本节第一张表和提交号、抓取日期。
 3. 重跑第三节的检索词，把结论变化同步进 `references/evidence.md` §一 与 `h3-video-prompt.md` §六。
-4. `python -S scripts/verify_all.py --skill`，看「官方副本 ↔ 逐字校验」和官方限那两道门。
+4. 跑 `studio doctor h3 --self-test` 与 `pytest`，确认官方限相关的机检仍绿。
 
 ⛔ 别为了「让门红着好看」去改判据常量；判据错了就改判据，但要说清是官方口径变了，不是本项目放宽。

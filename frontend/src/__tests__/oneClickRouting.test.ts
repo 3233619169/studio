@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 /**
  * 工作室入口分流单测。
  *
- * 产品只剩一条路径（我的剧目 → 原著与分集），旧的 mode/stage 家族键全部退场，
+ * 产品只剩一条路径（我的剧目 → 章节工作台），旧的 mode/stage 家族键全部退场，
  * 被测对象是 App.tsx 里唯一的路由解析函数 `readStudioLocation`。
  *
  * 注意：本文件只判定入口选择，不渲染组件。
@@ -35,11 +35,16 @@ beforeAll(async () => {
 
 describe("readStudioLocation · 唯一入口", () => {
   it("无参数 → 剧目列表", () => {
-    expect(loc("")).toEqual({ view: "pick", dramaId: null })
+    expect(loc("")).toEqual({ view: "pick", dramaId: null, chapter: null, tab: null })
   })
 
-  it("view=novel → 原著与分集，并保留剧目 id", () => {
-    expect(loc("view=novel&drama=d-1")).toEqual({ view: "novel", dramaId: "d-1" })
+  it("view=novel → 章节工作台，并保留剧目 id", () => {
+    expect(loc("view=novel&drama=d-1")).toEqual({
+      view: "novel",
+      dramaId: "d-1",
+      chapter: null,
+      tab: null,
+    })
   })
 
   it("未知 view 一律回剧目列表", () => {
@@ -49,7 +54,12 @@ describe("readStudioLocation · 唯一入口", () => {
   })
 
   it("旧高级模式参数被忽略，不再切走页面", () => {
-    expect(loc("mode=advanced&stage=2&ep=3")).toEqual({ view: "pick", dramaId: null })
+    expect(loc("mode=advanced&stage=2&chapter=3")).toEqual({
+      view: "pick",
+      dramaId: null,
+      chapter: null,
+      tab: null,
+    })
     expect(loc("mode=advanced&view=novel&drama=d-1").view).toBe("novel")
   })
 

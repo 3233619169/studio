@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+import pytest
+from pydantic import ValidationError
 
 from server.app import create_app
 from server.security import hash_password
@@ -24,11 +26,32 @@ def _app(monkeypatch, tmp_path, enabled=True, max_upload_mb=200):
     return create_app()
 
 
+def test_auth_enabled_rejects_missing_password_hash():
+    with pytest.raises(ValidationError, match="STUDIO_AUTH_PASSWORD_HASH"):
+        Settings(auth_enabled=True, session_secret="test-secret")
+
+
+def test_auth_enabled_rejects_placeholder_session_secret():
+    with pytest.raises(ValidationError, match="STUDIO_SESSION_SECRET"):
+        Settings(
+            auth_enabled=True,
+            auth_password_hash=hash_password("correct-horse"),
+            session_secret="change-me-to-a-long-random-string",
+        )
+
+
 def test_health_is_public_when_auth_enabled(monkeypatch, tmp_path):
     client = TestClient(_app(monkeypatch, tmp_path, enabled=True))
     response = client.get("/api/system/health")
     assert response.status_code == 200
-    assert response.json() == {"ok": True, "auth_enabled": True}
+    body = response.json()
+    assert body["ok"] is True
+    assert body["auth_enabled"] is True
+    assert body["instance_id"]
+    assert body["restarting"] is False
+    alias = client.get("/api/health")
+    assert alias.status_code == 200
+    assert alias.json() == body
 
 
 def test_protected_route_requires_login(monkeypatch, tmp_path):

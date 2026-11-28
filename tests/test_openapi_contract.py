@@ -60,5 +60,17 @@ def test_core_models_are_named_in_components():
         "HealthResponse",
         "AuthMeResponse",
         "PaidPreview",
+
+        "GateIssue",
+        "DramaCreateResponse",
     ):
         assert name in components
+
+
+def test_application_version_has_one_source():
+    """FastAPI metadata and the pipeline manifest must not drift."""
+    from studio_core import pipeline_spec
+    from server.version import __version__
+
+    assert create_app().version == __version__
+    assert pipeline_spec.app_version() == __version__

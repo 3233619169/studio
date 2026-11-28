@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""C-ASSET-CAND@1：集内候选扫描（纯函数）的确定性判据。
+"""C-ASSET-CAND@1：章内候选扫描（纯函数）的确定性判据。
 
-五类覆盖：空文本 / 集号不存在 / 已知命中 / 新增候选 / 状态线索，
+五类覆盖：空文本 / 章号不存在 / 已知命中 / 新增候选 / 状态线索，
 外加两条契约边界：道具只认台账已有名，同一 core 同类内只保留最早一条。
 """
 
@@ -9,11 +9,10 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
-import asset_extract  # noqa: E402
+from studio_core import asset_extract  # noqa: E402
 
-SCRIPT = """## 第 1 集 · 雨夜归人
+SCRIPT = """## 第 1 章 · 雨夜归人
 
 【场景】民政局门口 · 夜 · 外
 
@@ -29,7 +28,7 @@ SCRIPT = """## 第 1 集 · 雨夜归人
 
 【场景】老宅祠堂 · 夜 · 内
 
-## 第 2 集 · 旧账
+## 第 2 章 · 旧账
 
 【场景】林宅西厢 · 夜 · 内
 """
@@ -40,23 +39,23 @@ KNOWN = [
     {"kind": "prop", "code": "PRP-001", "name": "牛皮纸袋", "aliases": [], "anchor": "牛皮纸"},
 ]
 
-EMPTY = {"ep": 1, "known_hits": [], "new_candidates": [], "state_hints": []}
+EMPTY = {"chapter": 1, "known_hits": [], "new_candidates": [], "state_hints": []}
 
 
 def test_empty_text_returns_empty_lists():
-    assert asset_extract.build_asset_candidates("", 3) == {**EMPTY, "ep": 3}
+    assert asset_extract.build_asset_candidates("", 3) == {**EMPTY, "chapter": 3}
     assert asset_extract.build_asset_candidates("   ", 1) == EMPTY
 
 
-def test_missing_episode_returns_empty_lists():
-    assert asset_extract.build_asset_candidates(SCRIPT, 99) == {**EMPTY, "ep": 99}
-    # 没有集标题的纯文本也按「集号不存在」处理
-    assert asset_extract.build_asset_candidates("只有一行正文，没有集标题", 1) == EMPTY
+def test_missing_chapter_returns_empty_lists():
+    assert asset_extract.build_asset_candidates(SCRIPT, 99) == {**EMPTY, "chapter": 99}
+    # 没有章标题的纯文本也按「章号不存在」处理
+    assert asset_extract.build_asset_candidates("只有一行正文，没有章标题", 1) == EMPTY
 
 
-def test_non_integer_ep_falls_back_to_one():
+def test_non_integer_chapter_falls_back_to_one():
     out = asset_extract.build_asset_candidates(SCRIPT, "abc")
-    assert out["ep"] == 1
+    assert out["chapter"] == 1
     assert out == asset_extract.build_asset_candidates(SCRIPT, 1)
 
 
@@ -98,7 +97,7 @@ def test_new_candidates_for_scene_character_and_action_name():
     assert new[("character", "陌生男人")]["context"].count("\n") == 2
 
 
-STATE_SCRIPT = """## 第 1 集 · 试
+STATE_SCRIPT = """## 第 1 章 · 试
 
 【动作】林晚浑身湿透，跪在雨里。
 
@@ -122,7 +121,7 @@ def test_state_hints_need_known_entity_on_same_line():
 
 def test_state_hints_ignore_generic_wording():
     """「湿润」这类描写不是状态线索：词表只认具体状态词。"""
-    script = """## 第 1 集 · 试
+    script = """## 第 1 章 · 试
 
 【动作】林晚的衣服还带着湿润的痕迹。
 """
@@ -138,7 +137,7 @@ def test_state_hints_empty_without_known_entities():
 
 def test_known_character_at_action_line_start_is_not_new():
     """已知人物在动作行开头（「叶飞低头」）不得被当成人名候选。"""
-    script = """## 第 1 集 · 试
+    script = """## 第 1 章 · 试
 
 【动作】叶飞低头，手指扣紧刀柄。
 
@@ -151,7 +150,7 @@ def test_known_character_at_action_line_start_is_not_new():
 
 def test_known_character_inside_action_line_does_not_leak_prefix():
     """已知名抹掉后，句中被抹处的残余片段不应变成新人名。"""
-    script = """## 第 1 集 · 试
+    script = """## 第 1 章 · 试
 
 【动作】灰衣弟子看着叶飞，退了一步。
 
@@ -167,7 +166,7 @@ def test_known_character_inside_action_line_does_not_leak_prefix():
 
 
 def test_duplicate_core_keeps_earliest_only():
-    script = """## 第 1 集 · 试
+    script = """## 第 1 章 · 试
 
 【场景】老宅祠堂 · 夜 · 内
 
@@ -192,7 +191,7 @@ def test_bad_known_input_is_ignored():
                for x in out["new_candidates"])
 
 def _action_names(action_line: str):
-    script = "## 第 1 集 · 试\n\n【动作】%s\n" % action_line
+    script = "## 第 1 章 · 试\n\n【动作】%s\n" % action_line
     out = asset_extract.build_asset_candidates(script, 1)
     return [x["name"] for x in out["new_candidates"] if x["kind_hint"] == "character"]
 

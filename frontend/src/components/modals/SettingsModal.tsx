@@ -1,6 +1,7 @@
 import * as React from "react"
 import {
   Check,
+  ChevronDown,
   Cpu,
   Image as ImageIcon,
   KeyRound,
@@ -42,7 +43,7 @@ import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { api } from "@/api/client"
+import { api } from "@/api/actions"
 import { isLLMRequestCancelled } from "@/api/llmCancellation"
 import { useLLMOperation } from "@/hooks/useLLMOperation"
 import { LLMCancelControl } from "@/components/common/LLMCancelControl"
@@ -63,6 +64,18 @@ const PROVIDERS = [
   { value: "custom", label: "自定义 OpenAI 兼容" },
 ]
 
+function AdvancedSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <details className="group rounded-lg border border-border/60 bg-muted/15">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-ui-label font-medium text-muted-foreground">
+        <ChevronDown className="size-3.5 transition-transform group-open:rotate-180" />
+        {title}
+      </summary>
+      <div className="space-y-4 border-t border-border/50 p-3">{children}</div>
+    </details>
+  )
+}
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   onOpenChange,
@@ -76,6 +89,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [model, setModel] = React.useState("")
   // 剧本链路可单独指定模型：留空沿用 text；要深度推理就填推理模型
   const [scriptModel, setScriptModel] = React.useState("")
+  // 剧本思考深度（openai_reasoning_effort）：深度推理模型思考与正文共享输出预算，低档压思考更快出文
+  const [scriptReasoningEffort, setScriptReasoningEffort] = React.useState("")
   const [reasoningModel, setReasoningModel] = React.useState("deepseek-ai/DeepSeek-R1")
   const [reasoningProfile, setReasoningProfile] = React.useState<"deep" | "standard" | "auto">("deep")
   // 推理参数风格：auto 自适应；自定义端点认不出时可强制某种线上字段
@@ -116,6 +131,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setBaseUrl(cfg.base_url || cfg.api_base || "")
         setModel(cfg.models?.text || cfg.model || "")
         setScriptModel(cfg.models?.script || "")
+        setScriptReasoningEffort(typeof cfg.script_reasoning_effort === "string" ? cfg.script_reasoning_effort : "")
         setReasoningModel(cfg.models?.reasoning || "deepseek-ai/DeepSeek-R1")
         setReasoningProfile(
           cfg.reasoning_profile === "standard"
@@ -272,6 +288,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         api_base: baseUrl,
         model,
         models: { text: model, script: scriptModel.trim(), image: imgModel, reasoning: reasoningModel.trim() },
+        script_reasoning_effort: scriptReasoningEffort,
         reasoning_profile: reasoningProfile,
         reasoning_wire: reasoningWire === "auto" ? "" : reasoningWire,
         image_api_base: imageBaseUrl.trim(),
@@ -314,7 +331,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="sm:max-w-2xl surface-inset">
         <DialogHeader className="pb-1">
           <div className="flex items-center gap-3">
             <div className="bg-primary/10 text-primary flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/20 shadow-2xs">
@@ -362,15 +379,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         <Tabs defaultValue="llm" className="gap-3">
           <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="llm" className="gap-1.5">
+            <TabsTrigger value="llm" className="gap-1.5 dark:data-[state=active]:bg-secondary">
               <KeyRound className="size-3.5" />
               <span>大模型</span>
             </TabsTrigger>
-            <TabsTrigger value="image" className="gap-1.5">
+            <TabsTrigger value="image" className="gap-1.5 dark:data-[state=active]:bg-secondary">
               <ImageIcon className="size-3.5" />
               <span>生图</span>
             </TabsTrigger>
-            <TabsTrigger value="render" className="gap-1.5">
+            <TabsTrigger value="render" className="gap-1.5 dark:data-[state=active]:bg-secondary">
               <Cpu className="size-3.5" />
               <span>渲染</span>
             </TabsTrigger>
@@ -423,6 +440,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </Field>
 
                   <Field>
+                    <FieldLabel htmlFor="script-reasoning-effort">剧本思考深度</FieldLabel>
+                    <Select value={scriptReasoningEffort || "default"} onValueChange={(value) => setScriptReasoningEffort(value === "default" ? "" : value)}>
+                      <SelectTrigger id="script-reasoning-effort" className="w-full"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="default">跟随网关默认</SelectItem>
+                        <SelectItem value="low">低 · 更快出文（推荐）</SelectItem>
+                        <SelectItem value="medium">中</SelectItem>
+                        <SelectItem value="high">高 · 思考更深更慢</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FieldDescription>
+                      深度推理模型（如 spark-x2.6）的思考与正文共用输出额度：思考越深越慢、越容易顶到上限。写剧本建议「低」。
+                    </FieldDescription>
+                  </Field>
+
+                  <Field>
                     <FieldLabel htmlFor="api-key">
                       <span>API Key</span>
                       {hasApiKey && (
@@ -443,6 +476,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </Field>
 
+                  <AdvancedSection title="高级端点与兼容参数">
                   <Field>
                     <FieldLabel htmlFor="base-url">自定义 Base URL（可选）</FieldLabel>
                     <Input
@@ -454,12 +488,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                     <FieldDescription>留空则使用所选提供商的默认端点。</FieldDescription>
                   </Field>
+                  </AdvancedSection>
                 </div>
 
-                <div className="rounded-xl border border-border/60 bg-muted/20 p-4 space-y-4">
+                <AdvancedSection title="章节规划与推理参数">
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Field>
-                      <FieldLabel htmlFor="reasoning-model">分集推理模型</FieldLabel>
+                      <FieldLabel htmlFor="reasoning-model">章节规划推理模型</FieldLabel>
                       <Input
                         id="reasoning-model"
                         value={reasoningModel}
@@ -467,7 +502,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         placeholder="deepseek-ai/DeepSeek-R1"
                         className="text-ui-label"
                       />
-                      <FieldDescription>只用于语义分集；模型不可用时保留进度，不自动切换。</FieldDescription>
+                      <FieldDescription>只用于按章规划原文；模型不可用时保留进度，不自动切换。</FieldDescription>
                     </Field>
                     <Field>
                       <FieldLabel htmlFor="reasoning-profile">推理模式</FieldLabel>
@@ -479,7 +514,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <SelectItem value="standard">标准（关闭思考）</SelectItem>
                         </SelectContent>
                       </Select>
-                      <FieldDescription>对写剧本、分集等文本调用都生效；模型不支持时会在生成里明确提示，不静默改档。</FieldDescription>
+                      <FieldDescription>对写剧本、按章规划等文本调用都生效；模型不支持时会在生成里明确提示，不静默改档。</FieldDescription>
                     </Field>
                     <Field>
                       <FieldLabel htmlFor="reasoning-wire">推理参数格式</FieldLabel>
@@ -496,7 +531,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <FieldDescription>自定义 OpenAI 兼容端点认不出模型时会自动不发参数；参数风格特殊时在这里指定，不必改代码。</FieldDescription>
                     </Field>
                   </div>
-                </div>
+                </AdvancedSection>
 
                 <div className="inline-flex flex-wrap items-center gap-2 pt-1">
                   <Button
@@ -597,6 +632,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </Field>
                   </div>
 
+                  <AdvancedSection title="高级图像接口格式">
                   <Field>
                     <FieldLabel htmlFor="image-api-format">接口格式</FieldLabel>
                     <Select
@@ -616,6 +652,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       自动识别按端点判断，失败会换另一种格式重试；a6api 等聚合网关选「OpenAI 兼容」。
                     </FieldDescription>
                   </Field>
+                  </AdvancedSection>
                 </div>
 
                 <div className="rounded-xl border border-border/60 bg-muted/20 p-4 space-y-4">
@@ -702,6 +739,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </Field>
                   )}
 
+                  <AdvancedSection title="高级流式出图参数">
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Field>
                       <FieldLabel htmlFor="image-stream">流式出图</FieldLabel>
@@ -741,6 +779,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </FieldDescription>
                     </Field>
                   </div>
+                  </AdvancedSection>
                 </div>
               </FieldGroup>
             </TabsContent>
@@ -792,6 +831,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       标题含 prompt/positive 的文本节点。没有 LoadImage 的 workflow 会被拒绝。
                     </FieldDescription>
                   </Field>
+                  <AdvancedSection title="高级 ComfyUI 节点映射">
                   <div className="grid grid-cols-2 gap-3">
                     <Field>
                       <FieldLabel htmlFor="comfy-prompt-node">提示词节点 id</FieldLabel>
@@ -814,6 +854,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     </Field>
                   </div>
+                  </AdvancedSection>
                 </div>
               </FieldGroup>
             </TabsContent>

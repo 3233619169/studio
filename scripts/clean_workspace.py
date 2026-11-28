@@ -18,7 +18,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 DIR_PATTERNS = [
     "deliver-route-*",
-    "episode-*",
+    "chapter-*",
     "w32-export-*",
     "script-external-*",
     "script-repair-*",
@@ -61,6 +61,10 @@ DIR_PATTERNS = [
     ".studio-trash",
 ]
 
+# .tmp 下的运行期临时缓存目录列表（如临时测试输出）。
+# 核心持久留痕存放在 .studio/llm_trace，不作为临时碎片清理。
+TMP_FIXED_DIRS = []
+
 FILE_PATTERNS = [
     "*.log",
     "*.out",
@@ -91,6 +95,12 @@ def find_debris(root=_ROOT):
         elif os.path.isfile(full_path):
             if any(fnmatch.fnmatch(name, pat) for pat in FILE_PATTERNS):
                 files_to_clean.append(full_path)
+
+    # .tmp 固定子目录（缓存/留痕）与根目录 debris 同批清理
+    for name in TMP_FIXED_DIRS:
+        full_path = os.path.join(root, ".tmp", name)
+        if os.path.isdir(full_path):
+            dirs_to_clean.append(full_path)
 
     return dirs_to_clean, files_to_clean
 

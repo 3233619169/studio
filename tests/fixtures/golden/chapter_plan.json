@@ -1,0 +1,52 @@
+{
+  "schema_version": 4,
+  "plan_id": "plan-golden-ch",
+  "revision": 1,
+  "status": "ready",
+  "planning_method": "chapter_direct",
+  "source_hash": "",
+  "chapters": [
+    {
+      "chapter": 1,
+      "chapter_id": "CH-001",
+      "title": "祠堂撕婚",
+      "summary": "",
+      "entering_state": "",
+      "hook": "",
+      "goal": "",
+      "opposition": "",
+      "first_strategy": "",
+      "turn": "",
+      "state_changes": [],
+      "chars": 0
+    },
+    {
+      "chapter": 2,
+      "chapter_id": "CH-002",
+      "title": "门后铜钥匙",
+      "summary": "",
+      "entering_state": "",
+      "hook": "",
+      "goal": "",
+      "opposition": "",
+      "first_strategy": "",
+      "turn": "",
+      "state_changes": [],
+      "chars": 0
+    },
+    {
+      "chapter": 3,
+      "chapter_id": "CH-003",
+      "title": "族谱夹层",
+      "summary": "",
+      "entering_state": "",
+      "hook": "",
+      "goal": "",
+      "opposition": "",
+      "first_strategy": "",
+      "turn": "",
+      "state_changes": [],
+      "chars": 0
+    }
+  ]
+}

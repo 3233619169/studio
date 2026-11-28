@@ -3,14 +3,14 @@
 # no-self-test：静态检查器，判据由本文件的 main() 直接给出
 """check_import_layers.py — 后端模块分层检查（模块顶层 import 才算边）。
 
-审查时看到的「模块环」多数是函数内延迟导入造成的假象；真正要守的是三件事：
-1. **模块级无环**：顶层 import 构成的图不能有强连通分量（否则任何 import 顺序调整
-   都可能变成 ImportError，且两个模块的初始化顺序互相绑架）。
+同时守卫 `studio_core/`（唯一确定性领域核心）与 `scripts/`（薄入口/运维脚本）：
+1. **模块级无环**：顶层 import 构成的图不能有强连通分量；
 2. **叶子保持是叶子**：`fsio` / `hashutil` / `prompt_grammar` / `drama_format`
-   是全项目的共享底座，只许依赖标准库与彼此，不许反向依赖业务枢纽——一旦它们
-   开始 import `prompt_rules` / `ledger`，共享底座就变成了新的耦合中心。
-3. **入口不被反向依赖**：`studio_server` 是进程入口，任何模块在顶层 import 它都会
-   把「库」和「应用」绑死（历史上只有 `studio_contract` 用函数内延迟导入绕开）。
+   只许依赖标准库与彼此，不许反向依赖业务枢纽；
+3. **单向依赖红线**：`studio_core/` 不许反向依赖 `server/` HTTP 层或 `scripts/`；
+4. **门禁不进 Web 启动图**：`server/` 顶层不许 import 纯门禁/旧流水线模块
+   （check_h3 / check_delivery / content_gate / gate_engine /
+   ledger / cast_lock / stage_plan / work_locks 等）；需要时在函数内延迟 import。
 
 用法：`python scripts/check_import_layers.py`；退出码 0 = 通过。
 """
@@ -18,27 +18,70 @@
 import ast
 import os
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LEAVES = {"fsio", "hashutil", "prompt_grammar", "drama_format"}
-ENTRY_ONLY = {"studio_server"}
+ROOT = os.path.dirname(HERE)
+CORE_DIR = os.path.join(ROOT, "studio_core")
+LEAVES = {"fsio", "hashutil", "prompt_grammar", "drama_format", "limits"}
+ENTRY_ONLY: set[str] = set()
+
+# 纯门禁 / 旧流水线模块：Web 启动图只许函数内延迟 import，不许顶层拉进来。
+GATE_ONLY = {
+    "check_h3", "check_delivery", "content_gate", "gate_engine",
+    "ledger", "cast_lock", "stage_plan", "work_locks",
+    "check_seedance", "check_fidelity", "check_ref_manifest",
+}
 
 
 def module_names(root):
-    return {os.path.splitext(name)[0] for name in os.listdir(root) if name.endswith(".py")}
+    if not os.path.isdir(root):
+        return set()
+    return {
+        os.path.splitext(name)[0]
+        for name in os.listdir(root)
+        if name.endswith(".py") and name != "__init__.py"
+    }
 
 
-def top_level_imports(path, known):
+def top_level_imports(path, known, pkg_prefix=None, forbid_roots=()):
     """只读模块顶层（函数体内的延迟导入不算依赖边）。"""
     with open(path, encoding="utf-8") as handle:
         tree = ast.parse(handle.read())
     found = set()
+    forbidden = set()
     for node in tree.body:
         if isinstance(node, ast.Import):
-            found |= {alias.name.split(".")[0] for alias in node.names}
+            for alias in node.names:
+                parts = alias.name.split(".")
+                if parts[0] in forbid_roots:
+                    forbidden.add(parts[0])
+                if pkg_prefix and parts[0] == pkg_prefix and len(parts) > 1:
+                    if parts[1] in known:
+                        found.add(parts[1])
+                elif parts[0] in known:
+                    found.add(parts[0])
         elif isinstance(node, ast.ImportFrom) and node.module:
-            found.add(node.module.split(".")[0])
-    return {name for name in found if name in known}
+            parts = node.module.split(".")
+            if parts[0] in forbid_roots:
+                forbidden.add(parts[0])
+            if pkg_prefix and parts[0] == pkg_prefix:
+                if len(parts) == 1:
+                    for alias in node.names:
+                        if alias.name in known:
+                            found.add(alias.name)
+                elif parts[1] in known:
+                    found.add(parts[1])
+            elif node.level == 0 and parts[0] in known:
+                found.add(parts[0])
+            elif node.level >= 1:
+                if not parts[0]:
+                    for alias in node.names:
+                        if alias.name in known:
+                            found.add(alias.name)
+                elif parts[0] in known:
+                    found.add(parts[0])
+    return found, forbidden
 
 
 def strongly_connected(adjacency):
@@ -73,29 +116,71 @@ def strongly_connected(adjacency):
     return [component for component in result if len(component) > 1]
 
 
+def module_refs(path):
+    """该文件顶层 import/from-import 的模块名（不展开 from x import y 的 y）。"""
+    with open(path, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+    refs = set()
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            refs.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            refs.add(node.module)
+    return refs
+
+
 def main():
-    known = module_names(HERE)
-    adjacency = {
-        name: top_level_imports(os.path.join(HERE, name + ".py"), known)
-        for name in sorted(known)
-    }
     problems = []
 
-    for component in strongly_connected(adjacency):
-        problems.append("模块级循环依赖：%s" % " ↔ ".join(sorted(component)))
+    core_known = module_names(CORE_DIR)
+    core_adj = {}
+    for name in sorted(core_known):
+        deps, forbidden = top_level_imports(
+            os.path.join(CORE_DIR, name + ".py"),
+            core_known,
+            pkg_prefix="studio_core",
+            forbid_roots=("server", "scripts"),
+        )
+        core_adj[name] = deps
+        for bad in sorted(forbidden):
+            problems.append("studio_core/%s 在顶层反向依赖了 %s" % (name, bad))
+
+    for component in strongly_connected(core_adj):
+        problems.append("studio_core 模块级循环依赖：%s" % " ↔ ".join(sorted(component)))
+
+    # server/ 是 HTTP 适配层，只许调领域 API；产品没有 CLI 壳
+    server_dir = Path(ROOT) / "server"
+    if server_dir.is_dir():
+        for path in sorted(server_dir.rglob("*.py")):
+            deps, _forbidden = top_level_imports(
+                path, core_known, pkg_prefix="studio_core",
+            )
+            for bad in sorted(deps & GATE_ONLY):
+                problems.append(
+                    "server/%s 在顶层 import 了纯门禁模块 %s——"
+                    "改到函数内延迟 import，别让 API 启动图拖整条门禁链"
+                    % (path.relative_to(server_dir).as_posix(), bad)
+                )
 
     for leaf in sorted(LEAVES):
-        illegal = sorted(adjacency.get(leaf, ()) - LEAVES)
-        if illegal:
-            problems.append(
-                "%s 是共享叶子，却依赖了业务模块：%s" % (leaf, ", ".join(illegal))
-            )
+        if leaf in core_known:
+            illegal = sorted(core_adj.get(leaf, ()) - LEAVES)
+            if illegal:
+                problems.append(
+                    "studio_core/%s 是共享叶子，却依赖了业务模块：%s" % (leaf, ", ".join(illegal))
+                )
 
-    for name, imports in sorted(adjacency.items()):
-        if name in ENTRY_ONLY:
-            continue
-        for entry in sorted(imports & ENTRY_ONLY):
-            problems.append("%s 在顶层 import 了进程入口 %s" % (name, entry))
+    scripts_known = module_names(HERE)
+    scripts_adj = {}
+    for name in sorted(scripts_known):
+        deps, _forbidden = top_level_imports(
+            os.path.join(HERE, name + ".py"),
+            scripts_known,
+        )
+        scripts_adj[name] = deps
+
+    for component in strongly_connected(scripts_adj):
+        problems.append("scripts 模块级循环依赖：%s" % " ↔ ".join(sorted(component)))
 
     if problems:
         sys.stdout.write("分层检查失败（%d 项）：\n" % len(problems))
@@ -104,7 +189,8 @@ def main():
         return 1
 
     sys.stdout.write(
-        "PASS 模块分层：%d 个模块无顶层环，共享叶子未被业务模块反向依赖\n" % len(known)
+        "PASS 模块分层：studio_core %d 个模块 + scripts %d 个脚本无顶层环，共享叶子与隔离边界完好\n"
+        % (len(core_known), len(scripts_known))
     )
     return 0
 

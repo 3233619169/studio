@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>章节工作台 v2 · Dark Cinema Studio</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    body { font-family: "Inter", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 99px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.24); }
+  </style>
+</head>
+<body class="h-screen w-screen overflow-hidden bg-[#0B0C0F] text-[#ECEEF2] antialiased flex flex-col selection:bg-[#E5A93C]/30">
+
+  <!-- 单层 48px 精简顶栏 -->
+  <header class="h-12 shrink-0 border-b border-white/[0.07] bg-[#0E1015] px-4 flex items-center justify-between gap-4">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="size-7 rounded-lg bg-[#E5A93C]/15 border border-[#E5A93C]/30 flex items-center justify-center text-[#E5A93C] shrink-0"><i data-lucide="film" class="size-3.5"></i></div>
+      <span class="text-xs text-zinc-500 hidden sm:inline truncate">沧澜剑歌</span>
+      <span class="text-zinc-700 hidden sm:inline">/</span>
+      <button type="button" class="h-8 px-2.5 rounded-lg bg-[#191C24] border border-white/[0.07] hover:border-white/15 flex items-center gap-2 text-xs font-medium transition-colors">
+        <span class="size-1.5 rounded-full bg-emerald-400"></span>
+        <span class="truncate">第 04 章 · 紫竹断剑</span>
+        <span class="font-mono text-[11px] text-zinc-500">04/24</span>
+        <i data-lucide="chevron-down" class="size-3.5 text-zinc-400"></i>
+      </button>
+    </div>
+
+    <nav class="rounded-full bg-[#0B0C0F] border border-white/[0.07] p-0.5 flex items-center gap-0.5" aria-label="创作阶段">
+      <button type="button" data-tab-btn="script" data-active="true" class="h-7 px-3.5 rounded-full text-xs font-medium text-zinc-400 hover:text-zinc-200 border border-transparent flex items-center gap-1.5 transition-all data-[active=true]:bg-[#191C24] data-[active=true]:text-white data-[active=true]:border-white/10"><i data-lucide="file-text" class="size-3.5"></i>剧本创作</button>
+      <button type="button" data-tab-btn="assets" data-active="false" class="h-7 px-3.5 rounded-full text-xs font-medium text-zinc-400 hover:text-zinc-200 border border-transparent flex items-center gap-1.5 transition-all data-[active=true]:bg-[#191C24] data-[active=true]:text-white data-[active=true]:border-white/10"><i data-lucide="layers" class="size-3.5"></i>资产库<span class="font-mono text-[10px] text-zinc-500">9/13</span></button>
+      <button type="button" data-tab-btn="storyboard" data-active="false" class="h-7 px-3.5 rounded-full text-xs font-medium text-zinc-400 hover:text-zinc-200 border border-transparent flex items-center gap-1.5 transition-all data-[active=true]:bg-[#191C24] data-[active=true]:text-white data-[active=true]:border-white/10"><i data-lucide="clapperboard" class="size-3.5"></i>视听分镜<span class="font-mono text-[10px] text-zinc-500">3段</span></button>
+    </nav>
+
+    <div class="flex items-center gap-2 shrink-0">
+      <button type="button" title="本章门禁与核验" class="h-7 px-2.5 rounded-full bg-[#12141A] border border-white/[0.07] hover:border-white/15 flex items-center gap-1.5 text-[11px] text-zinc-300"><span class="size-1.5 rounded-full bg-emerald-400"></span>门禁 4/4</button>
+      <button type="button" title="参数与预设" class="size-8 rounded-lg hover:bg-[#191C24] text-zinc-400 hover:text-zinc-100 flex items-center justify-center transition-colors"><i data-lucide="sliders-horizontal" class="size-4"></i></button>
+      <button type="button" class="h-8 px-3.5 rounded-lg bg-[#E5A93C] hover:bg-[#EEB952] text-[#0B0C0F] text-xs font-semibold flex items-center gap-1.5 shadow-[0_0_24px_-6px_rgba(229,169,60,0.45)] transition-colors"><i data-lucide="sparkles" class="size-3.5"></i>推进下一阶段</button>
+    </div>
+  </header>
+
+  <main class="flex-1 min-h-0 flex flex-col overflow-hidden">
+
+    <!-- ==================== TAB 1: 剧本创作（安静的导演案头 · 无缝分屏对照） ==================== -->
+    <section data-tab="script" class="flex-1 min-h-0 flex flex-col">
+      <div class="h-10 shrink-0 border-b border-white/[0.07] bg-[#0B0C0F] px-6 flex items-center justify-between">
+        <div class="flex items-center gap-4">
+          <div class="flex items-center gap-1 text-xs bg-[#12141A] border border-white/[0.07] rounded-lg p-0.5">
+            <button type="button" class="px-2.5 py-1 rounded-md bg-[#191C24] text-zinc-100 font-medium">对照</button>
+            <button type="button" class="px-2.5 py-1 rounded-md text-zinc-400 hover:text-zinc-200">正稿</button>
+            <button type="button" class="px-2.5 py-1 rounded-md text-zinc-400 hover:text-zinc-200">原著</button>
+          </div>
+          <div class="flex items-center gap-1.5 text-[11px]">
+            <span class="text-zinc-500 mr-1">场次</span>
+            <button type="button" class="px-2 py-0.5 rounded bg-[#E5A93C]/15 text-[#E5A93C] border border-[#E5A93C]/30">#1 紫竹林</button>
+            <button type="button" class="px-2 py-0.5 rounded text-zinc-400 hover:bg-white/[0.04]">#2 外院演武场</button>
+            <button type="button" class="px-2 py-0.5 rounded text-zinc-400 hover:bg-white/[0.04]">#3 后山断崖</button>
+          </div>
+        </div>
+        <div class="flex items-center gap-3 text-[11px] text-zinc-500">
+          <span class="font-mono tabular-nums">3,420 字 · 4 场 · 3 角色</span>
+          <button type="button" title="复制剧本" class="p-1.5 rounded-md hover:bg-white/[0.05] text-zinc-400 hover:text-zinc-100"><i data-lucide="copy" class="size-3.5"></i></button>
+          <button type="button" title="重新生成" class="p-1.5 rounded-md hover:bg-white/[0.05] text-zinc-400 hover:text-zinc-100"><i data-lucide="rotate-ccw" class="size-3.5"></i></button>
+        </div>
+      </div>
+
+      <div class="flex-1 min-h-0 grid grid-cols-12 relative">
+        <!-- 左侧原著：弱化降噪 -->
+        <div class="col-span-5 border-r border-white/[0.07] bg-[#0B0C0F] px-10 py-10 overflow-y-auto">
+          <div class="max-w-[44ch] mx-auto space-y-5">
+            <div class="flex items-center justify-between text-[11px] tracking-wider uppercase text-zinc-600">
+              <span>原著参考 · 第四章 残剑</span><span class="font-mono">1,860 字</span>
+            </div>
+            <p class="text-[14px] leading-[1.95] text-zinc-500">寅时末，紫竹林间的雾气还未散尽。叶飞独自站在石阶旁，手腕震得发麻，那柄锈迹斑斑的断剑在晨露里泛着冷铁的暗光。</p>
+            <p class="text-[14px] leading-[1.95] text-zinc-300/80 border-l border-[#E5A93C]/45 pl-4">“还有三十天，宗门大比一到，练气三层都过不去的外门杂役，只能滚下山去。”他咬紧牙关，反手又是一记横劈，竹叶簌簌震落，竹节表面裂开一道白生生的斜口。</p>
+            <p class="text-[14px] leading-[1.95] text-zinc-500">林外石径忽然响起脚步声，陈执事负手走来，目光落在那道浅浅的剑痕上，嘴角扯起一丝讥诮。</p>
+          </div>
+        </div>
+
+        <!-- 右侧剧本：导演案头精排 -->
+        <div class="col-span-7 bg-[#0F1117] px-14 py-10 overflow-y-auto">
+          <article class="max-w-[58ch] mx-auto space-y-6">
+            <div class="flex items-baseline justify-between border-b border-white/[0.07] pb-2.5">
+              <div class="flex items-center gap-2.5"><span class="font-mono text-xs text-[#E5A93C]">#01</span><h2 class="text-[15px] font-semibold tracking-tight text-zinc-100">玄天宗 紫竹林 · 日 · 外</h2></div>
+              <span class="font-mono text-[11px] text-zinc-500">预估 18s</span>
+            </div>
+
+            <p class="text-[15px] leading-[1.85] text-zinc-300">晨雾漫过深翠竹海。叶飞立足青苔石阶，右臂急振，手中断剑劈向粗壮紫竹，竹节应声裂开一道白口。</p>
+
+            <div class="space-y-4 pl-5 border-l border-white/[0.06]">
+              <p class="text-[15px] leading-[1.8]"><span class="font-semibold text-zinc-100">叶飞</span><span class="ml-2 text-xs text-zinc-500">内心 · 咬牙</span><span class="text-zinc-400">：</span><span class="text-zinc-200">一个月！只剩一个月，再破不开气海第三脉，连留在宗门扫地的资格都没了。</span></p>
+              <p class="text-[15px] leading-[1.8]"><span class="font-semibold text-zinc-100">陈执事</span><span class="ml-2 text-xs text-zinc-500">画外 · 冷笑</span><span class="text-zinc-400">：</span><span class="text-zinc-200">凭这块废铁，也想在月底大比劈开灵气？叶飞，省省力气吧。</span></p>
+            </div>
+
+            <div class="pt-4 flex items-baseline justify-between border-b border-white/[0.07] pb-2.5">
+              <div class="flex items-center gap-2.5"><span class="font-mono text-xs text-[#E5A93C]">#02</span><h2 class="text-[15px] font-semibold tracking-tight text-zinc-100">外院演武场 · 黄昏 · 外</h2></div>
+              <span class="font-mono text-[11px] text-zinc-500">预估 27s</span>
+            </div>
+
+            <p class="text-[15px] leading-[1.85] text-zinc-300">残阳将青石广场拉出长影。众弟子哄笑散去，叶飞独自拾起被踢落尘埃的剑鞘。</p>
+
+            <!-- 集末钩子 -->
+            <div class="border-l-2 border-[#E5A93C] bg-[#191C24]/70 rounded-r-lg px-4 py-3 space-y-1">
+              <div class="text-[11px] font-medium tracking-wider uppercase text-[#E5A93C]">集末钩子 · Cliffhanger</div>
+              <p class="text-sm leading-relaxed text-zinc-200">归鞘瞬间，断剑骤然低鸣震颤，剑脊锈纹剥落半寸，深处渗出一缕暗金色流光直映叶飞瞳孔。</p>
+            </div>
+          </article>
+        </div>
+
+        <div class="absolute bottom-4 right-6 px-3 py-1.5 rounded-full bg-[#191C24]/90 backdrop-blur border border-white/[0.08] flex items-center gap-2 text-[11px] text-zinc-300 shadow-lg">
+          <span class="size-1.5 rounded-full bg-emerald-400"></span>场次结构完整 · 对白节奏达标
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: 资产库（影棚级去边框大图画廊） ==================== -->
+    <section data-tab="assets" class="hidden flex-1 min-h-0 flex flex-col relative bg-[#0B0C0F]">
+      <div class="h-12 shrink-0 border-b border-white/[0.07] px-6 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <div class="flex items-center gap-1 bg-[#12141A] border border-white/[0.07] rounded-lg p-0.5 text-xs">
+            <button type="button" class="px-2.5 py-1 rounded-md bg-[#191C24] text-white font-medium">全部 13</button>
+            <button type="button" class="px-2.5 py-1 rounded-md text-zinc-400 hover:text-zinc-200">角色 4</button>
+            <button type="button" class="px-2.5 py-1 rounded-md text-zinc-400 hover:text-zinc-200">场景 5</button>
+            <button type="button" class="px-2.5 py-1 rounded-md text-zinc-400 hover:text-zinc-200">道具 4</button>
+          </div>
+          <button type="button" class="h-7 px-2.5 rounded-lg bg-[#12141A] border border-white/[0.07] hover:border-white/15 flex items-center gap-1.5 text-xs text-zinc-300"><i data-lucide="palette" class="size-3.5 text-[#E5A93C]"></i>画风：玄幻暗调电影感</button>
+        </div>
+        <div class="flex items-center gap-3">
+          <span class="text-xs text-zinc-400 font-mono tabular-nums">已出图 9/13 · 提示词就绪 12</span>
+          <button type="button" class="h-8 px-3 rounded-lg bg-[#191C24] border border-[#E5A93C]/40 hover:bg-[#E5A93C]/15 text-[#E5A93C] text-xs font-medium flex items-center gap-1.5 transition-colors"><i data-lucide="wand-sparkles" class="size-3.5"></i>一键出图 (4)</button>
+        </div>
+      </div>
+
+      <div class="flex-1 min-h-0 overflow-y-auto px-8 py-8 pb-28">
+        <div class="max-w-6xl mx-auto grid grid-cols-3 gap-6">
+
+          <!-- 样本 1：已出图（常规态） -->
+          <article class="group cursor-pointer space-y-2.5">
+            <div class="relative aspect-[4/3] rounded-xl overflow-hidden bg-[#12141A] ring-1 ring-white/[0.07] group-hover:ring-white/20 transition-all">
+              <div class="absolute inset-0 bg-[radial-gradient(circle_at_58%_30%,rgba(229,169,60,0.34),transparent_46%),radial-gradient(circle_at_24%_82%,rgba(56,112,176,0.28),transparent_55%),linear-gradient(180deg,#181B24_0%,#0B0D12_100%)]"></div>
+              <div class="absolute inset-x-[34%] top-[22%] bottom-0 rounded-t-full bg-gradient-to-b from-[#0E1118] via-[#131722] to-[#08090C] opacity-85 shadow-[0_-18px_36px_-10px_rgba(229,169,60,0.28)]"></div>
+              <div class="absolute inset-x-3 bottom-3 opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 flex items-center justify-center gap-1.5 rounded-lg bg-[#0B0C0F]/85 backdrop-blur-md border border-white/10 p-1.5">
+                <button type="button" class="px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/15 text-[11px] text-zinc-100 flex items-center gap-1"><i data-lucide="sparkles" class="size-3"></i>出图</button>
+                <button type="button" class="px-2.5 py-1 rounded-md hover:bg-white/10 text-[11px] text-zinc-300 flex items-center gap-1"><i data-lucide="refresh-cw" class="size-3"></i>换一版</button>
+                <button type="button" class="px-2.5 py-1 rounded-md hover:bg-white/10 text-[11px] text-zinc-300 flex items-center gap-1"><i data-lucide="terminal" class="size-3"></i>提示词</button>
+              </div>
+            </div>
+            <div class="flex items-center justify-between px-0.5">
+              <div><div class="text-sm font-medium text-zinc-100">叶飞</div><div class="text-[11px] text-zinc-500">角色 · CHR-001</div></div>
+              <span class="size-1.5 rounded-full bg-emerald-400" title="参考图已就绪"></span>
+            </div>
+          </article>
+
+          <!-- 样本 2：选中态（激活态） -->
+          <article class="group cursor-pointer space-y-2.5">
+            <div class="relative aspect-[4/3] rounded-xl overflow-hidden bg-[#12141A] ring-1 ring-[#E5A93C] shadow-[0_0_32px_-8px_rgba(229,169,60,0.38)] transition-all">
+              <div class="absolute inset-0 bg-[radial-gradient(ellipse_at_72%_18%,rgba(110,205,215,0.28),transparent_52%),radial-gradient(circle_at_28%_72%,rgba(229,169,60,0.18),transparent_55%),linear-gradient(155deg,#122029_0%,#0B1016_62%,#080A0E_100%)]"></div>
+              <div class="absolute inset-y-0 left-[22%] w-px bg-gradient-to-b from-teal-200/20 via-teal-200/5 to-transparent"></div>
+              <div class="absolute inset-y-0 left-[46%] w-0.5 bg-gradient-to-b from-cyan-100/25 via-cyan-100/5 to-transparent"></div>
+              <div class="absolute inset-y-0 right-[26%] w-px bg-gradient-to-b from-amber-200/20 via-transparent to-transparent"></div>
+              <div class="absolute inset-x-3 bottom-3 opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 flex items-center justify-center gap-1.5 rounded-lg bg-[#0B0C0F]/85 backdrop-blur-md border border-white/10 p-1.5">
+                <button type="button" class="px-2.5 py-1 rounded-md bg-[#E5A93C] text-[#0B0C0F] font-medium text-[11px] flex items-center gap-1"><i data-lucide="sparkles" class="size-3"></i>出图</button>
+                <button type="button" class="px-2.5 py-1 rounded-md hover:bg-white/10 text-[11px] text-zinc-200 flex items-center gap-1"><i data-lucide="refresh-cw" class="size-3"></i>换一版</button>
+                <button type="button" class="px-2.5 py-1 rounded-md hover:bg-white/10 text-[11px] text-zinc-200 flex items-center gap-1"><i data-lucide="terminal" class="size-3"></i>提示词</button>
+              </div>
+            </div>
+            <div class="flex items-center justify-between px-0.5">
+              <div><div class="text-sm font-medium text-[#E5A93C]">玄天宗 · 紫竹林</div><div class="text-[11px] text-zinc-400">场景 · SCN-002</div></div>
+              <span class="size-1.5 rounded-full bg-[#E5A93C]" title="当前选中"></span>
+            </div>
+          </article>
+
+          <!-- 样本 3：待出图（待生成态） -->
+          <article class="group cursor-pointer space-y-2.5">
+            <div class="relative aspect-[4/3] rounded-xl overflow-hidden bg-[#12141A] border border-dashed border-white/[0.12] group-hover:border-white/25 flex flex-col items-center justify-center gap-2.5 transition-all">
+              <div class="size-9 rounded-full bg-[#191C24] border border-white/[0.08] flex items-center justify-center text-zinc-400"><i data-lucide="image-plus" class="size-4"></i></div>
+              <button type="button" class="px-3 py-1 rounded-full bg-[#191C24] hover:bg-[#E5A93C] hover:text-[#0B0C0F] border border-white/10 text-xs text-zinc-200 font-medium transition-colors">AI 出图</button>
+              <div class="absolute inset-x-3 bottom-3 opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 flex items-center justify-center gap-1.5 rounded-lg bg-[#0B0C0F]/85 backdrop-blur-md border border-white/10 p-1.5">
+                <button type="button" class="px-2.5 py-1 rounded-md bg-[#E5A93C] text-[#0B0C0F] font-medium text-[11px] flex items-center gap-1"><i data-lucide="sparkles" class="size-3"></i>出图</button>
+                <button type="button" class="px-2.5 py-1 rounded-md hover:bg-white/10 text-[11px] text-zinc-300 flex items-center gap-1"><i data-lucide="upload" class="size-3"></i>上传</button>
+                <button type="button" class="px-2.5 py-1 rounded-md hover:bg-white/10 text-[11px] text-zinc-300 flex items-center gap-1"><i data-lucide="terminal" class="size-3"></i>提示词</button>
+              </div>
+            </div>
+            <div class="flex items-center justify-between px-0.5">
+              <div><div class="text-sm font-medium text-zinc-300">断剑 · 残锋</div><div class="text-[11px] text-zinc-500">道具 · PRP-004</div></div>
+              <span class="size-1.5 rounded-full bg-zinc-500" title="待出图"></span>
+            </div>
+          </article>
+
+          <!-- 下游按上方样本循环渲染 -->
+        </div>
+      </div>
+
+      <!-- 轻量悬浮上下文条（取代常驻 314px 右侧栏） -->
+      <div class="absolute bottom-5 left-1/2 -translate-x-1/2 w-[min(920px,92%)] rounded-2xl bg-[#191C24]/95 backdrop-blur-xl border border-white/[0.08] px-5 py-3 flex items-center justify-between gap-6 shadow-2xl">
+        <div class="min-w-0 flex-1 space-y-0.5">
+          <div class="flex items-center gap-2 text-xs">
+            <span class="font-mono text-[#E5A93C]">SCN-002</span><span class="font-medium text-zinc-100">玄天宗 · 紫竹林</span><span class="text-zinc-500">· 引用：第 01 / 04 章</span>
+          </div>
+          <p class="text-[11px] font-mono text-zinc-400 truncate">Wide cinematic shot, misty purple bamboo grove at dawn, volumetric teal rim light, damp stone stairs, 35mm anamorphic.</p>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" class="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/10 text-[11px] text-zinc-200 flex items-center gap-1"><i data-lucide="copy" class="size-3"></i>复制提示词</button>
+          <button type="button" class="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/10 text-[11px] text-zinc-200 flex items-center gap-1"><i data-lucide="upload" class="size-3"></i>替换</button>
+          <button type="button" class="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/10 text-[11px] text-zinc-200">完整档案</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: 视听分镜（16:9 大视觉画幅 + 紧凑轨信息 + 一体化暗黑时间轴） ==================== -->
+    <section data-tab="storyboard" class="hidden flex-1 min-h-0 flex flex-col bg-[#0B0C0F]">
+      <div class="h-11 shrink-0 border-b border-white/[0.07] px-6 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3 text-xs">
+          <span class="font-semibold text-zinc-100">第 1 段 · 紫竹试剑</span>
+          <span class="font-mono text-[11px] text-zinc-400">15s · 5 镜</span>
+          <span class="flex items-center gap-1.5 text-[11px] text-emerald-400"><span class="size-1.5 rounded-full bg-emerald-400"></span>提示词已编译</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" class="h-7 px-2.5 rounded-lg bg-[#12141A] border border-white/[0.07] text-[11px] text-zinc-300 flex items-center gap-1.5">Seedance 2.0 <i data-lucide="chevron-down" class="size-3 text-zinc-500"></i></button>
+          <button type="button" class="h-7 px-2.5 rounded-lg bg-[#12141A] border border-white/[0.07] font-mono text-[11px] text-zinc-300">16:9 · 1080p</button>
+          <button type="button" class="h-7 px-2.5 rounded-lg bg-[#191C24] border border-white/[0.07] hover:border-white/15 text-[11px] text-zinc-200 flex items-center gap-1"><i data-lucide="refresh-cw" class="size-3"></i>重新分镜</button>
+          <button type="button" class="h-7 px-2.5 rounded-lg bg-[#191C24] border border-white/[0.07] hover:border-white/15 text-[11px] text-zinc-200 flex items-center gap-1"><i data-lucide="download" class="size-3"></i>导出剪映</button>
+        </div>
+      </div>
+
+      <!-- 主区：16:9 大视觉分镜画幅（占主区 >55%） + 紧凑运镜/台词/音轨信息 -->
+      <div class="flex-1 min-h-0 grid grid-cols-[minmax(0,1.6fr)_380px]">
+        <div class="min-h-0 flex flex-col justify-between p-4 gap-3 overflow-y-auto">
+          <div class="relative aspect-video w-full max-w-[848px] max-h-[477px] mx-auto rounded-xl overflow-hidden bg-[#12141A] border border-white/[0.08] shadow-[0_24px_60px_-12px_rgba(0,0,0,0.85)]">
+            <div class="absolute inset-0 bg-[radial-gradient(ellipse_at_62%_28%,rgba(229,169,60,0.28),transparent_48%),radial-gradient(circle_at_24%_70%,rgba(65,145,175,0.25),transparent_55%),linear-gradient(160deg,#161B26_0%,#0B0D12_72%,#07080B_100%)]"></div>
+            <div class="absolute inset-y-8 left-[36%] w-0.5 rotate-[18deg] bg-gradient-to-b from-transparent via-[#E5A93C]/50 to-transparent blur-[1px]"></div>
+            <div class="absolute top-3.5 left-4 px-2.5 py-1 rounded-md bg-[#0B0C0F]/75 backdrop-blur border border-white/10 text-[11px] font-mono text-zinc-200">段 1 / 镜 1 · 全景 · 缓推</div>
+            <div class="absolute top-3.5 right-4 px-2.5 py-1 rounded-md bg-[#0B0C0F]/75 backdrop-blur border border-white/10 text-[11px] font-mono text-[#E5A93C]">00:00 — 00:03 · 3.0s</div>
+            <button type="button" aria-label="预览片段" class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 size-12 rounded-full bg-[#0B0C0F]/70 hover:bg-[#E5A93C] hover:text-[#0B0C0F] border border-white/20 text-white backdrop-blur-md flex items-center justify-center transition-all"><i data-lucide="play" class="size-5 ml-0.5"></i></button>
+            <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#0B0C0F]/95 via-[#0B0C0F]/60 to-transparent px-5 pt-8 pb-3.5 flex items-end justify-between gap-4">
+              <p class="text-sm text-zinc-100 leading-snug">叶飞侧身挥断剑劈向紫竹，晨雾随剑气四散，竹节裂开一道白口。</p>
+              <span class="shrink-0 text-[11px] font-mono text-zinc-400">24 fps · 16:9</span>
+            </div>
+          </div>
+
+          <!-- 精简双镜头样本切换条（非小邮票列表） -->
+          <div class="grid grid-cols-2 gap-3 max-w-[848px] mx-auto w-full">
+            <button type="button" class="flex items-center gap-3 p-2 rounded-xl bg-[#191C24] border border-[#E5A93C]/60 text-left">
+              <div class="w-28 aspect-video rounded-lg shrink-0 bg-[radial-gradient(circle_at_60%_30%,rgba(229,169,60,0.35),transparent_55%),linear-gradient(145deg,#1A202C,#0B0C0F)] border border-white/10"></div>
+              <div class="min-w-0 space-y-1">
+                <div class="flex items-center gap-2 text-[11px] font-mono"><span class="text-[#E5A93C] font-semibold">镜 1</span><span class="text-zinc-400">全景 · 缓推 · 3s</span></div>
+                <p class="text-xs text-zinc-200 line-clamp-1">叶飞挥断剑劈竹，晨雾翻涌。</p>
+              </div>
+            </button>
+            <button type="button" class="flex items-center gap-3 p-2 rounded-xl bg-[#12141A] border border-white/[0.07] hover:border-white/15 text-left transition-colors">
+              <div class="w-28 aspect-video rounded-lg shrink-0 bg-[radial-gradient(circle_at_35%_40%,rgba(80,175,195,0.28),transparent_55%),linear-gradient(145deg,#131922,#0B0C0F)] border border-white/10"></div>
+              <div class="min-w-0 space-y-1">
+                <div class="flex items-center gap-2 text-[11px] font-mono"><span class="text-zinc-200 font-semibold">镜 2</span><span class="text-zinc-500">特写 · 急拉 · 2.5s</span></div>
+                <p class="text-xs text-zinc-400 line-clamp-1">断剑锈纹微颤，镜头骤收至瞳孔。</p>
+              </div>
+            </button>
+            <!-- 下游按上方样本循环渲染 -->
+          </div>
+        </div>
+
+        <!-- 右侧紧凑运镜/台词/音轨与提示词面板 -->
+        <aside class="bg-[#12141A] border-l border-white/[0.07] p-4 flex flex-col gap-3.5 overflow-y-auto">
+          <div class="grid grid-cols-3 gap-2">
+            <div class="rounded-lg bg-[#191C24] border border-white/[0.06] px-2.5 py-2"><div class="text-[10px] text-zinc-500">景别</div><div class="text-xs font-medium text-zinc-100 mt-0.5">全景</div></div>
+            <div class="rounded-lg bg-[#191C24] border border-white/[0.06] px-2.5 py-2"><div class="text-[10px] text-zinc-500">运镜</div><div class="text-xs font-medium text-zinc-100 mt-0.5">缓推</div></div>
+            <div class="rounded-lg bg-[#191C24] border border-white/[0.06] px-2.5 py-2"><div class="text-[10px] text-zinc-500">时长</div><div class="text-xs font-mono font-medium text-[#E5A93C] mt-0.5">3.0s</div></div>
+          </div>
+
+          <div class="space-y-2">
+            <div class="text-[11px] font-medium text-zinc-400">画面调度与对白</div>
+            <p class="text-xs leading-relaxed text-zinc-300">叶飞于石阶中央侧身挥剑，剑风扫起地面落叶与晨雾，竹节崩裂瞬间转入人物压抑微表情。</p>
+            <div class="border-l-2 border-[#E5A93C] bg-[#191C24] rounded-r-lg px-3 py-2 text-xs leading-relaxed text-zinc-200"><span class="text-zinc-400">叶飞（心声）：</span>一个月！只剩一个月！</div>
+          </div>
+
+          <div class="space-y-1.5 border-t border-white/[0.06] pt-3">
+            <div class="text-[11px] font-medium text-zinc-400">声景与配乐轨</div>
+            <div class="flex items-center gap-2 text-xs text-zinc-300"><i data-lucide="volume-2" class="size-3.5 text-zinc-500 shrink-0"></i><span>声景：晨风掠竹林、竹节脆裂、剑鸣余振</span></div>
+            <div class="flex items-center gap-2 text-xs text-zinc-300"><i data-lucide="music" class="size-3.5 text-zinc-500 shrink-0"></i><span>配乐：低频大提琴铺底，节拍渐紧</span></div>
+          </div>
+
+          <div class="space-y-2 border-t border-white/[0.06] pt-3">
+            <div class="text-[11px] font-medium text-zinc-400">绑定参考资产</div>
+            <div class="flex flex-wrap gap-1.5 text-[11px]">
+              <span class="px-2 py-1 rounded-md bg-[#191C24] border border-white/[0.07] text-zinc-200 font-mono">Image 1 · 叶飞</span>
+              <span class="px-2 py-1 rounded-md bg-[#191C24] border border-white/[0.07] text-zinc-200 font-mono">Image 2 · 紫竹林</span>
+            </div>
+          </div>
+
+          <div class="space-y-2 border-t border-white/[0.06] pt-3 mt-auto">
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="font-medium text-zinc-400">Seedance 视频提示词</span>
+              <button type="button" class="text-zinc-400 hover:text-zinc-100 flex items-center gap-1"><i data-lucide="copy" class="size-3"></i>复制</button>
+            </div>
+            <div class="rounded-lg bg-[#0B0C0F] border border-white/[0.06] p-2.5 font-mono text-[11px] leading-relaxed text-zinc-400">@Image1 swings rusted broken sword in @Image2 misty bamboo grove, slow dolly in, morning volumetric light, 16:9 cinematic.</div>
+            <button type="button" class="w-full h-8 rounded-lg bg-[#E5A93C] hover:bg-[#EEB952] text-[#0B0C0F] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"><i data-lucide="clapperboard" class="size-3.5"></i>生成本段视频 (15s)</button>
+          </div>
+        </aside>
+      </div>
+
+      <!-- 底部一体化暗黑胶片时间轴（3 切片样本） -->
+      <div class="shrink-0 bg-[#0D0F14] border-t border-white/[0.07] px-5 py-2.5 space-y-2">
+        <div class="flex items-center justify-between text-[11px] font-mono text-zinc-500">
+          <div class="flex items-center gap-3"><span class="font-sans font-medium text-zinc-300">胶片时间轴</span><span>3 段 · 总计 45s</span></div>
+          <div class="flex items-center gap-8"><span>00:00</span><span>00:15</span><span>00:30</span><span>00:45</span></div>
+        </div>
+        <div class="flex gap-2.5 overflow-x-auto pb-0.5">
+          <!-- 时间轴切片 1：激活态 / 已出片 -->
+          <button type="button" class="w-56 shrink-0 rounded-lg bg-[#191C24] ring-1 ring-[#E5A93C] p-1.5 text-left space-y-1.5">
+            <div class="h-10 rounded bg-[radial-gradient(circle_at_60%_40%,rgba(229,169,60,0.32),transparent_55%),linear-gradient(90deg,#1B2230,#0E1117)] border border-white/10 relative overflow-hidden"><div class="absolute inset-x-0 bottom-0 h-2 bg-emerald-400/15 border-t border-emerald-400/30"></div></div>
+            <div class="flex items-center justify-between px-0.5 text-[11px]"><span class="font-medium text-zinc-100">段 1 · 15s <span class="text-zinc-500 font-mono">5镜</span></span><span class="flex items-center gap-1 text-emerald-400"><span class="size-1.5 rounded-full bg-emerald-400"></span>已出片</span></div>
+          </button>
+          <!-- 时间轴切片 2：常规态 / 待重编 -->
+          <button type="button" class="w-56 shrink-0 rounded-lg bg-[#12141A] border border-white/[0.07] hover:border-white/20 p-1.5 text-left space-y-1.5 transition-colors">
+            <div class="h-10 rounded bg-[radial-gradient(circle_at_35%_50%,rgba(90,150,200,0.22),transparent_55%),linear-gradient(90deg,#161B24,#0D0F14)] border border-white/[0.06]"></div>
+            <div class="flex items-center justify-between px-0.5 text-[11px]"><span class="font-medium text-zinc-300">段 2 · 15s <span class="text-zinc-500 font-mono">4镜</span></span><span class="flex items-center gap-1 text-[#E5A93C]"><span class="size-1.5 rounded-full bg-[#E5A93C]"></span>待重编</span></div>
+          </button>
+          <!-- 时间轴切片 3：待生成态 -->
+          <button type="button" class="w-56 shrink-0 rounded-lg bg-[#12141A]/60 border border-dashed border-white/[0.1] hover:border-white/20 p-1.5 text-left space-y-1.5 transition-colors">
+            <div class="h-10 rounded bg-[#0B0C0F]/80 flex items-center justify-center text-[10px] font-mono text-zinc-600">16:9 · 待出片</div>
+            <div class="flex items-center justify-between px-0.5 text-[11px]"><span class="font-medium text-zinc-400">段 3 · 15s <span class="text-zinc-600 font-mono">4镜</span></span><span class="flex items-center gap-1 text-zinc-500"><span class="size-1.5 rounded-full bg-zinc-500"></span>待出片</span></div>
+          </button>
+          <!-- 下游按上方样本循环渲染 -->
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    lucide.createIcons();
+    const tabs = document.querySelectorAll('[data-tab]');
+    const btns = document.querySelectorAll('[data-tab-btn]');
+    btns.forEach(btn => btn.addEventListener('click', () => {
+      const target = btn.dataset.tabBtn;
+      tabs.forEach(s => s.classList.toggle('hidden', s.dataset.tab !== target));
+      btns.forEach(b => b.dataset.active = String(b === btn));
+    }));
+  </script>
+</body>
+</html>

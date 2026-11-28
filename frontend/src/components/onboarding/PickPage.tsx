@@ -1,8 +1,8 @@
 import * as React from "react"
-import { Check, Clapperboard, Plus, RefreshCw, Trash2, X } from "lucide-react"
+import { ArrowRight, Clapperboard, History, Plus, RefreshCw, Search, Trash2, X } from "lucide-react"
 import { toast } from "sonner"
 
-import { api } from "@/api/client"
+import { api } from "@/api/actions"
 import { describeRequestError } from "@/api/http"
 import { StageAlertStack } from "@/components/common/StageAlertStack"
 import { StageEmpty } from "@/components/common/StageEmpty"
@@ -20,6 +20,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
+import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
@@ -29,6 +30,7 @@ import {
   mergeChapterCounts,
   targetsOfDramas,
 } from "@/lib/chapterCounts"
+import { readLastNovelState } from "@/lib/novelUiStateStorage"
 import { cn } from "@/lib/utils"
 import type { DramaInfo } from "@/types"
 
@@ -58,16 +60,14 @@ interface PickStatus {
 
 /** 三态判定：未开始 / 进行中 / 需要处理。数据口径沿用后端的 workspace_status。 */
 function statusOf(drama: DramaInfo): PickStatus {
-  if (drama.is_running) return { label: "进行中", variant: "info" }
   const workspace = drama.workspace_status
   if (workspace?.status === "failed") return { label: "需要处理", variant: "destructive" }
 
+  // 一章一条直出后不再有「已初始化章」的中间态：还剩导入（initializing）与
+  // 写剧本（script_draft）两个进行中信号，其余一律按「未开始」展示。
   const pendingWork =
     workspace?.status === "initializing" ||
-    workspace?.status === "episode_plan_draft" ||
-    workspace?.status === "episode_plan_locked" ||
-    workspace?.status === "script_draft" ||
-    (workspace?.initialized_episodes?.length ?? 0) > 0
+    workspace?.status === "script_draft"
 
   if (pendingWork) return { label: "进行中", variant: "info" }
   return { label: "未开始", variant: "muted" }
@@ -85,53 +85,9 @@ const STATUS_TONE: Record<PickStatusVariant, { dot: string; text: string }> = {
   muted: { dot: "bg-muted-foreground/60", text: "text-muted-foreground" },
 }
 
-/** 封面 5 套柔和渐变：只用语义色，不引图片资源；书名哈希取模，保证同一本书颜色稳定。 */
-const COVER_THEMES = [
-  "from-primary to-primary/70",
-  "from-info-strong to-info/75",
-  "from-success-strong to-success/75",
-  "from-accent-foreground to-accent/75",
-  "from-destructive-strong to-destructive/75",
-] as const
-
-function coverThemeOf(name: string): string {
-  let hash = 0
-  for (let index = 0; index < name.length; index += 1) {
-    hash = (hash * 31 + name.charCodeAt(index)) % 1000003
-  }
-  return COVER_THEMES[hash % COVER_THEMES.length]
-}
-
 /**
- * 列表顶部的次级新建入口：虚线卡，不是实心主按钮。
- * 只在有剧目时出现，空态仍由 `StageEmpty` 的大按钮负责，两种状态不会同时出现。
+ * 列表顶部的次级新建入口已下线：右上角「新增剧目」是唯一入口，列表里不再重复一遍。
  */
-function ImportDropCard({ onImport }: { onImport: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onImport}
-      className={cn(
-        "group flex w-full items-center gap-3 rounded-xl border-2 border-dashed border-border p-3 text-left",
-        "transition-colors duration-150",
-        "hover:border-primary/60 hover:bg-primary/5",
-        "focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-2"
-      )}
-    >
-      <span className="bg-primary/10 text-primary flex size-9 shrink-0 items-center justify-center rounded-md transition-colors group-hover:bg-primary/15">
-        <Plus aria-hidden="true" />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-ui-body text-foreground font-semibold transition-colors group-hover:text-primary">
-          新增剧目
-        </span>
-        <span className="text-ui-label text-muted-foreground">
-          先建一本剧，进去再传章节
-        </span>
-      </span>
-    </button>
-  )
-}
 
 /* ============================ 章节数（C-PICK-DATA@1） ============================ */
 
@@ -175,13 +131,20 @@ function namesLabelOf(dramas: DramaInfo[]): string {
   return dramas.length > 5 ? `${joined} 等 ${dramas.length} 个` : joined
 }
 
+/** 上次现场 → 卡面微标签的阶段名（与工作台三 Tab 同口径） */
+function lastStageLabel(tab: string | null | undefined): string {
+  if (tab === "storyboard") return "分镜"
+  if (tab === "assets") return "资产"
+  return "剧本"
+}
+
 /* ================================== 页面 ================================== */
 
 /**
  * ① 剧目选择 —— 全产品唯一入口。
  *
  * 一张卡就是一个动作（整卡可点，卡右上角另有独立勾选框做多选）；
- * 卡内只有两行：书名 + 章/集，状态用「圆点 + 同色文字」而不是彩色徽标。
+ * 卡内只有两行：书名 + 章数，状态用「圆点 + 同色文字」而不是彩色徽标。
  * 网格用最小卡宽自动填充，窗口变窄时横向滚动，不退回单列。
  */
 export function PickPage({
@@ -198,10 +161,14 @@ export function PickPage({
 
   const [selected, setSelected] = React.useState<string[]>([])
   const [statusFilter, setStatusFilter] = React.useState<"all" | PickStatusVariant>("all")
+  const [query, setQuery] = React.useState("")
   const [confirmOpen, setConfirmOpen] = React.useState(false)
   const [deleting, setDeleting] = React.useState(false)
   const [undo, setUndo] = React.useState<UndoBatch | null>(null)
   const [restoring, setRestoring] = React.useState(false)
+
+  // 剧目多到需要筛选时（>=4）才给搜索框，少剧目时不占一行右缘
+  const searchEnabled = dramas.length >= 4
 
   const statusCounts = React.useMemo(() => {
     const counts = { info: 0, muted: 0, destructive: 0 }
@@ -211,10 +178,37 @@ export function PickPage({
     return counts
   }, [dramas])
 
+  /** 每个剧目最后一次有效的工作台现场：只用于卡面「上次：第 X 章 · 阶段」微标签 */
+  const lastStates = React.useMemo(() => {
+    const map = new Map<string, ReturnType<typeof readLastNovelState>>()
+    for (const drama of dramas) {
+      if (!drama.id) continue
+      map.set(drama.id, readLastNovelState(drama.id))
+    }
+    return map
+  }, [dramas])
+
+  const continueDrama = React.useMemo(() => {
+    const active = dramas.find((drama) => drama.path.toLowerCase() === activeDramaPath.toLowerCase())
+    if (active) return active
+    return dramas.find((drama) => drama.id && lastStates.get(drama.id)?.chapter) ?? null
+  }, [activeDramaPath, dramas, lastStates])
+  const continueState = continueDrama?.id ? lastStates.get(continueDrama.id) : null
+
   const displayedDramas = React.useMemo(() => {
-    if (statusFilter === "all") return dramas
-    return dramas.filter((drama) => statusOf(drama).variant === statusFilter)
-  }, [dramas, statusFilter])
+    const byStatus =
+      statusFilter === "all"
+        ? dramas
+        : dramas.filter((drama) => statusOf(drama).variant === statusFilter)
+    const keyword = query.trim().toLowerCase()
+    if (!keyword) return byStatus
+    // 只按书名/路径过滤：zustand 外的后端字段不做猜测性匹配
+    return byStatus.filter(
+      (drama) =>
+        (drama.name || "").toLowerCase().includes(keyword) ||
+        drama.path.toLowerCase().includes(keyword),
+    )
+  }, [dramas, statusFilter, query])
 
   const selectedDramas = React.useMemo(
     () => dramas.filter((drama) => selected.includes(drama.path)),
@@ -321,15 +315,20 @@ export function PickPage({
   }, [onAfterDelete, restoring, undo])
 
   return (
-    <div className="scroll-region flex min-h-0 flex-1 flex-col gap-4">
-      <div className="flex shrink-0 items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 flex flex-col gap-1">
-          <h1 className="sr-only">我的剧目</h1>
+    <div className="scroll-region flex min-h-0 flex-1 flex-col">
+      <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-5">
+        <div className="flex shrink-0 items-start justify-between gap-3">
+          <div className="min-w-0 flex-1 flex flex-col gap-1">
+            <h1 className="text-ui-display font-semibold tracking-tight text-foreground">我的剧目</h1>
           <p className="text-ui-body text-muted-foreground">
             {dramas.length > 0 ? "点一本接着往下做，做到哪一步都记着。" : "先建一本剧，进去再传章节。"}
           </p>
         </div>
-        <Button variant="outline" onClick={onImport} className="shrink-0">
+        <Button
+          variant="default"
+          onClick={onImport}
+          className="h-10 shrink-0 rounded-lg bg-cta px-4 text-ui-label font-semibold text-cta-foreground hover:bg-cta-hover"
+        >
           <Plus aria-hidden="true" />
           新增剧目
         </Button>
@@ -355,7 +354,7 @@ export function PickPage({
       ) : null}
 
       {undo ? (
-        <div className="bg-card flex shrink-0 flex-wrap items-center gap-2 rounded-xl border px-3 py-2">
+        <div className="bg-card surface-inset flex shrink-0 flex-wrap items-center gap-2 rounded-xl border px-3 py-2">
           <span className="text-ui-label flex-1 text-muted-foreground" role="status">
             已删除 {undo.count} 个剧目
           </span>
@@ -374,8 +373,34 @@ export function PickPage({
         </div>
       ) : null}
 
+      {!loading && continueDrama && statusFilter === "all" && !query.trim() ? (
+        <button
+          type="button"
+          onClick={() => onPick(continueDrama)}
+          className="from-primary/12 to-card group flex w-full items-center gap-4 rounded-xl border border-primary/25 bg-gradient-to-r p-4 text-left transition-colors hover:border-primary/50"
+        >
+          <div className="bg-stage border-stage-border flex size-14 shrink-0 items-center justify-center rounded-lg border">
+            <Clapperboard className="text-stage-foreground size-6" />
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="text-ui-micro font-medium text-primary">最近正在制作</span>
+            <span className="text-ui-title truncate font-semibold">{continueDrama.name || "未命名剧目"}</span>
+            <span className="text-ui-label truncate text-muted-foreground">
+              {continueState?.chapter
+                ? `第 ${continueState.chapter} 章 · ${lastStageLabel(continueState.tab)}`
+                : "从上次离开的地方继续"}
+              {continueDrama.style ? ` · ${continueDrama.style}` : ""}
+            </span>
+          </div>
+          <span className="text-ui-label inline-flex shrink-0 items-center gap-1.5 font-medium text-primary">
+            继续制作
+            <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+          </span>
+        </button>
+      ) : null}
+
       {loading ? (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-3" aria-busy="true">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-4" aria-busy="true">
           {[0, 1, 2, 3, 4, 5].map((item) => (
             <Card key={item} className="flex-row items-center gap-3 p-3">
               <Skeleton className="h-14 w-10 shrink-0 rounded-md" />
@@ -396,38 +421,68 @@ export function PickPage({
         />
       ) : (
         <div className="flex flex-col gap-3">
-          <ImportDropCard onImport={onImport} />
-
-          {/* 状态筛选页签 */}
+          {/* 状态筛选页签 + 剧目多时的轻量搜索（按书名/路径） */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <Tabs
               value={statusFilter}
               onValueChange={(val) => setStatusFilter(val as any)}
             >
               <TabsList className="h-8">
-                <TabsTrigger value="all" className="text-ui-label px-2.5 py-1">
+                <TabsTrigger
+                  value="all"
+                  className="text-ui-label px-2.5 py-1 dark:data-[state=active]:bg-secondary"
+                >
                   全部 ({dramas.length})
                 </TabsTrigger>
-                <TabsTrigger value="info" className="text-ui-label px-2.5 py-1">
+                <TabsTrigger
+                  value="info"
+                  className="text-ui-label px-2.5 py-1 dark:data-[state=active]:bg-secondary"
+                >
                   进行中 ({statusCounts.info})
                 </TabsTrigger>
-                <TabsTrigger value="muted" className="text-ui-label px-2.5 py-1">
+                <TabsTrigger
+                  value="muted"
+                  className="text-ui-label px-2.5 py-1 dark:data-[state=active]:bg-secondary"
+                >
                   未开始 ({statusCounts.muted})
                 </TabsTrigger>
                 {statusCounts.destructive > 0 ? (
                   <TabsTrigger
                     value="destructive"
-                    className="text-ui-label px-2.5 py-1 text-destructive"
+                    className="text-ui-label px-2.5 py-1 text-destructive dark:data-[state=active]:bg-secondary"
                   >
                     需要处理 ({statusCounts.destructive})
                   </TabsTrigger>
                 ) : null}
               </TabsList>
             </Tabs>
+
+            {searchEnabled ? (
+              <div className="relative w-52">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  aria-label="搜索剧目"
+                  placeholder="搜索书名或路径…"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  className="h-8 border-input bg-card pr-8 pl-8 text-ui-label"
+                />
+                {query ? (
+                  <button
+                    type="button"
+                    aria-label="清空剧目搜索"
+                    onClick={() => setQuery("")}
+                    className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           {selected.length > 0 ? (
-            <div className="bg-card flex shrink-0 flex-wrap items-center gap-2 rounded-xl border px-3 py-2">
+            <div className="bg-card surface-inset flex shrink-0 flex-wrap items-center gap-2 rounded-xl border px-3 py-2">
               <span className="text-ui-label font-medium tabular-nums">已选 {selected.length} 个</span>
               <Button variant="ghost" size="sm" onClick={toggleSelectAll}>
                 {allSelected ? "取消全选" : "全选"}
@@ -444,25 +499,38 @@ export function PickPage({
 
           {displayedDramas.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border/80 bg-muted/20 p-8 text-center flex flex-col items-center justify-center gap-2">
-              <p className="text-ui-body text-muted-foreground font-medium">当前筛选下没有剧目</p>
-              <Button variant="outline" size="sm" onClick={() => setStatusFilter("all")}>
+              <p className="text-ui-body text-muted-foreground font-medium">
+                {query.trim() ? "没有匹配的剧目" : "当前筛选下没有剧目"}
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setStatusFilter("all")
+                  setQuery("")
+                }}
+              >
                 查看全部剧目
               </Button>
             </div>
           ) : (
-            <ul className="grid grid-cols-[repeat(auto-fill,minmax(360px,1fr))] gap-3">
+            <ul className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-4">
               {displayedDramas.map((drama) => {
               const status = statusOf(drama)
               const tone = STATUS_TONE[status.variant]
               const name = drama.name || "未命名剧目"
-              const episodes = drama.episodes_count ?? 0
-              const episodesLabel = episodes > 0 ? `${episodes} 集` : "尚未分集"
+              const chapterCount = drama.chapter_count ?? 0
+              const chapterCountLabel = chapterCount > 0 ? `${chapterCount} 章` : "尚未分章"
               const chapters = chapterCounts.get(chapterKeyOf(drama.path))
               const chaptersLabel =
                 chapters === undefined || chapters === null ? "章节待识别" : `${chapters} 章`
               const initial = name.slice(0, 1)
               const isActive = drama.path.toLowerCase() === activeDramaPath.toLowerCase()
               const isSelected = selected.includes(drama.path)
+              const lastState = lastStates.get(drama.id)
+              const lastHint = lastState?.chapter
+                ? `上次：第 ${lastState.chapter} 章 · ${lastStageLabel(lastState.tab)}`
+                : null
 
               return (
                 <li key={drama.id} className="min-w-0">
@@ -471,32 +539,29 @@ export function PickPage({
                       type="button"
                       onClick={() => onPick(drama)}
                       className="block h-full w-full rounded-xl text-left focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
-                      aria-label={`打开剧目 ${name}，${chaptersLabel}，${episodesLabel}，${status.label}`}
+                      aria-label={`打开剧目 ${name}，${chaptersLabel}，${chapterCountLabel}，${status.label}`}
                     >
                       <Card
                         className={cn(
-                          "h-full flex-row items-center gap-3 p-3 transition-all duration-150",
-                          "group-hover:-translate-y-0.5 group-hover:border-primary/40 group-hover:shadow-md",
+                          "h-full flex-row items-center gap-3 rounded-xl border border-border bg-card p-4 surface-inset transition-colors duration-150 hover:border-border-strong hover:bg-card-elevated",
                           isActive && "ring-1 ring-primary/60"
                         )}
                       >
                         <div
                           className={cn(
-                            "bg-gradient-to-br flex h-14 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md",
-                            coverThemeOf(name)
+                            "bg-stage border-stage-border flex h-20 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border",
+                            isActive && "ring-primary/60 ring-2 ring-offset-2 ring-offset-card",
                           )}
                         >
-                          <span
-                            className="text-ui-title font-semibold"
-                            style={{ color: "var(--primary-foreground)" }}
-                          >
-                            {initial}
-                          </span>
+                          <div className="from-primary/20 to-primary/5 flex size-full flex-col items-center justify-center gap-2 bg-gradient-to-br">
+                            <span className="text-ui-title font-semibold text-stage-foreground">{initial}</span>
+                            <span className="text-ui-micro text-body-ink">{lastStageLabel(lastState?.tab)}</span>
+                          </div>
                         </div>
 
                         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                           <TooltipHint hint={name}>
-                            <span className="text-ui-body min-w-0 truncate font-semibold">
+                            <span className="text-ui-heading min-w-0 truncate font-semibold text-foreground">
                               {name}
                             </span>
                           </TooltipHint>
@@ -504,19 +569,45 @@ export function PickPage({
                             <span className="text-ui-label shrink-0 tabular-nums text-muted-foreground">
                               {chaptersLabel}
                             </span>
-                            <span aria-hidden className="bg-border size-1 shrink-0 rounded-full" />
-                            <span className="text-ui-label shrink-0 tabular-nums text-muted-foreground">
-                              {episodesLabel}
-                            </span>
+                            {/* 只有两个口径确实不同才都显示：plan 里的章数（chapter_count）与
+                                实际解析出的章数（chapters）常常相同，同值时并列会读成「1453 章 · 1453 章」 */}
+                            {chapterCountLabel !== chaptersLabel ? (
+                              <>
+                                <span aria-hidden className="bg-border size-1 shrink-0 rounded-full" />
+                                <span className="text-ui-label shrink-0 tabular-nums text-muted-foreground">
+                                  {chapterCountLabel}
+                                </span>
+                              </>
+                            ) : null}
+                            {/* 上次现场：只做续接提示，不喧宾夺主——低调灰胶囊 + 截断保护 */}
+                            {lastHint ? (
+                              <span
+                                className="text-ui-label ml-auto inline-flex max-w-[150px] shrink-0 items-center gap-1 truncate rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 tabular-nums text-muted-foreground"
+                                aria-label={lastHint}
+                              >
+                                <History className="size-2.5 shrink-0" aria-hidden="true" />
+                                <span className="truncate">{lastHint}</span>
+                              </span>
+                            ) : null}
                             <span
                               className={cn(
-                                "text-ui-label ml-auto inline-flex shrink-0 items-center gap-1.5 font-medium",
-                                tone.text,
+                                "text-ui-label inline-flex shrink-0 items-center gap-1.5 font-medium text-muted-foreground",
+                                lastHint ? null : "ml-auto",
                               )}
                             >
                               <span className={cn("size-2 shrink-0 rounded-full", tone.dot)} aria-hidden="true" />
                               {status.label}
                             </span>
+                          </span>
+                          <span className="flex flex-wrap items-center gap-1.5 text-ui-label text-muted-foreground">
+                            <span className="bg-muted/50 rounded px-1.5 py-0.5">资产 {drama.assets_count ?? 0} 项</span>
+                            {drama.style ? (
+                              <span className="max-w-32 truncate rounded bg-muted/50 px-1.5 py-0.5" title={drama.style}>
+                                {drama.style}
+                              </span>
+                            ) : (
+                              <span className="rounded bg-muted/50 px-1.5 py-0.5">画风未锁定</span>
+                            )}
                           </span>
                         </div>
                       </Card>
@@ -545,7 +636,8 @@ export function PickPage({
           </ul>
         )}
       </div>
-    )}
+      )}
+      </div>
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent>

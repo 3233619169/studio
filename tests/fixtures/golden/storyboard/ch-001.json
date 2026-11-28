@@ -1,0 +1,22 @@
+{
+  "episode": 1,
+  "segments": [
+    {
+      "segment_id": 1,
+      "duration_sec": 15,
+      "subjects": [
+        {"slot": 1, "code": "CHR-001", "name": "叶飞"},
+        {"slot": 2, "code": "CHR-002", "name": "张超"},
+        {"slot": 3, "code": "CHR-003", "name": "两名灰衣弟子"},
+        {"slot": 4, "code": "SCN-001", "name": "紫竹林 · 破晓 · 外"},
+        {"slot": 5, "code": "SCN-002", "name": "紫竹林空地 · 破晓 · 外"},
+        {"slot": 6, "code": "PRP-001", "name": "长剑"}
+      ],
+      "shots": [
+        {"no": 1, "segment": 1, "dur_sec": 5, "size": "中景", "move": "固定", "action_cn": "测试镜一", "action_en": "test shot one"},
+        {"no": 2, "segment": 1, "dur_sec": 5, "size": "近景", "move": "固定", "action_cn": "测试镜二", "action_en": "test shot two"},
+        {"no": 3, "segment": 1, "dur_sec": 5, "size": "特写", "move": "固定", "action_cn": "测试镜三", "action_en": "test shot three"}
+      ]
+    }
+  ]
+}

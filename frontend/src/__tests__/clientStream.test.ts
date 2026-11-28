@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { api, consumeSseStream, type LLMRequestOptions } from "@/api/client"
+import { api } from "@/api/actions"
+import { ATTACHABLE_STAGES } from "@/hooks/useActiveJobAttach"
+import {
+  connectGlobalTaskSse,
+  connectJobSse,
+  consumeSseStream,
+  type LLMRequestOptions,
+} from "@/api/streaming"
 import {
   IDLE_ABANDON_CANCEL_REASON,
   notifyCancellationAfterIdleTimeout,
@@ -227,6 +234,184 @@ describe("A4 收到任何一帧就重置计时", () => {
   })
 })
 
+describe("A4b `: ping` 与 heartbeat 的看门狗语义（业务空闲与 TCP 保活彻底解耦）", () => {
+  it("`: ping` 注释帧不清零业务空闲计时器：只有 ping 的流照样按超时失败", async () => {
+    vi.useFakeTimers()
+    let cancelCount = 0
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(": ping\n\n"))
+        // 之后每 100ms 再发一帧 ping、永不 close：服务端 15s ping 的加速模型。
+        // 若 ping 会清零看门狗，这条流永远超不了时——正是被修复的缺陷。
+        let sent = 0
+        const pump = () => {
+          try {
+            sent += 1
+            controller.enqueue(encoder.encode(`: ping-${sent}\n\n`))
+            setTimeout(pump, 100)
+          } catch {
+            // 看门狗掐断读端后流已关闭：停止保活即可，不视为错误
+          }
+        }
+        setTimeout(pump, 100)
+      },
+      cancel() {
+        cancelCount += 1
+      },
+    })
+    const events: string[] = []
+    const pending = consumeSseStream(
+      sseResponse(stream),
+      (event) => {
+        events.push(event)
+        return false
+      },
+      INTERRUPT_TEXT,
+      { idleTimeoutMs: 300 },
+    )
+    const settled = pending.then(
+      () => "resolved" as const,
+      (reason: unknown) => reason,
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(1_000) // 10 帧 ping，远超 300ms 阈值
+    const outcome = await settled
+    vi.useRealTimers()
+
+    expect(outcome).toBeInstanceOf(Error)
+    expect((outcome as Error).message).toContain("没有收到任何数据")
+    expect(cancelCount).toBeGreaterThan(0)
+    // 注释帧没有数据行：不进业务回调，也不产生任何假事件
+    expect(events).toEqual([])
+  })
+
+  it("event:heartbeat 心跳帧续命看门狗，且不进业务回调（不触发上层业务错误或假文本）", async () => {
+    vi.useFakeTimers()
+    let cancelCount = 0
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(sseFrame("heartbeat", { heartbeat: true })))
+        // 之后不再发任何帧、不 close：心跳刷新过计时器后服务端挂住的最小模型
+      },
+      cancel() {
+        cancelCount += 1
+      },
+    })
+    const events: string[] = []
+    const pending = consumeSseStream(
+      sseResponse(stream),
+      (event) => {
+        events.push(event)
+        return false
+      },
+      INTERRUPT_TEXT,
+      { idleTimeoutMs: 300 },
+    )
+    const settled = pending.then(
+      () => "resolved" as const,
+      (reason: unknown) => reason,
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    // 心跳帧把计时器重置到 t=300：299ms 时看门狗仍在挂起（恰好只剩它一个定时器）
+    await vi.advanceTimersByTimeAsync(299)
+    expect(vi.getTimerCount()).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    const outcome = await settled
+    vi.useRealTimers()
+
+    expect(outcome).toBeInstanceOf(Error)
+    expect((outcome as Error).message).toContain("没有收到任何数据")
+    expect(cancelCount).toBeGreaterThan(0)
+    // heartbeat 只续命看门狗与活性时间戳，绝不进业务回调
+    expect(events).toEqual([])
+  })
+})
+
+describe("A4c connectJobSse 的排队看门狗（queueTimeoutMs）", () => {
+  /**
+   * 挂住但可从外部收口的流 + 接线 abort 信号的 fetch stub：
+   * 真实 fetch 在信号 abort 时会取消响应体（挂起的 read 以 done 收尾），
+   * stub 必须模拟同一语义，否则排队超时的 abort 无法收口读循环。
+   */
+  function abortableHangStream(frames: readonly string[] = []) {
+    let closer: (() => void) | null = null
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const frame of frames) controller.enqueue(encoder.encode(frame))
+        closer = () => {
+          try {
+            controller.close()
+          } catch {
+            // 已经关闭：收口幂等
+          }
+        }
+      },
+    })
+    const response = sseResponse(stream)
+    const stubFetch = vi.fn((_input: unknown, init?: { signal?: AbortSignal }) => {
+      const onAbort = () => closer?.()
+      const signal = init?.signal
+      if (signal?.aborted) onAbort()
+      else signal?.addEventListener("abort", onAbort, { once: true })
+      return Promise.resolve(response)
+    })
+    return { response, stubFetch }
+  }
+
+  it("queueTimeoutMs 内没有任何执行证据帧：精确中止并给出「排队超时」专用提示", async () => {
+    vi.useFakeTimers()
+    const hang = abortableHangStream()
+    vi.stubGlobal("fetch", hang.stubFetch)
+
+    const pending = connectJobSse("/api/tasks/j1/events", () => undefined, {
+      queueTimeoutMs: 500,
+    })
+    const settled = pending.then(
+      () => "resolved" as const,
+      (reason: unknown) => reason,
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(500)
+    const outcome = await settled
+    vi.useRealTimers()
+
+    expect(outcome).toBeInstanceOf(Error)
+    expect((outcome as Error).message).toContain("排队超时")
+    expect((outcome as Error).message).toContain("start_worker")
+  })
+
+  it("收到 running 状态帧即离开排队阶段：排队看门狗解除，业务空闲看门狗接管", async () => {
+    vi.useFakeTimers()
+    const hang = abortableHangStream([sseFrame("status", { status: "running" })])
+    vi.stubGlobal("fetch", hang.stubFetch)
+
+    const controller = new AbortController()
+    const pending = connectJobSse("/api/tasks/j1/events", () => undefined, {
+      queueTimeoutMs: 500,
+      signal: controller.signal,
+    })
+    const settled = pending.then(
+      () => "resolved" as const,
+      (reason: unknown) => reason,
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    // 远超排队阈值：running 帧已解除排队看门狗，剩下的唯一定时器是业务空闲看门狗
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(vi.getTimerCount()).toBe(1)
+
+    controller.abort()
+    await vi.advanceTimersByTimeAsync(600)
+    const outcome = await settled
+    vi.useRealTimers()
+
+    // 用户主动 abort 走 AbortError 收场（connectJobSse 的信号优先级最高），
+    // 绝不能被误判成「排队超时」——两种失败的处置方式不同。
+    expect(outcome).toBeInstanceOf(DOMException)
+    expect((outcome as DOMException).name).toBe("AbortError")
+    expect((outcome as Error).message).not.toContain("排队超时")
+  })
+})
+
 describe("A5 正常 EOF 但没收到结算", () => {
   it("抛原有「中断」文案，且不沾超时文案（两种失败严格区分）", async () => {
     const customInterrupt = "连接中断，还没收到结算"
@@ -302,12 +487,16 @@ describe("A6 空闲阈值的人话文案（经公开 idleTimeoutMs 选项驱动�
     expect((outcome as Error).message).toContain("连接超过 3 分钟没有收到任何数据")
   })
 
-  it("规划 job 事件流默认放宽到 10 分钟，且同样按失败上抛", async () => {
+  it("规划 job 事件流默认放宽到 10 分钟；看门狗超时按游标重连而不是上抛", async () => {
     vi.useFakeTimers()
-    const hang = hangingStream()
-    vi.stubGlobal("fetch", vi.fn(async () => hang.response))
+    // 首连先发一帧 progress（执行证据）：排队看门狗解除，业务空闲看门狗（600s）接管
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () => oneFrameThenHang().response)
+      .mockImplementation(async () => sseResponse(closedStream([sseFrame("error", { error: "late" })])))
+    vi.stubGlobal("fetch", fetchMock)
 
-    const pending = api.streamEpisodePlanJob("J1", "D:/d", 0, () => undefined)
+    const pending = api.streamChapterPlanJob("J1", "D:/d", 0, () => undefined)
     const settled = pending.then(
       () => "resolved" as const,
       (reason: unknown) => reason,
@@ -318,15 +507,14 @@ describe("A6 空闲阈值的人话文案（经公开 idleTimeoutMs 选项驱动�
     }
     expect(vi.getTimerCount()).toBe(1)
 
-    await vi.advanceTimersByTimeAsync(599_000)
-    expect(vi.getTimerCount()).toBe(1)
-    await vi.advanceTimersByTimeAsync(1_000)
+    // 10 分钟空闲看门狗触发 → 视为瞬断 → 退避重连 → 第二次连接直接终态结算
+    await vi.advanceTimersByTimeAsync(600_000)
+    await vi.advanceTimersByTimeAsync(500)
 
     const outcome = await settled
     vi.useRealTimers()
-    expect(outcome).toBeInstanceOf(Error)
-    expect((outcome as Error).message).toContain("连接超过 10 分钟没有收到任何数据")
-    expect(hang.cancelled()).toBe(true)
+    expect(outcome).toBe("resolved")
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -363,7 +551,7 @@ describe("A7 锁失效判定 isStaleLock（互斥保护保留）", () => {
  * A8 空闲超时（前端放弃等待）后必须真正取消服务端任务
  *
  * 现场故障：模型侧一个字节都不吐 → 前端 3 分钟空闲超时放弃等待，但服务端那次调用
- * 仍在 running（孤儿任务），一直占着该集的生成锁，用户点「重试这一集」撞 409。
+ * 仍在 running（孤儿任务），一直占着该章的生成锁，用户点「重试这一章」撞 409。
  * 修复点：看门狗触发时向 `/api/llm/cancel` 发一次取消（带 request_id 与 reason），
  * 短超时 + 失败静默，且**不改变**原超时错误的文案与类型。
  * ------------------------------------------------------------------ */
@@ -514,8 +702,7 @@ describe("A8 空闲超时 → 取消服务端任务", () => {
       novel_text: "正文",
       style_base: "写实",
       style_group: "默认",
-      seam_strategy: "auto",
-      ep: 1,
+      chapter: 1,
       dramaPath: "D:/d",
     }, () => undefined, requestOf())
     const settled = pending.then(
@@ -745,5 +932,104 @@ describe("A11 状态条文案不得谎报取消成功", () => {
     expect(llmOperationStatusText("cancelled")).toBe(
       "请求已取消。已写入结果与已产生费用不会回滚。",
     )
+  })
+})
+describe("connectGlobalTaskSse：观察者契约（永不放弃 / 4xx 即停 / 游标续传）", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it("瞬断退避重连不设上限：30 次失败（超过旧实现 24 次死亡线）后仍在重试，恢复后继续收帧", async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    let calls = 0
+    const fetchMock = vi.fn(async () => {
+      calls += 1
+      if (calls <= 30) throw new TypeError("network down")
+      return sseResponse(closedStream([sseFrame("task_update", { n: calls })]))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const pending = connectGlobalTaskSse(
+      undefined,
+      () => undefined,
+      { signal: controller.signal },
+    )
+    const settled = pending.then(
+      () => "resolved" as const,
+      (reason: unknown) => reason,
+    )
+    for (let guard = 0; guard < 20 && fetchMock.mock.calls.length === 0; guard += 1) {
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    while (fetchMock.mock.calls.length < 31) {
+      await vi.advanceTimersByTimeAsync(10_000)
+    }
+    // 一次 10s 推进会连发多个短退避计时器，所以只锁下界：跨过旧实现 24 次死亡线仍在重试
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(31)
+
+    controller.abort()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await settled).toBe("resolved")
+  })
+
+  it("确定性 4xx 直接停：不重试、不抛错（轮询对账仍然兜底）", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ detail: "任务不存在" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      }),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+    await expect(connectGlobalTaskSse(undefined, () => undefined)).resolves.toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("重连携带 Last-Event-ID 与 after 游标（断点续传）", async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        sseResponse(closedStream(['id: 5\nevent: snapshot\ndata: {"cursor":5}\n\n'])),
+      )
+      .mockImplementationOnce(async () =>
+        sseResponse(closedStream(['id: 6\nevent: task_update\ndata: {"project":"2"}\n\n'])),
+      )
+    vi.stubGlobal("fetch", fetchMock)
+    const events: Array<[string, unknown]> = []
+    const pending = connectGlobalTaskSse("D:/drama", (event, data) => events.push([event, data]), {
+      signal: controller.signal,
+    })
+    const settled = pending.then(
+      () => "resolved" as const,
+      (reason: unknown) => reason,
+    )
+    for (let guard = 0; guard < 20 && fetchMock.mock.calls.length === 0; guard += 1) {
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    while (fetchMock.mock.calls.length < 2) {
+      await vi.advanceTimersByTimeAsync(10_000)
+    }
+
+    expect(events).toEqual([
+      ["snapshot", { cursor: 5 }],
+      ["task_update", { project: "2" }],
+    ])
+    const [secondUrl, secondInit] = fetchMock.mock.calls[1] as [string, RequestInit]
+    expect(secondUrl).toContain("/api/tasks/events?project=D%3A%2Fdrama&after=5")
+    expect((secondInit.headers as Record<string, string>)["Last-Event-ID"]).toBe("5")
+
+    controller.abort()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await settled).toBe("resolved")
+  })
+})
+
+describe("useActiveJobAttach：可重附着阶段集合", () => {
+  it("chapter_direct 可接回（章节规划 F5 后不再与事件流脱钩）", () => {
+    expect(ATTACHABLE_STAGES.has("chapter_direct")).toBe(true)
+    expect(ATTACHABLE_STAGES.has("script_draft")).toBe(true)
   })
 })

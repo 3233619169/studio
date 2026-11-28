@@ -1,4 +1,26 @@
-:80 {
-	encode zstd gzip
-	reverse_proxy api:8088
+# Default is plain HTTP on :80. Set STUDIO_SITE_ADDRESS=your.domain to let
+# Caddy obtain and renew a certificate automatically.
+{$STUDIO_SITE_ADDRESS::80} {
+	# SSE 必须逐帧下发：压缩会把小帧攒成块，导致断线重连更频繁。
+	# 匹配器只列真实存活的 SSE 路由（/api/tasks/events、per-job events、
+	# chapter-plan 兼容 events）；其余 /api/* 大 JSON（tasks/list、llm-traces）
+	# 照常压缩。encode 的请求匹配器写在指令名后面（Caddy v2 顶层 matcher 语法）。
+	@non_sse {
+		not path /api/tasks/events /api/tasks/*/events /api/chapter-plan/jobs/*/events
+	}
+	encode @non_sse {
+		zstd
+		gzip
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy same-origin
+	}
+
+	# flush_interval -1：反代收到上游字节立即刷给客户端，SSE 不在代理层攒缓冲。
+	reverse_proxy api:8088 {
+		flush_interval -1
+	}
 }

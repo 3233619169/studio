@@ -9,41 +9,53 @@ import os
 import re
 import sys
 import time
-from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
+from typing import Any, AsyncGenerator, Callable, Dict, List, Literal, Optional, Tuple
 from fastapi import APIRouter, HTTPException, Query, Response
 from server.api_contract import contract_router
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if os.path.join(_ROOT, "scripts") not in sys.path:
-    sys.path.insert(0, os.path.join(_ROOT, "scripts"))
-
-from server.core.asset_manager import list_assets, package_segment_reference_images
-from server.core.compilers import (
+from studio_core import asset_codes, asset_store, asset_validate, llm_trace, source_manifest, video_model
+from studio_core.contracts import ShotCastOverride, SubjectSlotModel
+from studio_core.asset_manager import list_assets, package_segment_reference_images
+from studio_core.compilers import (
+    ensure_chapter_ref_plans,
     find_prompt_file,
     get_h3_segments_response,
     parse_prompt_text_to_segments,
     segments_from_storyboard_json,
 )
+from server.core.job_submit import project_key, submit_job
 from server.core.provider_router import ProviderRouter
-from server.core.storyboard_compiler import (
-    ChineseStreamFilter,
-    card_retry_feedback,
-    compile_episode_seedance,
-    compile_episode_text,
+from server.schemas import JobSubmitResponse
+from studio_core.storyboard_compiler import (
+    batch_coverage_gate,
+    compile_chapter_seedance,
+    compile_chapter_text,
     compile_segment_text,
-    episode_card_sys_prompt,
+    chapter_card_sys_prompt,
     load_storyboard,
     parse_storyboard_card,
+    prompt_override_issues,
     replace_segment_block,
     resolve_speaker_codes,
     save_storyboard,
+    seg_duration_range_for,
     segment_card_sys_prompt,
+    segment_duration_issues,
+    split_oversized_segments,
+    split_script_into_batches,
+    storyboard_business_issues,
+    storyboard_duration_issues,
     storyboard_path,
+    storyboard_source_issues,
     validate_compiled_text,
 )
 
+# 档位真源（studio_core）：兜底拆段的缺省档与镜头编排（C-FALLBACK-RANGE@1）
+from studio_core.shot_planner import SHOT_MAX, SHOT_MIN, plan_groups
+
+from server.core.script_state import require_ready as require_script_ready
 from server.core.task_manager import task_manager
 from server.state import get_active_project_dir
 
@@ -51,15 +63,38 @@ logger = logging.getLogger("storyboard")
 
 router = contract_router(tags=["Storyboard"])
 
+# 全章分镜卡输出预算口径锚点（C-TOKENS@1 / C-AGENT-GEN@1）：整章一张卡的体量 4000 装不下
+# （截断根因），批通道输出预算 16000 与 structured_llm 侧 STORYBOARD_MAX_TOKENS 同值；
+# 16000 低于 structured_llm 溢出护栏预算上限 100000，安全。
+# 其余文本场景（含单段重出，C-SEG-MIGRATE@1）统一 8000 口径（build_text_agent 工厂默认值）。
+STORYBOARD_MAX_TOKENS = 16000
+
+
+def _require_script_ready(project_dir: str, chapter: int) -> None:
+    """进分镜前检查剧本状态；block 模式下未 ready 抛 409。"""
+    result = require_script_ready(project_dir, chapter)
+    if result["ok"]:
+        return
+    record = result["record"]
+    blockers = [i for i in record.get("issues", [])
+                if i.get("level") == "FAIL" and i.get("severity") == "blocker"]
+    raise HTTPException(status_code=409, detail={
+        "code": "script.not_ready",
+        "message": f"第 {chapter} 章剧本还有 {len(blockers)} 条 blocker，先修复再进分镜",
+        "status": record.get("status"),
+        "source_hash": record.get("source_hash"),
+        "issues": blockers,
+    })
+
 
 class PreflightPromptsRequest(BaseModel):
-    ep: int = 1
+    chapter: int = 1
     project: Optional[str] = None
     drama: Optional[str] = None
 
 
 class EnsurePromptsRequest(BaseModel):
-    ep: int = 1
+    chapter: int = 1
     project: Optional[str] = None
     drama: Optional[str] = None
     force: bool = False  # 画幅/画风变更后强制重编译（忽略 fresh 早退）
@@ -67,13 +102,13 @@ class EnsurePromptsRequest(BaseModel):
 
 class RecompilePromptsRequest(BaseModel):
     """只重编译提示词产物，不重写 storyboard 真源（画幅/画风变更用）。"""
-    ep: int = 1
+    chapter: int = 1
     project: Optional[str] = None
     drama: Optional[str] = None
 
 
 class ImportStoryboardRequest(BaseModel):
-    ep: int = 1
+    chapter: int = 1
     project: Optional[str] = None
     drama: Optional[str] = None
     raw: Optional[str] = None
@@ -81,14 +116,15 @@ class ImportStoryboardRequest(BaseModel):
 
 
 class RegenerateSegmentRequest(BaseModel):
-    ep: int = 1
+    chapter: int = 1
     segment_id: Optional[int] = 1
     project: Optional[str] = None
     drama: Optional[str] = None
+    client_request_id: Optional[str] = None
 
 
 class UpdateSegmentPromptRequest(BaseModel):
-    ep: int = 1
+    chapter: int = 1
     segment_id: int = 1
     prompt: str = ""
     track: str = "h3"  # "h3" | "seedance"
@@ -103,16 +139,19 @@ class UpdateSegmentCardShot(BaseModel):
     dur_sec: Optional[float] = None
     action_cn: Optional[str] = None
     dialogue: Optional[List[Dict[str, Any]]] = None
+    cast_overrides: Optional[List[ShotCastOverride]] = None
 
 
 class UpdateSegmentCardRequest(BaseModel):
-    ep: int = 1
+    chapter: int = 1
     segment_id: int = 1
     summary_cn: Optional[str] = None
     soundscape_cn: Optional[str] = None
     music_cn: Optional[str] = None
-    subjects: Optional[List[Dict[str, Any]]] = None
+    subjects: Optional[List[SubjectSlotModel]] = None
     shots: Optional[List[UpdateSegmentCardShot]] = None
+    frame_mode: Optional[Literal["reference", "first_last"]] = None
+    strict_new: bool = True
     force_clear_override: bool = False
     project: Optional[str] = None
     drama: Optional[str] = None
@@ -120,31 +159,31 @@ class UpdateSegmentCardRequest(BaseModel):
 
 @router.get("/api/storyboard/h3-segments")
 async def get_h3_segments(
-    ep: int = Query(1),
+    chapter: int = Query(1),
     project: Optional[str] = Query(None),
     drama: Optional[str] = Query(None),
 ):
     target_dir = get_active_project_dir(project or drama)
-    return get_h3_segments_response(target_dir, ep)
+    return get_h3_segments_response(target_dir, chapter)
 
 
 @router.get("/api/storyboard/segment-assets")
 async def get_segment_assets(
-    ep: int = Query(1),
+    chapter: int = Query(1),
     segment_id: int = Query(1),
     project: Optional[str] = Query(None),
     drama: Optional[str] = Query(None),
 ):
     target_dir = get_active_project_dir(project or drama)
-    res = get_h3_segments_response(target_dir, ep)
+    res = get_h3_segments_response(target_dir, chapter)
     segs = res.get("segments") or []
     target_seg = next((s for s in segs if s["segment_id"] == segment_id), None)
     if not target_seg:
-        return {"ok": False, "error": f"未找到第 {ep} 集第 {segment_id} 段"}
+        return {"ok": False, "error": f"未找到第 {chapter} 章第 {segment_id} 段"}
 
     return {
         "ok": True,
-        "ep": ep,
+        "chapter": chapter,
         "segment_id": segment_id,
         "ref_images": target_seg.get("ref_images", []),
     }
@@ -152,18 +191,34 @@ async def get_segment_assets(
 
 @router.get("/api/storyboard/export-segment-assets", response_class=Response)
 async def export_segment_assets_zip(
-    ep: int = Query(1),
+    chapter: int = Query(1),
     segment_id: int = Query(1),
     project: Optional[str] = Query(None),
     drama: Optional[str] = Query(None),
 ):
     """【Seedance 2.0 专属出片利器】将该段引用的所有参考图按 @图片1.png、@图片2.png 命名一键打包下载。"""
     target_dir = get_active_project_dir(project or drama)
-    res = get_h3_segments_response(target_dir, ep)
+    source = load_storyboard(target_dir, chapter) or {}
+    source_seg = next((seg for seg in source.get("segments", [])
+                       if seg.get("segment_id") == segment_id), None)
+    if source_seg is not None:
+        last_segment_id = max((int(seg.get("segment_id") or 0) for seg in source.get("segments", [])), default=segment_id)
+        rule = video_model.segment_rule(video_model.read_video_model(target_dir))
+        delivery_issues = storyboard_business_issues(
+            {"segments": [source_seg]}, target_dir)
+        delivery_issues += segment_duration_issues(
+            source_seg, rule, is_final=(segment_id == last_segment_id))
+        if delivery_issues:
+            raise HTTPException(status_code=409, detail={
+                "code": "storyboard.not_delivery_ready",
+                "message": "该段尚未达到出片条件，请先补齐分镜字段与 approved/video_ready 参考图",
+                "issues": delivery_issues,
+            })
+    res = get_h3_segments_response(target_dir, chapter)
     segs = res.get("segments") or []
     target_seg = next((s for s in segs if s["segment_id"] == segment_id), None)
     if not target_seg:
-        raise HTTPException(status_code=404, detail=f"未找到第 {ep} 集第 {segment_id} 段数据")
+        raise HTTPException(status_code=404, detail=f"未找到第 {chapter} 章第 {segment_id} 段数据")
 
     ref_images = target_seg.get("ref_images", [])
     duration_label = target_seg.get("duration_label", "")
@@ -171,7 +226,7 @@ async def export_segment_assets_zip(
 
     zip_bytes, filename = package_segment_reference_images(
         project_dir=target_dir,
-        ep=ep,
+        ep=chapter,
         segment_id=segment_id,
         ref_images=ref_images,
         duration_label=duration_label,
@@ -187,45 +242,46 @@ async def export_segment_assets_zip(
 
 @router.get("/api/storyboard/prompts-status")
 async def get_prompts_status(
-    ep: Optional[int] = Query(None),
+    chapter: Optional[int] = Query(None),
     project: Optional[str] = Query(None),
     drama: Optional[str] = Query(None),
 ):
     target_dir = get_active_project_dir(project or drama)
-    ep_to_check = [ep] if ep is not None else [1]
+    chapter_to_check = [chapter] if chapter is not None else [1]
     statuses = []
 
-    for ep_num in ep_to_check:
-        p_file = find_prompt_file(target_dir, ep_num)
-        exists = p_file is not None and os.path.isfile(p_file) and os.path.getsize(p_file) > 0
+    for chapter_num in chapter_to_check:
+        state = _chapter_source_state(target_dir, chapter_num)
+        status = state["prompts_status"]
         statuses.append({
-            "ep": ep_num,
-            "status": "compiled" if exists else "missing",
-            "prompts_status": "ok" if exists else "missing",
-            "file": os.path.relpath(p_file, target_dir).replace("\\", "/") if p_file else "",
-            "prompt_file": os.path.relpath(p_file, target_dir).replace("\\", "/") if p_file else "",
+            "chapter": chapter_num,
+            "status": "compiled" if status == "ok" else status,
+            "prompts_status": status,
+            "file": os.path.relpath(state["prompts_file"], target_dir).replace("\\", "/") if state["prompts_file"] else "",
+            "prompt_file": os.path.relpath(state["prompts_file"], target_dir).replace("\\", "/") if state["prompts_file"] else "",
+            "duration_errors": state["duration_errors"],
         })
 
     return {
         "ok": True,
-        "episodes": statuses,
+        "chapters": statuses,
         "statuses": statuses,
         "is_compiled": any(s["status"] == "compiled" for s in statuses),
     }
 
 
-def _episode_source_state(target_dir: str, ep: int) -> Dict[str, Any]:
+def _chapter_source_state(target_dir: str, chapter: int) -> Dict[str, Any]:
     """分镜链路真值状态：真源 JSON / 剧本 / 编译产物三个文件的存在性与新鲜度。
 
     preflight / view / ensure 三个守门路由共用同一口径，不再各说各话。
     """
-    source_path = storyboard_path(target_dir, ep)
+    source_path = storyboard_path(target_dir, chapter)
     has_source = os.path.isfile(source_path)
     script_path = ""
     for cand in (
-        os.path.join(target_dir, "scripts", f"ep-{ep:03d}.md"),
-        os.path.join(target_dir, "scripts", f"ep-{ep}.md"),
-        os.path.join(target_dir, ".studio", "script-drafts", f"ep-{ep:03d}.md"),
+        os.path.join(target_dir, "scripts", f"ch-{chapter:03d}.md"),
+        os.path.join(target_dir, "scripts", f"ch-{chapter}.md"),
+        os.path.join(target_dir, ".studio", "script-drafts", f"ch-{chapter:03d}.md"),
     ):
         if os.path.isfile(cand):
             script_path = cand
@@ -237,14 +293,22 @@ def _episode_source_state(target_dir: str, ep: int) -> Dict[str, Any]:
         except OSError:
             return ""
 
-    prompts_file = find_prompt_file(target_dir, ep)
+    prompts_file = find_prompt_file(target_dir, chapter)
     if has_source:
-        # 有真源时只认 canonical 编译产物（prompts/ep-NNN.md）：deliver/ candidate/ 等旧引擎
+        # 有真源时只认 canonical 编译产物（prompts/ch-NNN.md）：deliver/ candidate/ 等旧引擎
         # 兜底文件不得把编译状态顶回 ok——否则 ensure 永远认为产物已齐，真源重编译永远不会发生
-        canonical = os.path.join(target_dir, "prompts", f"ep-{ep:03d}.md")
+        canonical = os.path.join(target_dir, "prompts", f"ch-{chapter:03d}.md")
         prompts_file = canonical if os.path.isfile(canonical) and os.path.getsize(canonical) > 0 else None
     prompts_exists = prompts_file is not None and os.path.isfile(prompts_file) and os.path.getsize(prompts_file) > 0
-    segments = segments_from_storyboard_json(target_dir, ep) if has_source else []
+    prompts_outdated = bool(
+        has_source and prompts_exists and
+        os.stat(source_path).st_mtime_ns > os.stat(prompts_file).st_mtime_ns)
+    source_data = load_storyboard(target_dir, chapter) if has_source else None
+    segments = segments_from_storyboard_json(target_dir, chapter) if has_source else []
+    duration_errors = storyboard_duration_issues(source_data, target_dir) if source_data else []
+    source_errors = storyboard_source_issues(
+        source_data, target_dir, stage="authoring") if source_data else []
+    delivery_errors = storyboard_source_issues(source_data, target_dir) if source_data else []
     # 编译产物 ok 的口径：文件存在且能解析出段（legacy 项目按旧解析口径同样成立）
     parsed_ok = False
     if prompts_exists:
@@ -253,11 +317,15 @@ def _episode_source_state(target_dir: str, ep: int) -> Dict[str, Any]:
         else:
             try:
                 with open(prompts_file, "r", encoding="utf-8") as f:
-                    parsed = parse_prompt_text_to_segments(f.read(), ep, target_dir)
+                    parsed = parse_prompt_text_to_segments(f.read(), chapter, target_dir)
             except Exception:
                 parsed = []
         parsed_ok = any(s.get("full_prompt") for s in parsed)
-    prompts_status = "ok" if (prompts_exists and parsed_ok) else "missing"
+    prompts_status = "stale" if source_errors or prompts_outdated else (
+        "ok" if (prompts_exists and parsed_ok) else "missing")
+    prompts_note = ("分镜真源未通过业务门禁：" + "；".join(source_errors) if source_errors else (
+        "分镜真源已更新，出片提示词待重新编译" if prompts_outdated else (
+            "编译产物可解析" if prompts_status == "ok" else "编译产物缺失或不可解析")))
     return {
         "source_path": source_path if has_source else "",
         "has_source": has_source,
@@ -268,69 +336,81 @@ def _episode_source_state(target_dir: str, ep: int) -> Dict[str, Any]:
         "prompts_exists": prompts_exists,
         "prompts_mtime": _mtime(prompts_file) if prompts_file and prompts_exists else "",
         "prompts_status": prompts_status,
+        "prompts_note": prompts_note,
+        "duration_errors": duration_errors,
+        "source_errors": source_errors,
+        "delivery_errors": delivery_errors,
         "source_segment_count": len(segments),
     }
 
 
-def _ensure_compile_episode(target_dir: str, ep: int) -> Dict[str, Any]:
+def _ensure_compile_chapter(target_dir: str, chapter: int) -> Dict[str, Any]:
     """编译产物缺失时的确定性补编译：有真源重编译；无真源从剧本兜底建卡再编译。"""
-    data = load_storyboard(target_dir, ep)
+    data = load_storyboard(target_dir, chapter)
     if not data:
-        script_text = find_script_text(target_dir, ep)
-        data = build_fallback_storyboard_json(script_text, ep, list_assets(target_dir))
-    resolve_speaker_codes(data, target_dir)
-    save_storyboard(target_dir, ep, data)
-    h3_text, compile_issues = compile_episode_text(data, target_dir)
-    save_prompts_file(target_dir, ep, h3_text)
-    save_seedance_file(target_dir, ep, compile_episode_seedance(data, target_dir))
-    return {"data": data, "issues": compile_issues}
+        script_text = find_script_text(target_dir, chapter)
+        data = build_fallback_storyboard_json(
+            script_text, chapter, list_assets(target_dir),
+            video_model_value=video_model.read_video_model(target_dir),
+            project_dir=target_dir)
+    data, h3_text, seedance_text, issues, _validate = _compile_storyboard_candidate(
+        target_dir, chapter, data)
+    _publish_storyboard_artifacts(target_dir, chapter, data, h3_text, seedance_text)
+    return {"data": data, "issues": issues}
 
 
 @router.post("/api/storyboard/recompile-prompts")
 async def recompile_prompts(req: RecompilePromptsRequest):
     """画幅/画风变更后的轻量重编：读现有真源 → 重写 H3 + Seedance 产物，不碰 storyboard JSON。"""
     target_dir = get_active_project_dir(req.project or req.drama)
-    data = load_storyboard(target_dir, req.ep)
+    _require_script_ready(target_dir, req.chapter)
+    data = load_storyboard(target_dir, req.chapter)
     if not data:
-        raise HTTPException(status_code=409, detail="当前项目还没有本集中文分镜卡真源，请先重新分镜")
+        raise HTTPException(status_code=409, detail="当前项目还没有本章中文分镜卡真源，请先重新分镜")
     try:
-        h3_text, issues = compile_episode_text(data, target_dir)
-        save_prompts_file(target_dir, req.ep, h3_text)
-        save_seedance_file(target_dir, req.ep, compile_episode_seedance(data, target_dir))
+        _data, h3_text, seedance_text, issues, _validate = _compile_storyboard_candidate(
+            target_dir, req.chapter, data)
+        _publish_storyboard_artifacts(target_dir, req.chapter, _data, h3_text, seedance_text,
+                                      write_source=False)
     except Exception as e:
-        logger.error("recompile-prompts 失败 ep=%s: %s", req.ep, e, exc_info=True)
+        logger.error("recompile-prompts 失败 chapter=%s: %s", req.chapter, e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"提示词重编译失败：{e}")
-    return {"ok": True, "ep": req.ep, "recompiled": True, "issues": issues}
+    return {"ok": True, "chapter": req.chapter, "recompiled": True, "issues": issues}
 
 
 @router.post("/api/storyboard/preflight-prompts")
 async def preflight_prompts(req: PreflightPromptsRequest):
     """真预检：按真源/编译产物实态给守门结论，不再恒 passed 的说谎桩。"""
     target_dir = get_active_project_dir(req.project or req.drama)
-    state = _episode_source_state(target_dir, req.ep)
+    state = _chapter_source_state(target_dir, req.chapter)
     has_material = bool(state["has_source"] or state["script_path"] or state["prompts_exists"])
-    blockers: List[str] = []
+    blockers: List[Dict[str, Any]] = []
     if not has_material:
-        blockers.append("缺少剧本与分镜真源：先生成剧本与分镜，才能编译提示词")
+        blockers.append({
+            "level": "FAIL",
+            "gate": "source",
+            "code": "missing_storyboard_source",
+            "message": "缺少剧本与分镜真源：先生成剧本与分镜，才能编译提示词",
+            "hint": "先生成剧本，再出分镜；提示词编译只读真源",
+            "location": {"chapter": req.chapter},
+        })
 
     prompts_status = state["prompts_status"]
     can_compile = has_material and prompts_status != "ok"
     return {
         "ok": True,
-        "ep": req.ep,
+        "chapter": req.chapter,
         "passed": prompts_status == "ok",
         "has_existing": bool(state["prompts_exists"]),
         "prompts_status": prompts_status,
-        "prompts_note": "编译产物可解析" if prompts_status == "ok" else "编译产物缺失或不可解析",
+        "prompts_note": state["prompts_note"],
         "can_compile": can_compile,
-        # 新链路没有「TODO 槽补全」语义：补全/刷新/重建三个旧引擎动作全部退役
-        "can_complete": False,
-        "can_refresh": False,
-        "can_rebuild_model": False,
         "can_view_prompts": bool(state["prompts_exists"]),
-        "model_file": state["source_path"],
-        "model_missing": not state["has_source"],
+        "storyboard_file": state["source_path"],
+        "storyboard_missing": not state["has_source"],
         "blockers": blockers,
+        "delivery_ready": prompts_status == "ok" and not state["delivery_errors"],
+        "delivery_blockers": state["delivery_errors"],
         "warnings": [],
         "missing_fields": [],
     }
@@ -340,13 +420,14 @@ async def preflight_prompts(req: PreflightPromptsRequest):
 async def ensure_prompts(req: EnsurePromptsRequest):
     """自动补编译（免费、确定性）：产物齐全就跳过；缺失就按真源（或剧本兜底卡）重编译。"""
     target_dir = get_active_project_dir(req.project or req.drama)
-    state = _episode_source_state(target_dir, req.ep)
+    _require_script_ready(target_dir, req.chapter)
+    state = _chapter_source_state(target_dir, req.chapter)
 
     if state["prompts_status"] == "ok" and not req.force:
         p_file = state["prompts_file"]
         return {
             "ok": True,
-            "ep": req.ep,
+            "chapter": req.chapter,
             "compiled": False,
             "skipped": True,
             "reason": "fresh",
@@ -358,7 +439,7 @@ async def ensure_prompts(req: EnsurePromptsRequest):
     if not (state["has_source"] or state["script_path"]):
         return {
             "ok": True,
-            "ep": req.ep,
+            "chapter": req.chapter,
             "compiled": False,
             "skipped": True,
             "reason": "blocked",
@@ -369,12 +450,12 @@ async def ensure_prompts(req: EnsurePromptsRequest):
         }
 
     try:
-        result = _ensure_compile_episode(target_dir, req.ep)
+        result = _ensure_compile_chapter(target_dir, req.chapter)
     except Exception as e:
-        logger.error("ensure-prompts 编译失败 ep=%s: %s", req.ep, e, exc_info=True)
+        logger.error("ensure-prompts 编译失败 chapter=%s: %s", req.chapter, e, exc_info=True)
         return {
             "ok": False,
-            "ep": req.ep,
+            "chapter": req.chapter,
             "compiled": False,
             "skipped": False,
             "reason": "compile_failed",
@@ -384,10 +465,10 @@ async def ensure_prompts(req: EnsurePromptsRequest):
             "error": f"编译失败: {e}",
         }
 
-    p_file = find_prompt_file(target_dir, req.ep)
+    p_file = find_prompt_file(target_dir, req.chapter)
     return {
         "ok": True,
-        "ep": req.ep,
+        "chapter": req.chapter,
         "compiled": True,
         "skipped": False,
         "reason": "compiled",
@@ -403,7 +484,7 @@ async def import_storyboard(req: ImportStoryboardRequest):
     """导入外部分镜结果：按段块写进真源的 prompt_override（手改稿轨），不再写 h3/ 孤儿文件。"""
     target_dir = get_active_project_dir(req.project or req.drama)
     content = (req.content or req.raw or "").strip()
-    data = load_storyboard(target_dir, req.ep)
+    data = load_storyboard(target_dir, req.chapter)
     if not data:
         raise HTTPException(status_code=409, detail="当前项目还没有中文分镜卡真源，请先重新分镜再导入外部结果")
     if not content:
@@ -424,10 +505,13 @@ async def import_storyboard(req: ImportStoryboardRequest):
 
     if not written:
         raise HTTPException(status_code=422, detail="导入内容里没有可识别的「## 段 N · Xs」段块，或段号都不在真源里")
-    save_storyboard(target_dir, req.ep, data)
+    source_errors = storyboard_source_issues(data, target_dir, stage="authoring")
+    if source_errors:
+        raise HTTPException(status_code=422, detail="；".join(source_errors))
+    save_storyboard(target_dir, req.chapter, data, stage="authoring")
     return {
         "ok": True,
-        "ep": req.ep,
+        "chapter": req.chapter,
         "written": len(written),
         "segments": written,
         "skipped": len(skipped),
@@ -438,13 +522,25 @@ async def import_storyboard(req: ImportStoryboardRequest):
 
 @router.get("/api/storyboard/export-messages")
 async def export_storyboard_messages(
-    ep: int = Query(1),
+    chapter: int = Query(1),
     project: Optional[str] = Query(None),
     drama: Optional[str] = Query(None),
 ):
     """真导出：把每段提示词（override 优先）拼成可复制到外部模型的消息体。"""
     target_dir = get_active_project_dir(project or drama)
-    res = get_h3_segments_response(target_dir, ep)
+    source = load_storyboard(target_dir, chapter)
+    if source:
+        delivery_issues = storyboard_source_issues(source, target_dir)
+        state = _chapter_source_state(target_dir, chapter)
+        if state["prompts_status"] != "ok":
+            delivery_issues.append("ERROR: 编译产物缺失或已过期，请先重新编译")
+        if delivery_issues:
+            raise HTTPException(status_code=409, detail={
+                "code": "storyboard.not_delivery_ready",
+                "message": "分镜尚未达到出片条件，请先补齐字段、参考图并重新编译",
+                "issues": delivery_issues,
+            })
+    res = get_h3_segments_response(target_dir, chapter)
     segs = res.get("segments") or []
     if not segs:
         raise HTTPException(status_code=409, detail="还没有可导出的分镜提示词，请先生成/编译分镜")
@@ -462,11 +558,11 @@ async def export_storyboard_messages(
         f"## 段 {s['segment_id']} · {s.get('duration_label', '')}\n\n{s.get('full_prompt', '')}".strip()
         for s in segs
     ]
-    user_p = f"以下是第 {ep} 集的全部 {len(segs)} 段分镜提示词：\n\n" + "\n\n".join(body_blocks)
+    user_p = f"以下是第 {chapter} 章的全部 {len(segs)} 段分镜提示词：\n\n" + "\n\n".join(body_blocks)
     return {
         "ok": True,
         "stage": "storyboard",
-        "ep": ep,
+        "chapter": chapter,
         "messages": [
             {"role": "system", "content": sys_p},
             {"role": "user", "content": user_p},
@@ -483,12 +579,12 @@ async def export_storyboard_messages(
     }
 
 
-def find_script_text(project_dir: str, ep: int) -> str:
+def find_script_text(project_dir: str, chapter: int) -> str:
     """寻找剧本文本"""
     cands = [
-        os.path.join(project_dir, "scripts", f"ep-{ep:03d}.md"),
-        os.path.join(project_dir, "scripts", f"ep-{ep}.md"),
-        os.path.join(project_dir, ".studio", "script-drafts", f"ep-{ep:03d}.md"),
+        os.path.join(project_dir, "scripts", f"ch-{chapter:03d}.md"),
+        os.path.join(project_dir, "scripts", f"ch-{chapter}.md"),
+        os.path.join(project_dir, ".studio", "script-drafts", f"ch-{chapter:03d}.md"),
     ]
     for c in cands:
         if os.path.isfile(c):
@@ -502,39 +598,153 @@ def find_script_text(project_dir: str, ep: int) -> str:
     return ""
 
 
-def save_prompts_file(project_dir: str, ep: int, text: str) -> str:
+def _atomic_write_text(path: str, text: str) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp-{time.time_ns()}"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def _publish_storyboard_artifacts(
+    target_dir: str,
+    chapter: int,
+    data: Dict[str, Any],
+    h3_text: str,
+    seedance_text: str,
+    model: Optional[str] = None,
+    *,
+    write_source: bool = True,
+) -> None:
+    paths = {
+        os.path.join(target_dir, "prompts", f"ch-{chapter:03d}.md"): h3_text,
+        os.path.join(target_dir, "h3", f"h3-prompts-ch{chapter}.md"): h3_text,
+        os.path.join(target_dir, "prompts", f"ch-{chapter:03d}.seedance.md"): seedance_text,
+    }
+    if write_source:
+        paths[storyboard_path(target_dir, chapter)] = None
+    backups: Dict[str, Optional[bytes]] = {}
+    for path in paths:
+        if os.path.isfile(path):
+            with open(path, "rb") as handle:
+                backups[path] = handle.read()
+        else:
+            backups[path] = None
+    staged: Dict[str, str] = {}
+    replaced: List[str] = []
+    try:
+        for path, text in paths.items():
+            if text is None:
+                continue
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = f"{path}.tmp-{time.time_ns()}"
+            with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+            staged[path] = tmp
+        if write_source:
+            save_storyboard(target_dir, chapter, data, model=model)
+            replaced.append(storyboard_path(target_dir, chapter))
+        for path, tmp in staged.items():
+            os.replace(tmp, path)
+            replaced.append(path)
+            os.utime(path, None)
+    except Exception:
+        for path in reversed(replaced):
+            previous = backups[path]
+            if previous is None:
+                if os.path.isfile(path):
+                    os.remove(path)
+                continue
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            restore = f"{path}.restore-{time.time_ns()}"
+            with open(restore, "wb") as handle:
+                handle.write(previous)
+            os.replace(restore, path)
+        raise
+    finally:
+        for tmp in staged.values():
+            if os.path.exists(tmp):
+                os.remove(tmp)
+    try:
+        source_manifest.write(target_dir, chapter, "storyboard")
+    except Exception:
+        logger.warning("source_manifest 写入失败 chapter=%s", chapter, exc_info=True)
+    try:
+        ensure_chapter_ref_plans(target_dir, data, write=True)
+    except Exception:
+        logger.warning("ref_plan 同步写入失败 chapter=%s", chapter, exc_info=True)
+
+
+def _compile_storyboard_candidate(
+    target_dir: str, chapter: int, data: Dict[str, Any], model: Optional[str] = None,
+    *, authoring: bool = False,
+) -> Tuple[Dict[str, Any], str, str, List[str], List[Tuple[str, str]]]:
+    resolve_speaker_codes(data, target_dir)
+    data, split_issues = split_oversized_segments(data, target_dir)
+    split_errors = [issue for issue in split_issues if issue.startswith("ERROR:")]
+    if split_errors:
+        raise ValueError("；".join(split_errors))
+    if authoring:
+        delivery_issues = storyboard_business_issues(data, target_dir)
+        if delivery_issues:
+            notes = ["WARN: 分镜草稿已保存；补齐出片字段与参考图后可重新编译"]
+            notes.extend("WARN: " + issue.removeprefix("ERROR: ") for issue in delivery_issues)
+            return data, "", "", split_issues + notes, []
+    h3_text, compile_issues = compile_chapter_text(data, target_dir)
+    seedance_text = compile_chapter_seedance(data, target_dir)
+    validate_issues = validate_compiled_text(h3_text, project_dir=target_dir)
+    seedance_issues = [(level, message) for level, message in (
+        ("ERROR", issue.removeprefix("ERROR: ")) for issue in prompt_override_issues(
+            seedance_text, "Seedance 编译产物")
+    )]
+    blockers = [issue for issue in compile_issues if issue.startswith("ERROR:")]
+    blockers.extend(f"{level}: {message}" for level, message in validate_issues + seedance_issues
+                    if level in ("ERROR", "FAIL"))
+    if blockers:
+        raise ValueError("；".join(blockers))
+    return data, h3_text, seedance_text, split_issues + compile_issues, validate_issues
+
+
+def save_prompts_file(project_dir: str, chapter: int, text: str) -> str:
     """持久化保存提示词文件到标准路径"""
     prompts_dir = os.path.join(project_dir, "prompts")
     h3_dir = os.path.join(project_dir, "h3")
     os.makedirs(prompts_dir, exist_ok=True)
     os.makedirs(h3_dir, exist_ok=True)
 
-    p_file = os.path.join(prompts_dir, f"ep-{ep:03d}.md")
-    with open(p_file, "w", encoding="utf-8") as f:
-        f.write(text)
+    p_file = os.path.join(prompts_dir, f"ch-{chapter:03d}.md")
+    _atomic_write_text(p_file, text)
 
     # 兼容写入 h3 目录
-    h3_file = os.path.join(h3_dir, f"h3-prompts-ep{ep}.md")
+    h3_file = os.path.join(h3_dir, f"h3-prompts-ch{chapter}.md")
     try:
-        with open(h3_file, "w", encoding="utf-8") as f:
-            f.write(text)
+        _atomic_write_text(h3_file, text)
     except Exception:
         pass
+
+    try:
+        source_manifest.write(project_dir, chapter, "storyboard")
+    except Exception:
+        logger.warning("source_manifest 写入失败 chapter=%s", chapter, exc_info=True)
 
     return p_file
 
 
-def save_seedance_file(project_dir: str, ep: int, text: str) -> str:
+def save_seedance_file(project_dir: str, chapter: int, text: str) -> str:
     """Seedance 2.0 中文协议编译产物（派生文件，与 H3 编译稿同层）。"""
     prompts_dir = os.path.join(project_dir, "prompts")
     os.makedirs(prompts_dir, exist_ok=True)
-    sd_file = os.path.join(prompts_dir, f"ep-{ep:03d}.seedance.md")
-    with open(sd_file, "w", encoding="utf-8") as f:
-        f.write(text)
+    sd_file = os.path.join(prompts_dir, f"ch-{chapter:03d}.seedance.md")
+    _atomic_write_text(sd_file, text)
     return sd_file
 
 
-def build_fallback_storyboard_text(script_text: str, ep: int, assets: List[Dict[str, Any]]) -> str:
+def build_fallback_storyboard_text(script_text: str, chapter: int, assets: List[Dict[str, Any]],
+                                  video_model_value: Optional[str] = None) -> str:
     """【legacy】旧协议文本生成器：仅供未迁移项目（无真源）的提示词手改兜底路径使用。"""
     chr_assets = [a for a in assets if a.get("kind") == "character"]
     scn_assets = [a for a in assets if a.get("kind") == "scene"]
@@ -568,12 +778,13 @@ def build_fallback_storyboard_text(script_text: str, ep: int, assets: List[Dict[
             ["开场环境渲染与人物登场"],
             ["核心冲突爆发与对话对峙"],
             ["危机加剧与情绪高潮"],
-            ["集末悬念与转折反转"],
+            ["章末悬念与转折反转"],
         ]
 
     out_lines = []
+    rule = video_model.segment_rule(video_model_value)
+    duration = int(rule.target_seconds or rule.preferred_min_seconds)
     for s_idx, seg in enumerate(segments_raw[:6], 1):
-        duration = 15 if s_idx in (1, len(segments_raw[:6])) else 12
         out_lines.append(f"## 段 {s_idx} · {duration}s\n")
         out_lines.append("[subject_definitions]")
         out_lines.append(f"Image 1 = {c1} ({c1_name})")
@@ -609,50 +820,33 @@ def _name_by_code(project_dir: str) -> Dict[str, str]:
     return {a.get("code", ""): a.get("name", "") for a in list_assets(project_dir) if a.get("code")}
 
 
-def _persist_storyboard_episode(target_dir: str, ep: int, data: Dict[str, Any], model: Optional[str] = None) -> Tuple[List[str], List[str]]:
-    """真源落盘 → 整集编译（H3 + Seedance）→ 校验。返回 (compile_issues, validate_issues)。"""
-    resolve_speaker_codes(data, target_dir)
-    save_storyboard(target_dir, ep, data, model=model)
-    h3_text, issues = compile_episode_text(data, target_dir)
-    save_prompts_file(target_dir, ep, h3_text)
-    save_seedance_file(target_dir, ep, compile_episode_seedance(data, target_dir))
-    validate_issues = [(lv, msg) for lv, msg in validate_compiled_text(h3_text)]
-    return issues, validate_issues
-
-
-def _recompile_segment_to_files(target_dir: str, ep: int, seg_id: int, data: Dict[str, Any], model: Optional[str] = None) -> Tuple[List[str], List[str]]:
-    """单段重编译并替换两份编译产物里的段块（真源已更新）。"""
-    h3_body, sd_body, issues = compile_segment_text(data, seg_id, target_dir)
-    if not h3_body:
-        return issues, []
-    seg = next((s for s in data.get("segments", []) if s.get("segment_id") == seg_id), None)
-    duration = int((seg or {}).get("duration_sec") or 12)
-    h3_block = f"## 段 {seg_id} · {duration}s\n\n{h3_body.strip()}"
-    sd_block = f"## 段 {seg_id} · {duration}s\n\n{(sd_body or '').strip()}"
-
-    p_file = find_prompt_file(target_dir, ep)
-    if p_file and os.path.isfile(p_file):
-        with open(p_file, "r", encoding="utf-8") as f:
-            full_text = f.read()
-        save_prompts_file(target_dir, ep, replace_segment_block(full_text, seg_id, h3_block))
+def _persist_storyboard_chapter(target_dir: str, chapter: int, data: Dict[str, Any],
+                                model: Optional[str] = None,
+                                ) -> Tuple[List[str], List[Tuple[str, str]], bool]:
+    """创作期保存真源；仅出片级字段与资产齐备时发布双语提示词。"""
+    data, h3_text, seedance_text, compile_issues, validate_issues = _compile_storyboard_candidate(
+        target_dir, chapter, data, model=model, authoring=True)
+    recompiled = bool(h3_text)
+    if recompiled:
+        _publish_storyboard_artifacts(target_dir, chapter, data, h3_text, seedance_text, model=model)
     else:
-        save_prompts_file(target_dir, ep, h3_block)
+        for seg in data.get("segments", []):
+            if isinstance(seg, dict):
+                seg["compile_issues"] = compile_issues[:4]
+        save_storyboard(target_dir, chapter, data, model=model, stage="authoring")
+        # 不写 source_manifest：这一次没有重新产出 prompts/，写清单会把「旧提示词」
+        # 记成当前编译产物，交付锁就会误判 fresh。保留上一次编译的旧清单，
+        # 让 storyboard 输入哈希自然变 stale，交付门就能拦住。没有旧清单时才落到 WARN。
+    return compile_issues, validate_issues, recompiled
 
-    sd_file = os.path.join(target_dir, "prompts", f"ep-{ep:03d}.seedance.md")
-    if os.path.isfile(sd_file):
-        with open(sd_file, "r", encoding="utf-8") as f:
-            sd_text = f.read()
-        save_seedance_file(target_dir, ep, replace_segment_block(sd_text, seg_id, sd_block))
-    else:
-        save_seedance_file(target_dir, ep, f"第 {ep} 集 · Seedance 2.0 提示词（Studio 中文分镜卡编译产物）\n\n{sd_block}")
 
-    save_storyboard(target_dir, ep, data, model=model)
-    validate_issues: List[Tuple[str, str]] = []
-    p_check = find_prompt_file(target_dir, ep)
-    if p_check and os.path.isfile(p_check):
-        with open(p_check, "r", encoding="utf-8") as f:
-            validate_issues = list(validate_compiled_text(f.read()))
-    return issues, validate_issues
+def _recompile_segment_to_files(target_dir: str, chapter: int, seg_id: int, data: Dict[str, Any],
+                                model: Optional[str] = None,
+                                ) -> Tuple[List[str], List[Tuple[str, str]], bool]:
+    """单段变更保存整章候选；不完整草稿不覆盖既有出片提示词。"""
+    if not any(seg.get("segment_id") == seg_id for seg in data.get("segments", [])):
+        raise ValueError(f"真源里没有段 {seg_id}")
+    return _persist_storyboard_chapter(target_dir, chapter, data, model=model)
 
 
 _SCRIPT_SHOT_RE = re.compile(r"【镜\s*(\d+)\s*】(.*)$")
@@ -678,14 +872,98 @@ def _parse_shot_head(rest: str) -> Optional[Tuple[str, str, float]]:
     return None
 
 
-def build_fallback_storyboard_json(script_text: str, ep: int, assets: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """无 LLM 兜底：从剧本【镜 N】行确定性构造中文分镜卡真源（每 3 镜并一段）。"""
+def _resolve_fallback_subject(
+    asset: Optional[Dict[str, Any]],
+    slot: int,
+    default_code: str,
+    default_name: str,
+    reg: Any = None,
+) -> Dict[str, Any]:
+    raw_code = str(
+        (asset or {}).get("look_id") or (asset or {}).get("code") or default_code
+    ).strip().upper()
+    base_code = default_code
+    try:
+        _, base_code, _, _ = asset_codes.normalize(raw_code)
+    except ValueError:
+        pass
+    eid = str((asset or {}).get("entity_id") or "").strip()
+    uid = str((asset or {}).get("look_uid") or "").strip() or None
+    lk_id = str((asset or {}).get("look_id") or raw_code or default_code).strip().upper()
+    name = str((asset or {}).get("name") or default_name)
+
+    if reg is not None and getattr(reg, "identities", None):
+        ident = reg.identities.get(eid) if eid else None
+        if ident is None:
+            ident = next(
+                (
+                    it
+                    for it in reg.identities.values()
+                    if it.status == "active" and not it.merged_into and it.base_code.upper() == base_code
+                ),
+                None,
+            )
+        if ident is not None:
+            eid = ident.entity_id
+            base_lk = next(
+                (
+                    lk
+                    for lk in reg.looks.values()
+                    if lk.entity_id == ident.entity_id
+                    and lk.variant_type == "base"
+                    and lk.status != "retired"
+                ),
+                None,
+            ) or next((lk for lk in reg.looks.values() if lk.entity_id == ident.entity_id), None)
+            if base_lk is not None:
+                uid = base_lk.uid
+                lk_id = base_lk.look_id
+            else:
+                lk_id = ident.base_code
+            if not (asset or {}).get("name"):
+                name = ident.canonical_name
+    if not eid:
+        eid = asset_codes.entity_id_for(base_code) if asset_codes.BASE_RE.fullmatch(base_code) else f"ENT-{base_code}"
+
+    return {
+        "slot": slot,
+        "entity_id": eid,
+        "look_uid": uid,
+        "look_id": lk_id,
+        "name": name,
+        "casting_evidence": {"source": "fallback"},
+    }
+
+
+def build_fallback_storyboard_json(
+    script_text: str, chapter: int, assets: List[Dict[str, Any]],
+    seg_lo: Optional[float] = None, seg_hi: Optional[float] = None,
+    seg_id_offset: int = 0, *, is_final: bool = True,
+    video_model_value: Optional[str] = None,
+    project_dir: Optional[str] = None,
+) -> Dict[str, Any]:
+    """无 LLM 兜底：从剧本【镜 N】行确定性构造中文分镜卡真源（每 3 镜并一段）。
+
+    段长 clamp 从出片档位真源派生（C-FALLBACK-RANGE@1 / R2）：调用方传
+    seg_duration_range_for(target_dir) 的展开值；缺省时按默认档
+    （video_model.segment_dur_range(None)）取，与存量行为等价。
+    seg_id_offset（C-BATCH@1）：批级兜底的段号偏移，产出段 segment_id = 1+offset..N+offset；
+    缺省 0 与存量行为等价（合并路径会全章重编，偏移仅用于批间产物连续）。
+    """
+    if seg_lo is None or seg_hi is None:
+        seg_lo, seg_hi = video_model.segment_dur_range(None)
+    reg = asset_store.load_registry(project_dir) if project_dir else None
     chr_assets = [a for a in assets if a.get("kind") == "character"]
     scn_assets = [a for a in assets if a.get("kind") == "scene"]
-    subjects = [{"slot": 1, "code": (chr_assets[0]["code"] if chr_assets else "CHR-001"),
-                 "name": (chr_assets[0].get("name") if chr_assets else "主角")}]
+    subjects = [
+        _resolve_fallback_subject(
+            chr_assets[0] if chr_assets else None, 1, "CHR-001", "主角", reg=reg
+        )
+    ]
     if scn_assets:
-        subjects.append({"slot": 2, "code": scn_assets[0]["code"], "name": scn_assets[0].get("name", "")})
+        subjects.append(
+            _resolve_fallback_subject(scn_assets[0], 2, "SCN-001", "", reg=reg)
+        )
 
     shots: List[Dict[str, Any]] = []
     cur_shot: Optional[Dict[str, Any]] = None
@@ -696,7 +974,8 @@ def build_fallback_storyboard_json(script_text: str, ep: int, assets: List[Dict[
             if head:
                 size, move, dur = head
                 cur_shot = {"no": len(shots) + 1, "size": size, "move": move,
-                            "dur_sec": dur, "action_cn": "", "action_en": "", "dialogue": []}
+                            "dur_sec": dur, "action_cn": "", "action_en": "",
+                            "dialogue": [], "cast_overrides": []}
                 shots.append(cur_shot)
             continue
         m = _SCRIPT_ACTION_RE.search(line)
@@ -718,75 +997,133 @@ def build_fallback_storyboard_json(script_text: str, ep: int, assets: List[Dict[
 
     if not shots:
         # 兜底也要兜得体面：罐头镜头只在剧本完全没有镜头行时出现
-        shots = [{"no": 1, "size": "中景", "move": "缓推", "dur_sec": 12.0,
-                  "action_cn": "主角登场，遭遇关键剧情转折，情绪推向冲突高点。", "action_en": "", "dialogue": []}]
+        shots = [{"no": i, "size": "中景", "move": "缓推", "dur_sec": 3.0,
+                  "action_cn": "主角登场，遭遇关键剧情转折，情绪推向冲突高点。",
+                  "action_en": "", "dialogue": [], "cast_overrides": []}
+                 for i in range(1, 6)]
 
     # 段概括从镜头动作派生（元文案「兜底拆解」会泄漏进出片提示词，不写）
     def _seg_summary(chunk_shots: List[Dict[str, Any]]) -> str:
         first = (chunk_shots[0].get("action_cn") or "").strip()
         return (first[:32] + "…") if len(first) > 32 else (first or "剧情按剧本镜头推进")
 
-    segments: List[Dict[str, Any]] = []
+    rule = video_model.segment_rule(video_model_value)
+    if rule.target_seconds is not None:
+        plan_shots = [{"no": sh["no"], "place": "", "dur": float(sh["dur_sec"]),
+                       "action": sh.get("action_cn", ""), "lines": []}
+                      for sh in shots]
+        groups, plan_notes, plan_error = plan_groups(
+            plan_shots, video_model=video_model_value, allow_short_final=is_final)
+        if not plan_error:
+            source_by_no = {sh["no"]: sh for sh in shots}
+            segments: List[Dict[str, Any]] = []
+            for group in groups:
+                chunk = []
+                for planned in group:
+                    copied = dict(source_by_no[planned["no"]])
+                    copied["dur_sec"] = planned["dur"]
+                    chunk.append(copied)
+                segments.append({
+                    "segment_id": len(segments) + 1 + seg_id_offset,
+                    "duration_sec": int(round(sum(sh["dur_sec"] for sh in chunk))),
+                    "frame_mode": "reference",
+                    "summary_cn": _seg_summary(chunk),
+                    "summary_en": "", "subjects": [dict(s) for s in subjects], "shots": chunk,
+                    "soundscape_cn": "", "soundscape_en": "",
+                    "music_cn": "", "music_en": "", "compile_issues": [],
+                    "prompt_override": None, "seedance_override": None,
+                })
+            return {"version": 1, "chapter": chapter, "style_en": "",
+                    "segments": segments, "issues": ["WARN: " + n for n in plan_notes]}
+        return {"version": 1, "chapter": chapter, "style_en": "", "segments": [],
+                "issues": ["ERROR: " + plan_error]}
+
+    segments = []
     chunk: List[Dict[str, Any]] = []
     for sh in shots:
         chunk.append(sh)
         total = sum(x["dur_sec"] for x in chunk)
         if len(chunk) >= 3 or total >= 12:
-            seg_id = len(segments) + 1
+            seg_id = len(segments) + 1 + seg_id_offset
             segments.append({
-                "segment_id": seg_id, "duration_sec": int(min(15, max(4, round(total)))),
+                "segment_id": seg_id, "duration_sec": int(min(int(seg_hi), max(int(seg_lo), round(total)))),
+                "frame_mode": "reference",
                 "summary_cn": _seg_summary(chunk),
-                "summary_en": "", "subjects": subjects, "shots": chunk,
+                "summary_en": "", "subjects": [dict(s) for s in subjects], "shots": chunk,
                 "soundscape_cn": "", "soundscape_en": "", "music_cn": "", "music_en": "",
                 "compile_issues": [], "prompt_override": None, "seedance_override": None,
             })
             chunk = []
     if chunk:
-        seg_id = len(segments) + 1
+        seg_id = len(segments) + 1 + seg_id_offset
         segments.append({
-            "segment_id": seg_id, "duration_sec": int(min(15, max(4, round(sum(x["dur_sec"] for x in chunk))))),
+            "segment_id": seg_id, "duration_sec": int(min(int(seg_hi), max(int(seg_lo), round(sum(x["dur_sec"] for x in chunk))))),
+            "frame_mode": "reference",
             "summary_cn": _seg_summary(chunk),
-            "summary_en": "", "subjects": subjects, "shots": chunk,
+            "summary_en": "", "subjects": [dict(s) for s in subjects], "shots": chunk,
             "soundscape_cn": "", "soundscape_en": "", "music_cn": "", "music_en": "",
             "compile_issues": [], "prompt_override": None, "seedance_override": None,
         })
 
-    return {"version": 1, "ep": ep, "style_en": "", "segments": segments}
+    return {"version": 1, "chapter": chapter, "style_en": "", "segments": segments}
 
 
 
 # 兼容别名：指令真源已上移 core（prompt_registry 动态引用），支持按剧目读取覆盖
-def _episode_card_sys_prompt(target_dir: Optional[str] = None) -> str:
+def _signals_for(target_dir: str, chapter: int) -> List[str]:
+    try:
+        from server.core import signals
+        return signals.active(signals.detect(target_dir, chapter))
+    except Exception:
+        return []
+
+
+def _record_rule_usage(target_dir: str, chapter: int, stage: str, gate: str,
+                       system_prompt: str, signals: Optional[List[str]],
+                       job_id: Optional[str] = None) -> None:
+    """D13：把本次提示词实际挂载的硬契约片段写进任务事件（只存 id/hash）。"""
+    try:
+        from server.core import studio_rules
+        studio_rules.record_prompt(target_dir, chapter, stage, gate,
+                                   "storyboard_card_director", system_prompt,
+                                   signals=signals or [], job_id=job_id)
+    except Exception as exc:
+        logger.warning("rule_usage 记录失败（不阻断生成）: %s", exc)
+
+
+def _chapter_card_sys_prompt(target_dir: Optional[str] = None, signals: Optional[List[str]] = None) -> str:
     if target_dir:
         try:
             from server.core.prompt_registry import prompt_registry
-            p = prompt_registry.get_prompt("storyboard_card_director", target_dir)
-            if p and p.get("system_prompt"):
-                return p["system_prompt"]
+            ex = prompt_registry.render_prompt_ex(
+                "storyboard_card_director", {}, target_dir,
+                target="storyboard_card_director", signals=signals or [])
+            if ex.get("system"):
+                return ex["system"]
         except Exception:
             pass
-    return episode_card_sys_prompt()
+    return chapter_card_sys_prompt(project_dir=target_dir)
 
 
-def _segment_card_sys_prompt(seg_id: int, target_dir: Optional[str] = None) -> str:
+def _segment_card_sys_prompt(seg_id: int, target_dir: Optional[str] = None,
+                             signals: Optional[List[str]] = None) -> str:
     if target_dir:
         try:
             from server.core.prompt_registry import prompt_registry
-            p = prompt_registry.get_prompt("segment_card_refine", target_dir)
-            if p and p.get("system_prompt"):
-                return p["system_prompt"]
+            ex = prompt_registry.render_prompt_ex(
+                "segment_card_refine", {}, target_dir,
+                target="storyboard_card_director", signals=signals or [])
+            if ex.get("system"):
+                return ex["system"]
         except Exception:
             pass
-    return segment_card_sys_prompt(seg_id)
+    return segment_card_sys_prompt(seg_id, project_dir=target_dir)
 
 
-def _card_retry_feedback(issues: List[str]) -> str:
-    return card_retry_feedback(issues)
 
-
-def _seg_card_reference_text(target_dir: str, ep: int, seg_id: int) -> str:
+def _seg_card_reference_text(target_dir: str, chapter: int, seg_id: int) -> str:
     """取该段现有内容作为重出参考：有真源取中文卡文本，否则取协议段块（legacy）。"""
-    data = load_storyboard(target_dir, ep)
+    data = load_storyboard(target_dir, chapter)
     if data:
         seg = next((s for s in data.get("segments", []) if s.get("segment_id") == seg_id), None)
         if seg:
@@ -800,7 +1137,7 @@ def _seg_card_reference_text(target_dir: str, ep: int, seg_id: int) -> str:
                     head = f"{d.get('speaker')}（{label}）" if label else d.get("speaker", "")
                     lines.append(f"台词 {head}：{d.get('line', '')}")
             return "\n".join(lines)
-    p_file = find_prompt_file(target_dir, ep)
+    p_file = find_prompt_file(target_dir, chapter)
     if p_file and os.path.isfile(p_file):
         try:
             with open(p_file, "r", encoding="utf-8") as f:
@@ -850,33 +1187,136 @@ def _card_output_usable(data: Optional[Dict[str, Any]]) -> bool:
     return bool(data and data.get("segments")) and any(s.get("shots") for s in data["segments"])
 
 
-def _apply_regenerated_segment_card(target_dir: str, ep: int, seg_id: int, card_text: str, model: Optional[str] = None) -> Tuple[Optional[Dict[str, Any]], List[str]]:
-    """单段重出后处理：解析中文卡 → 更新真源（该段手改稿一并作废）→ 单段重编译两份产物。
+def make_batch_validator(target_dir: str, chapter: int,
+                         project_dir: Optional[str] = None) -> Callable[[str], Tuple[bool, List[str]]]:
+    """C-VALIDATOR@1：批次校验回调（供 structured_llm.run_storyboard_batches 注入）。
 
-    真源不存在时先用剧本兜底拆解建底稿，再用新卡覆盖该段（避免真源只有一段、其余段消失）。
-    返回 (data, issues)；data 为 None 表示解析失败。
+    闭包按 parse_storyboard_card → _card_output_usable → batch_coverage_gate 顺序判定，
+    ok=False 时 errors 为 ERROR/WARN 文案列表（parse issues + 批覆盖门文案）。
+    validate_fn.batch_script 由编排侧在每批开始时绑定该批剧本文本（覆盖门口径入参）；
+    validate_fn.batch_data 持有最近一次成功 parse 的产物（C-AGENT@1 校验通过后直接取用，
+    免二次解析）；validate_fn.batch_produced 累计已通过批次的段数（fallback_fn 的
+    seg_id_offset 来源）。
     """
-    parsed, issues = parse_storyboard_card(card_text, ep, _name_by_code(target_dir))
+    name_map = _name_by_code(target_dir)
+    parse_dir = project_dir or target_dir
+    produced = {"count": 0}
+
+    def validate_fn(raw: str) -> Tuple[bool, List[str]]:
+        validate_fn.batch_data = None
+        try:
+            data, parse_issues = parse_storyboard_card(
+                raw, chapter, name_map, project_dir=parse_dir,
+                is_final=bool(getattr(validate_fn, "batch_is_final", False)))
+        except Exception as exc:
+            return False, [f"ERROR: 分镜卡解析异常: {exc}"]
+        if not _card_output_usable(data):
+            return False, list(parse_issues) + ["ERROR: 分镜卡没有任何段"]
+        if any(issue.startswith("ERROR:") for issue in parse_issues):
+            return False, list(parse_issues)
+        business_issues = storyboard_business_issues(data, parse_dir, stage="authoring")
+        if business_issues:
+            return False, list(parse_issues) + business_issues
+        gate = batch_coverage_gate(data, validate_fn.batch_script, parse_dir)
+        gate_msgs = [f"{lv}: {msg}" for lv, msg in gate]
+        if any(lv == "ERROR" for lv, _ in gate):
+            return False, gate_msgs + list(parse_issues)
+        produced["count"] += len((data or {}).get("segments") or [])
+        validate_fn.batch_data = data
+        return True, gate_msgs + list(parse_issues)
+
+    validate_fn.batch_data = None
+    validate_fn.batch_script = ""
+    validate_fn.batch_produced = produced
+    return validate_fn
+
+
+def validate_segment_card(target_dir: str, chapter: int, seg_id: int,
+                          card_text: str) -> Tuple[bool, List[str], Optional[Dict[str, Any]]]:
+    """C-SEG-MIGRATE@1：单段卡纯判定（parse → 段提取（无匹配取首段）→ shots 非空）。
+
+    不改真源不落盘。返回 (ok, errors, parsed_seg)：parsed_seg 为归位后的 new_seg
+    （segment_id=seg_id、override 置空）或 None；errors 为 parse issues，
+    失败时追加「ERROR: 第 N 段输出未按中文分镜卡格式解析成功」。
+    """
+    current = load_storyboard(target_dir, chapter) or {}
+    current_segments = current.get("segments") or []
+    last_segment_id = max((int(s.get("segment_id") or 0) for s in current_segments
+                           if isinstance(s, dict)), default=seg_id)
+    try:
+        parsed, issues = parse_storyboard_card(
+            card_text, chapter, _name_by_code(target_dir), project_dir=target_dir,
+            is_final=(seg_id == last_segment_id))
+    except Exception as exc:
+        return False, [f"ERROR: 分镜卡解析异常: {exc}"], None
     seg_list = (parsed or {}).get("segments", [])
     new_seg = next((s for s in seg_list if s.get("segment_id") == seg_id), None) or (seg_list[0] if seg_list else None)
     if not new_seg or not new_seg.get("shots"):
-        return None, issues + [f"ERROR: 第 {seg_id} 段输出未按中文分镜卡格式解析成功"]
+        return False, list(issues) + [f"ERROR: 第 {seg_id} 段输出未按中文分镜卡格式解析成功"], None
+    if any(issue.startswith("ERROR:") for issue in issues):
+        return False, list(issues), None
+    business_issues = storyboard_business_issues(
+        {"segments": [new_seg]}, target_dir, stage="authoring")
+    if business_issues:
+        return False, list(issues) + business_issues, None
     new_seg["segment_id"] = seg_id
     new_seg["prompt_override"] = None
     new_seg["seedance_override"] = None
+    return True, list(issues), new_seg
 
-    data = load_storyboard(target_dir, ep)
+
+def _persist_regenerated_segment(target_dir: str, chapter: int, seg_id: int,
+                                 new_seg: Dict[str, Any],
+                                 model: Optional[str] = None) -> Tuple[Dict[str, Any], List[str], bool]:
+    """C-SEG-MIGRATE@1 第二段：校验通过后一次落盘（真源该段替换 + 单段重编译两份产物）。
+
+    真源不存在时先用剧本兜底拆解建底稿，再用新卡覆盖该段（避免真源只有一段、其余段消失）。
+    返回 (data, persist_issues)。
+    """
+    data = load_storyboard(target_dir, chapter)
     if not data:
-        data = build_fallback_storyboard_json(find_script_text(target_dir, ep), ep, list_assets(target_dir))
+        data = build_fallback_storyboard_json(
+            find_script_text(target_dir, chapter), chapter, list_assets(target_dir),
+            video_model_value=video_model.read_video_model(target_dir),
+            project_dir=target_dir)
     segs = [s for s in data.get("segments", []) if s.get("segment_id") != seg_id]
     segs.append(new_seg)
     segs.sort(key=lambda s: s.get("segment_id") or 0)
     data["segments"] = segs
 
     resolve_speaker_codes(data, target_dir)
-    compile_issues, validate_issues = _recompile_segment_to_files(target_dir, ep, seg_id, data, model=model)
-    all_issues = issues + compile_issues + [f"{lv}: {msg}" for lv, msg in validate_issues]
-    return data, all_issues
+    compile_issues, validate_issues, recompiled = _recompile_segment_to_files(
+        target_dir, chapter, seg_id, data, model=model)
+    return data, compile_issues + [f"{lv}: {msg}" for lv, msg in validate_issues], recompiled
+
+
+def _apply_regenerated_segment_card(target_dir: str, chapter: int, seg_id: int, card_text: str,
+                                    model: Optional[str] = None,
+                                    ) -> Tuple[Optional[Dict[str, Any]], List[str], bool]:
+    """单段重出后处理：validate_segment_card 纯判定 → 通过后一次落盘编译（两段式）。
+
+    解析判定与落盘拆离（C-SEG-MIGRATE@1）：判定失败返回 (None, issues) 不写盘。
+    """
+    ok, issues, new_seg = validate_segment_card(target_dir, chapter, seg_id, card_text)
+    if not ok or new_seg is None:
+        return None, issues, False
+    data, persist_issues, recompiled = _persist_regenerated_segment(
+        target_dir, chapter, seg_id, new_seg, model=model)
+    return data, issues + persist_issues, recompiled
+
+
+def _require_prompt_duration(prompt: str, segment_id: int, is_final: bool, project_dir: str) -> None:
+    rule = video_model.segment_rule(video_model.read_video_model(project_dir))
+    if rule.target_seconds is None:
+        return
+    match = re.search(r"段\s*%d\s*[·:：]\s*(\d+(?:\.\d+)?)\s*s" % segment_id, prompt)
+    duration = float(match.group(1)) if match else 0.0
+    if not video_model.duration_matches_rule(rule, duration, is_final=is_final):
+        expected = ("%g~%g" % (rule.min_seconds, rule.target_seconds)
+                    if is_final else "%g" % rule.target_seconds)
+        raise HTTPException(status_code=409, detail=(
+            "第 %d 段手改稿时长必须为 %s 秒；当前为 %gs" %
+            (segment_id, expected, duration)))
 
 
 @router.post("/api/storyboard/update-segment-prompt")
@@ -889,7 +1329,7 @@ async def update_segment_prompt(req: UpdateSegmentPromptRequest):
     """
     target_dir = get_active_project_dir(req.project or req.drama)
     track = "seedance" if req.track == "seedance" else "h3"
-    data = load_storyboard(target_dir, req.ep)
+    data = load_storyboard(target_dir, req.chapter)
 
     if data:
         seg = next((s for s in data.get("segments", []) if s.get("segment_id") == req.segment_id), None)
@@ -898,15 +1338,36 @@ async def update_segment_prompt(req: UpdateSegmentPromptRequest):
         prompt = (req.prompt or "").strip()
         if not prompt:
             seg["prompt_override" if track == "h3" else "seedance_override"] = None
-            message = f"第 {req.ep} 集第 {req.segment_id} 段手改稿已清除，回到编译稿"
+            message = f"第 {req.chapter} 章第 {req.segment_id} 段手改稿已清除，回到编译稿"
         else:
+            last_segment_id = max((int(s.get("segment_id") or 0) for s in data.get("segments", [])
+                                   if isinstance(s, dict)), default=req.segment_id)
+            _require_prompt_duration(prompt, req.segment_id,
+                                     req.segment_id == last_segment_id, target_dir)
             seg["prompt_override" if track == "h3" else "seedance_override"] = prompt
-            message = f"第 {req.ep} 集第 {req.segment_id} 段手改稿已保存（与分镜卡不同步）"
-        save_storyboard(target_dir, req.ep, data)
-        res = get_h3_segments_response(target_dir, req.ep)
+            message = f"第 {req.chapter} 章第 {req.segment_id} 段手改稿已保存（与分镜卡不同步）"
+        try:
+            source_path = storyboard_path(target_dir, req.chapter)
+            prompts_path = os.path.join(target_dir, "prompts", f"ch-{req.chapter:03d}.md")
+            prompts_were_current = bool(
+                os.path.isfile(prompts_path) and
+                os.stat(source_path).st_mtime_ns <= os.stat(prompts_path).st_mtime_ns
+            )
+            save_storyboard(target_dir, req.chapter, data, stage="authoring")
+            if prompts_were_current:
+                for path in (
+                    prompts_path,
+                    os.path.join(target_dir, "prompts", f"ch-{req.chapter:03d}.seedance.md"),
+                    os.path.join(target_dir, "h3", f"h3-prompts-ch{req.chapter}.md"),
+                ):
+                    if os.path.isfile(path):
+                        os.utime(path, None)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        res = get_h3_segments_response(target_dir, req.chapter)
         return {
             "ok": True,
-            "ep": req.ep,
+            "chapter": req.chapter,
             "segment_id": req.segment_id,
             "track": track,
             "message": message,
@@ -914,30 +1375,37 @@ async def update_segment_prompt(req: UpdateSegmentPromptRequest):
         }
 
     # legacy 兼容：无真源时保持旧行为（改写提示词文件）
-    p_file = find_prompt_file(target_dir, req.ep)
-    if not p_file or not os.path.isfile(p_file):
-        # 尝试自动从剧本创建初始提示词
-        script_text = find_script_text(target_dir, req.ep)
+    p_file = find_prompt_file(target_dir, req.chapter)
+    if p_file and os.path.isfile(p_file):
+        with open(p_file, "r", encoding="utf-8") as f:
+            full_text = f.read()
+    else:
+        script_text = find_script_text(target_dir, req.chapter)
         all_assets = list_assets(target_dir)
-        fallback_text = build_fallback_storyboard_text(script_text, req.ep, all_assets)
-        p_file = save_prompts_file(target_dir, req.ep, fallback_text)
-
-    with open(p_file, "r", encoding="utf-8") as f:
-        full_text = f.read()
+        full_text = build_fallback_storyboard_text(
+            script_text, req.chapter, all_assets,
+            video_model_value=video_model.read_video_model(target_dir))
 
     if track == "seedance":
         raise HTTPException(status_code=409, detail="当前项目还没有中文分镜卡真源，请先重新分镜后再手改 Seedance 提示词")
 
     new_seg_text = req.prompt.strip() + "\n\n" if re.match(rf"^##?\s*段\s+{req.segment_id}", req.prompt.strip()) else req.prompt.strip()
+    segment_titles = re.findall(r"(?m)^##?\s*段\s+(\d+)\s*[·:：]", full_text)
+    last_segment_id = max((int(value) for value in segment_titles), default=req.segment_id)
+    _require_prompt_duration(new_seg_text, req.segment_id,
+                             req.segment_id == last_segment_id, target_dir)
+    override_errors = prompt_override_issues(new_seg_text, f"第 {req.segment_id} 段手改稿")
+    if override_errors:
+        raise HTTPException(status_code=422, detail="；".join(override_errors))
     full_text = replace_segment_block(full_text, req.segment_id, new_seg_text)
-    save_prompts_file(target_dir, req.ep, full_text)
-    res = get_h3_segments_response(target_dir, req.ep)
+    save_prompts_file(target_dir, req.chapter, full_text)
+    res = get_h3_segments_response(target_dir, req.chapter)
     return {
         "ok": True,
-        "ep": req.ep,
+        "chapter": req.chapter,
         "segment_id": req.segment_id,
         "track": track,
-        "message": f"第 {req.ep} 集第 {req.segment_id} 段提示词已保存更新",
+        "message": f"第 {req.chapter} 章第 {req.segment_id} 段提示词已保存更新",
         "segments": res.get("segments", []),
     }
 
@@ -950,7 +1418,7 @@ async def update_segment_card(req: UpdateSegmentCardRequest):
     才清掉 override 并重编译。
     """
     target_dir = get_active_project_dir(req.project or req.drama)
-    data = load_storyboard(target_dir, req.ep)
+    data = load_storyboard(target_dir, req.chapter)
     if not data:
         raise HTTPException(status_code=409, detail="当前项目还没有中文分镜卡真源，请先重新分镜")
 
@@ -963,7 +1431,7 @@ async def update_segment_card(req: UpdateSegmentCardRequest):
         return {
             "ok": False,
             "needs_override_clear": True,
-            "ep": req.ep,
+            "chapter": req.chapter,
             "segment_id": req.segment_id,
             "message": f"第 {req.segment_id} 段有手改稿；保存分镜卡将覆盖手改稿并重新编译，请确认",
         }
@@ -973,47 +1441,92 @@ async def update_segment_card(req: UpdateSegmentCardRequest):
         seg["seedance_override"] = None
 
     # 应用 patch（只更新提供的字段）
-    if req.summary_cn is not None:
-        seg["summary_cn"] = req.summary_cn.strip()
-    if req.soundscape_cn is not None:
-        seg["soundscape_cn"] = req.soundscape_cn.strip()
-    if req.music_cn is not None:
-        seg["music_cn"] = req.music_cn.strip()
+    for cn_field, en_field in (
+        ("summary_cn", "summary_en"),
+        ("soundscape_cn", "soundscape_en"),
+        ("music_cn", "music_en"),
+    ):
+        value = getattr(req, cn_field)
+        if value is not None:
+            value = value.strip()
+            if value != str(seg.get(cn_field) or "").strip():
+                seg[cn_field] = value
+                seg[en_field] = ""
+    reg = asset_store.load_registry(target_dir)
+    if req.frame_mode is not None:
+        seg["frame_mode"] = req.frame_mode
+
     if req.subjects is not None:
-        cleaned_subjects = []
-        valid_codes = set(_name_by_code(target_dir))
+        next_subjects: List[Dict[str, Any]] = []
         for s in req.subjects:
-            code = (s.get("code") or "").strip().upper()
-            if not code:
-                continue
-            if not re.fullmatch(r"[A-Z]{2,4}-\d{2,4}", code):
-                raise HTTPException(status_code=422, detail=f"资产代码 {code} 格式不合法（应为 CHR-001 / SCN-001 这类代码）")
-            if valid_codes and code not in valid_codes:
-                raise HTTPException(status_code=422, detail=f"未知资产代码 {code}，请从资产库选择")
-            cleaned_subjects.append({
-                "slot": int(s.get("slot") or len(cleaned_subjects) + 1),
-                "code": code,
-                "name": s.get("name") or "",
-            })
-        if not cleaned_subjects:
+            for label_val in (s.look_id,):
+                if label_val is not None and str(label_val).strip():
+                    try:
+                        asset_codes.normalize(str(label_val).strip())
+                    except ValueError as exc:
+                        raise HTTPException(
+                            status_code=422,
+                            detail=f"资产代码 {label_val} 格式不合法（应为 CHR-001 或 CHR-001-O1 等标准编码）",
+                        ) from exc
+            slot_payload = s.model_dump(exclude_none=True)
+            next_subjects.append(slot_payload)
+        if not next_subjects:
             raise HTTPException(status_code=422, detail="至少保留一个主体槽位")
-        seg["subjects"] = cleaned_subjects
+        if next_subjects != seg.get("subjects"):
+            seg["subjects"] = next_subjects
+            for shot in seg.get("shots", []):
+                if isinstance(shot, dict):
+                    shot["action_en"] = ""
     if req.shots is not None:
         existing = {sh.get("no"): sh for sh in seg.get("shots", [])}
         new_shots: List[Dict[str, Any]] = []
         for sh_patch in req.shots:
             base = dict(existing.get(sh_patch.no) or {
                 "no": sh_patch.no, "size": "中景", "move": "固定机位",
-                "dur_sec": 4.0, "action_cn": "", "action_en": "", "dialogue": [],
+                "dur_sec": 4.0, "action_cn": "", "action_en": "",
+                "dialogue": [], "cast_overrides": [],
             })
+            visual_changed = False
             if sh_patch.size is not None:
-                base["size"] = sh_patch.size.strip()
+                value = sh_patch.size.strip()
+                if value != base.get("size"):
+                    base["size"] = value
+                    visual_changed = True
             if sh_patch.move is not None:
-                base["move"] = sh_patch.move.strip()
+                value = sh_patch.move.strip()
+                if value != base.get("move"):
+                    base["move"] = value
+                    visual_changed = True
             if sh_patch.dur_sec is not None:
-                base["dur_sec"] = max(0.5, float(sh_patch.dur_sec))
+                duration = float(sh_patch.dur_sec)
+                if not SHOT_MIN - 1e-9 <= duration <= SHOT_MAX + 1e-9:
+                    raise HTTPException(status_code=422, detail=(
+                        "单镜时长须在 %g~%g 秒内" % (SHOT_MIN, SHOT_MAX)))
+                if duration != float(base.get("dur_sec") or 0):
+                    visual_changed = True
+                base["dur_sec"] = duration
             if sh_patch.action_cn is not None:
-                base["action_cn"] = sh_patch.action_cn.strip()
+                value = sh_patch.action_cn.strip()
+                if value != str(base.get("action_cn") or "").strip():
+                    visual_changed = True
+                base["action_cn"] = value
+            if sh_patch.cast_overrides is not None:
+                next_overrides = [ov.model_dump(exclude_none=True) for ov in sh_patch.cast_overrides]
+                for ov_dict in next_overrides:
+                    if ov_dict.get("look_id"):
+                        try:
+                            asset_codes.normalize(str(ov_dict["look_id"]).strip())
+                        except ValueError as exc:
+                            raise HTTPException(
+                                status_code=422,
+                                detail=f"cast_overrides look_id {ov_dict['look_id']} 格式不合法",
+                            ) from exc
+                if next_overrides != base.get("cast_overrides"):
+                    base["cast_overrides"] = next_overrides
+            else:
+                base.setdefault("cast_overrides", [])
+            if visual_changed:
+                base["action_en"] = ""
             if sh_patch.dialogue is not None:
                 cleaned_dialogue = []
                 for d in sh_patch.dialogue:
@@ -1023,7 +1536,8 @@ async def update_segment_card(req: UpdateSegmentCardRequest):
                     cleaned_dialogue.append({
                         "speaker": (d.get("speaker") or "").strip() or "主角",
                         "speaker_code": d.get("speaker_code"),
-                        "mode": d.get("mode") if d.get("mode") in ("inner", "voiceover", "on_screen") else "on_screen",
+                        "mode": d.get("mode") if d.get("mode") in ("inner", "voiceover", "on_screen", "media") else "on_screen",
+                        "media": (d.get("media") or "").strip(),
                         "emotion": (d.get("emotion") or "").strip(),
                         "line": line,
                     })
@@ -1036,110 +1550,226 @@ async def update_segment_card(req: UpdateSegmentCardRequest):
             sh["no"] = i + 1
         seg["shots"] = new_shots
         total = sum(float(sh.get("dur_sec") or 0) for sh in new_shots)
-        seg["duration_sec"] = int(min(15, max(4, round(total))))
+        rule = video_model.segment_rule(video_model.read_video_model(target_dir))
+        if rule.target_seconds is not None:
+            seg["duration_sec"] = int(round(total))
+            last_segment_id = max((int(s.get("segment_id") or 0) for s in data.get("segments", [])
+                                   if isinstance(s, dict)), default=req.segment_id)
+            duration_errors = segment_duration_issues(
+                seg, rule, is_final=(req.segment_id == last_segment_id))
+            if duration_errors:
+                raise HTTPException(status_code=422, detail="；".join(duration_errors))
+        else:
+            seg["duration_sec"] = int(min(rule.max_seconds, max(rule.min_seconds, round(total))))
 
-    seg["compile_issues"] = []
+    casting_warns: List[str] = []
+    if reg.identities and (
+        req.subjects is not None
+        or any(sh.cast_overrides is not None for sh in (req.shots or []))
+        or any(isinstance(sh, dict) and sh.get("cast_overrides") for sh in seg.get("shots", []))
+    ):
+        casting_findings = asset_validate.validate_storyboard_casting(
+            reg, req.chapter, {"segments": [seg]}, strict_new=req.strict_new
+        )
+        casting_fails = [f for f in casting_findings if f.get("level") == "FAIL"]
+        if casting_fails:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": casting_fails[0].get("code", "asset.casting.invalid"),
+                    "message": "；".join(f.get("message", "") for f in casting_fails),
+                    "findings": casting_fails,
+                },
+            )
+        casting_warns = [
+            f"WARN: {f.get('message', '')}"
+            for f in casting_findings
+            if f.get("level") != "FAIL"
+        ]
+        # merged source 自动改写为 merge target（保持 look_uid 原值不变）
+        def _resolve_target_eid(eid: str) -> str:
+            cur = eid
+            seen = {cur}
+            while cur in reg.identities and reg.identities[cur].merged_into:
+                nxt = reg.identities[cur].merged_into
+                if not nxt or nxt in seen:
+                    break
+                seen.add(nxt)
+                cur = nxt
+            return cur
+
+        for subj in seg.get("subjects") or []:
+            if not isinstance(subj, dict):
+                continue
+            eid = str(subj.get("entity_id") or "").strip()
+            target_eid = _resolve_target_eid(eid)
+            if target_eid != eid:
+                subj["entity_id"] = target_eid
+                uid = str(subj.get("look_uid") or "").strip()
+                if uid and uid in reg.looks:
+                    subj["look_id"] = reg.looks[uid].look_id
+        for sh in seg.get("shots") or []:
+            if not isinstance(sh, dict):
+                continue
+            for ov in sh.get("cast_overrides") or []:
+                if not isinstance(ov, dict):
+                    continue
+                eid = str(ov.get("entity_id") or "").strip()
+                target_eid = _resolve_target_eid(eid)
+                if target_eid != eid:
+                    ov["entity_id"] = target_eid
+                    uid = str(ov.get("look_uid") or "").strip()
+                    if uid and uid in reg.looks:
+                        ov["look_id"] = reg.looks[uid].look_id
+
+    seg["compile_issues"] = list(casting_warns)
     resolve_speaker_codes(data, target_dir)
-    compile_issues, validate_issues = _recompile_segment_to_files(target_dir, req.ep, req.segment_id, data)
-    seg["compile_issues"] = compile_issues + [f"{lv}: {msg}" for lv, msg in validate_issues[:4]]
+    try:
+        compile_issues, validate_issues, recompiled = _recompile_segment_to_files(
+            target_dir, req.chapter, req.segment_id, data)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    combined_issues = list(casting_warns) + list(compile_issues) + [f"{lv}: {msg}" for lv, msg in validate_issues]
+    seg["compile_issues"] = list(casting_warns) + list(compile_issues) + [f"{lv}: {msg}" for lv, msg in validate_issues[:4]]
+    if casting_warns:
+        save_storyboard(
+            target_dir, req.chapter, data,
+            stage="delivery" if recompiled else "authoring",
+        )
 
-    res = get_h3_segments_response(target_dir, req.ep)
+    res = get_h3_segments_response(target_dir, req.chapter)
     return {
         "ok": True,
-        "ep": req.ep,
+        "chapter": req.chapter,
         "segment_id": req.segment_id,
-        "message": f"第 {req.ep} 集第 {req.segment_id} 段分镜卡已保存并重新编译",
-        "recompiled": True,
-        "issues": compile_issues + [f"{lv}: {msg}" for lv, msg in validate_issues],
+        "message": (f"第 {req.chapter} 章第 {req.segment_id} 段分镜卡已保存并重新编译" if recompiled else
+                    f"第 {req.chapter} 章第 {req.segment_id} 段草稿已保存；补齐出片字段与参考图后可编译"),
+        "recompiled": recompiled,
+        "issues": combined_issues,
         "segments": res.get("segments", []),
     }
 
 
-@router.post("/api/storyboard/regenerate-segment")
+@router.post("/api/storyboard/regenerate-segment", deprecated=True)
 async def regenerate_segment(req: RegenerateSegmentRequest):
-    """单段重新规划分镜（中文分镜卡），真实请求大模型生成并重编译该段双语提示词。"""
+    """【deprecated 旧同步路由】单段重新规划分镜（中文分镜卡）。
+
+    C-SEG-MIGRATE@1：生成经 PydanticAI 通用通道（build_text_agent + run_agent_text），
+    单段卡校验进 output_validator（校验失败自动回喂重试），校验通过后一次落盘编译。
+
+    前端已改走 durable 任务总线（POST /api/storyboard/regenerate-segment/jobs +
+    GET /api/tasks/{id}/events），可断线续传、可取消；本路由保留兼容旧调用方，
+    无测试依赖其同步返回。请求内执行缺少台账与取消语义，新功能不要接入这里。
+    """
+    from server.core.structured_llm import LLMValidationError, build_text_agent, run_agent_text
+
     target_dir = get_active_project_dir(req.project or req.drama)
     all_assets = list_assets(target_dir)
-    script_text = find_script_text(target_dir, req.ep)
+    script_text = find_script_text(target_dir, req.chapter)
 
     seg_id = req.segment_id or 1
     assets_hint = "\n".join([f"- {a['code']}: {a.get('name', '')} ({a.get('role', '')})" for a in all_assets[:12]])
 
-    sys_p = _segment_card_sys_prompt(seg_id, target_dir=target_dir)
+    sys_p = _segment_card_sys_prompt(seg_id, target_dir=target_dir,
+                                     signals=_signals_for(target_dir, req.chapter))
     user_p = _segment_card_user_prompt(seg_id, script_text, assets_hint,
-                                       _seg_card_reference_text(target_dir, req.ep, seg_id),
+                                       _seg_card_reference_text(target_dir, req.chapter, seg_id),
                                        target_dir=target_dir)
 
     router_inst = ProviderRouter(project_dir=target_dir)
-    target_model = router_inst.cfg.models.text or router_inst.cfg.model or "spark-x2.6"
+    cfg = router_inst.cfg
+    target_model = cfg.models.text or cfg.model or "spark-x2.6"
     drama_key = os.path.basename(target_dir)
+
+    def validate_fn(raw: str) -> Tuple[bool, List[str]]:
+        # 单段卡校验（parse + 段提取 + shots 非空）进 validator，重试自动回喂；
+        # 解析产物经闭包属性传递（C-AGENT-GEN@1 产物传递约定），成功路径免二次解析。
+        validate_fn.parsed_seg = None
+        ok, errors, parsed_seg = validate_segment_card(target_dir, req.chapter, seg_id, raw)
+        if ok:
+            validate_fn.parsed_seg = parsed_seg
+            validate_fn.last_issues = list(errors)
+        return ok, errors
+
+    validate_fn.parsed_seg = None
+    validate_fn.last_issues = []
 
     async with task_manager.track_context(
         job_type="storyboard_segment",
-        title=f"第 {req.ep} 集第 {seg_id} 段分镜重出",
+        title=f"第 {req.chapter} 章第 {seg_id} 段分镜重出",
         detail=f"剧目: {drama_key} | 模型: {target_model}",
         project=req.project or drama_key,
-        ep=req.ep,
+        ep=req.chapter,
         segment_id=seg_id,
         kind="llm",
         model=target_model,
         payload={
             "stage": "storyboard",
             "project": req.project or drama_key,
-            "ep": req.ep,
+            "chapter": req.chapter,
             "segment_id": seg_id,
         },
     ) as task_ctx:
+        _record_rule_usage(target_dir, req.chapter, "storyboard", "h3", sys_p,
+                           _signals_for(target_dir, req.chapter), job_id=task_ctx.job_id)
         await task_ctx.report_progress(0.2, "大模型正在构思分镜镜头与运镜...")
         try:
-            new_seg_content = await router_inst.complete_text(
-                prompt=user_p,
-                system_prompt=sys_p,
-                max_tokens=4000,
-            )
-        except Exception as e:
-            logger.error(f"大模型重出第 {seg_id} 段失败: {e}", exc_info=True)
+            agent = build_text_agent(cfg, max_tokens=8000, validate_fn=validate_fn,
+                                     trace_stage="segment_refine")
+            new_seg_content = (await run_agent_text(agent, sys_p, user_p)).strip()
+        except LLMValidationError as e:
+            logger.error(f"大模型重出第 {seg_id} 段校验重试耗尽: {e}", exc_info=True)
+            errs = getattr(e, "errors", None) or [str(e)]
+            task_ctx.set_result({"ok": False, "segment_id": seg_id, "error": errs[-1]})
             return {
                 "ok": False,
-                "ep": req.ep,
+                "chapter": req.chapter,
+                "segment_id": seg_id,
+                "error": errs[-1],
+            }
+        except Exception as e:
+            logger.error(f"大模型重出第 {seg_id} 段失败: {e}", exc_info=True)
+            task_ctx.set_result({"ok": False, "segment_id": seg_id, "error": str(e)})
+            return {
+                "ok": False,
+                "chapter": req.chapter,
                 "segment_id": seg_id,
                 "error": f"大模型生成失败: {str(e)}，请检查模型 API 配置或网络连接",
             }
 
-        new_seg_content = (new_seg_content or "").strip()
         if not new_seg_content:
+            task_ctx.set_result({"ok": False, "segment_id": seg_id, "error": "大模型返回内容为空"})
             return {
                 "ok": False,
-                "ep": req.ep,
+                "chapter": req.chapter,
                 "segment_id": seg_id,
                 "error": "大模型返回内容为空，未生成有效分镜提示词",
             }
 
         await task_ctx.report_progress(0.7, "正在解析中文分镜卡并重编译提示词...")
-        data, all_issues = _apply_regenerated_segment_card(target_dir, req.ep, seg_id, new_seg_content, model=target_model)
-        if data is None:
-            # 有界重试：把解析问题喂回模型再试一次（传输成功但格式漂移是高发故障）
-            retry_prompt = user_p + "\n\n" + _card_retry_feedback(all_issues)
-            logger.warning(
-                "storyboard ep=%s seg=%s 第 1 次输出未按中文卡解析（已带反馈重试）。原始输出前 400 字: %r",
-                req.ep, seg_id, new_seg_content[:400],
-            )
-            try:
-                new_seg_content = (await router_inst.complete_text(prompt=retry_prompt, system_prompt=sys_p, max_tokens=4000) or "").strip()
-            except Exception as e:
-                logger.error(f"重试请求失败: {e}", exc_info=True)
-                new_seg_content = ""
-            if new_seg_content:
-                data, all_issues = _apply_regenerated_segment_card(target_dir, req.ep, seg_id, new_seg_content, model=target_model)
-        if data is None:
-            return {
-                "ok": False,
-                "ep": req.ep,
-                "segment_id": seg_id,
-                "error": "；".join(all_issues[-2:]) or "两次输出均未按中文分镜卡格式解析成功",
-            }
+        new_seg = validate_fn.parsed_seg
+        try:
+            if new_seg is None:
+                # 防御：validator 已放行但闭包产物缺失（正常不会发生），退回完整两段式入口
+                data, all_issues, recompiled = _apply_regenerated_segment_card(
+                    target_dir, req.chapter, seg_id, new_seg_content, model=target_model)
+                if data is None:
+                    return {
+                        "ok": False,
+                        "chapter": req.chapter,
+                        "segment_id": seg_id,
+                        "error": "；".join(all_issues[-2:]) or "输出未按中文分镜卡格式解析成功",
+                    }
+            else:
+                data, persist_issues, recompiled = _persist_regenerated_segment(
+                    target_dir, req.chapter, seg_id, new_seg, model=target_model)
+                all_issues = list(validate_fn.last_issues) + persist_issues
+        except ValueError as exc:
+            task_ctx.set_result({"ok": False, "segment_id": seg_id, "error": str(exc)})
+            return {"ok": False, "chapter": req.chapter, "segment_id": seg_id,
+                    "error": f"分镜未通过业务门禁，旧产物未覆盖：{exc}"}
 
-        res = get_h3_segments_response(target_dir, req.ep)
+        res = get_h3_segments_response(target_dir, req.chapter)
         segs = res.get("segments") or []
         target_seg = next((s for s in segs if s["segment_id"] == seg_id), None)
 
@@ -1152,340 +1782,77 @@ async def regenerate_segment(req: RegenerateSegmentRequest):
 
         return {
             "ok": True,
-            "ep": req.ep,
+            "chapter": req.chapter,
             "segment_id": seg_id,
             "segment": target_seg,
             "prompt": target_seg.get("full_prompt", "") if target_seg else new_seg_content,
-            "message": f"第 {req.ep} 集第 {seg_id} 段已由大模型成功重新生成",
+            "message": (f"第 {req.chapter} 章第 {seg_id} 段已由大模型成功重新生成并编译" if recompiled else
+                        f"第 {req.chapter} 章第 {seg_id} 段草稿已生成；补齐出片字段与参考图后可编译"),
+            "recompiled": recompiled,
             "issues": all_issues,
             "segments": segs,
         }
 
 
-@router.post("/api/storyboard/regenerate-segment-stream", operation_id="storyboard_regenerate_segment_stream", response_class=StreamingResponse)
-@router.post("/api/storyboard/regenerate-segment/stream", response_class=StreamingResponse)
-async def regenerate_segment_stream(req: RegenerateSegmentRequest):
-    """单段重新规划分镜（中文分镜卡流式输出 + [EN] 槽位静默收集），完成后重编译该段。"""
-    target_dir = get_active_project_dir(req.project or req.drama)
-    all_assets = list_assets(target_dir)
-    script_text = find_script_text(target_dir, req.ep)
-
-    seg_id = req.segment_id or 1
-    req_id = f"regen-seg-{int(time.time()*1000)}"
-    assets_hint = "\n".join([f"- {a['code']}: {a.get('name', '')} ({a.get('role', '')})" for a in all_assets[:12]])
-
-    sys_p = _segment_card_sys_prompt(seg_id, target_dir=target_dir)
-    user_p = _segment_card_user_prompt(seg_id, script_text, assets_hint,
-                                       _seg_card_reference_text(target_dir, req.ep, seg_id),
-                                       target_dir=target_dir)
-
-    async def sse_generator() -> AsyncGenerator[str, None]:
-        t0 = time.time()
-        yield f"event: request_started\ndata: {json.dumps({'status': 'started', 'request_id': req_id, 'ep': req.ep, 'segment_id': seg_id}, ensure_ascii=False)}\n\n"
-        yield f"event: progress\ndata: {json.dumps({'stage': 'storyboard', 'message': f'正在为第 {seg_id} 段重新构思视听分镜...'}, ensure_ascii=False)}\n\n"
-
-        router_inst = ProviderRouter(project_dir=target_dir)
-        target_model = router_inst.cfg.models.text or router_inst.cfg.model or "spark-x2.6"
-        drama_key = os.path.basename(target_dir)
-
-        full_thinking = ""
-        full_output = ""
-        cn_filter = ChineseStreamFilter()
-
-        async with task_manager.track_context(
-            job_type="storyboard_segment",
-            title=f"第 {req.ep} 集第 {seg_id} 段分镜重出",
-            detail=f"剧目: {drama_key} | 模型: {target_model}",
-            project=req.project or drama_key,
-            ep=req.ep,
-            segment_id=seg_id,
-            kind="llm",
-            model=target_model,
-            payload={
-                "stage": "storyboard",
-                "project": req.project or drama_key,
-                "ep": req.ep,
-                "segment_id": seg_id,
-                "request_id": req_id,
-            },
-        ) as task_ctx:
-            await task_ctx.report_progress(0.1, f"大模型正在深度思考第 {seg_id} 段视听设计...")
-            try:
-                async for kind, chunk in router_inst.stream_reasoning_and_text(
-                    prompt=user_p,
-                    system_prompt=sys_p,
-                    max_tokens=4000,
-                    on_activity=task_ctx.heartbeat_sync,
-                ):
-                    if kind == "thinking":
-                        full_thinking += chunk
-                        yield f"event: thinking\ndata: {json.dumps({'text': chunk}, ensure_ascii=False)}\n\n"
-                        await task_ctx.heartbeat("深度思考中...")
-                    elif kind == "notice":
-                        # 运行期提示（如溢出重发）：画布可见 + 任务卡片同步，不再纯静默；force 防被节流吞掉
-                        yield f"event: text\ndata: {json.dumps({'text': f'\\n[提示: {chunk}]\\n'}, ensure_ascii=False)}\n\n"
-                        await task_ctx.heartbeat(chunk, force=True)
-                    else:
-                        full_output += chunk
-                        visible = cn_filter.feed(chunk)
-                        if visible:
-                            yield f"event: text\ndata: {json.dumps({'text': visible}, ensure_ascii=False)}\n\n"
-                        await task_ctx.heartbeat(f"重出第 {seg_id} 段 · 已输出 {len(full_output)} 字")
-            except Exception as e:
-                logger.error(f"大模型重出第 {seg_id} 段流式失败: {e}", exc_info=True)
-                yield f"event: error\ndata: {json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
-                return
-
-            tail = cn_filter.flush()
-            if tail:
-                yield f"event: text\ndata: {json.dumps({'text': tail}, ensure_ascii=False)}\n\n"
-
-            new_seg_content = full_output.strip()
-            if not new_seg_content:
-                yield f"event: error\ndata: {json.dumps({'error': '大模型返回分镜正文为空'}, ensure_ascii=False)}\n\n"
-                return
-
-            await task_ctx.report_progress(0.7, "正在解析中文分镜卡并重编译提示词...")
-            data, all_issues = _apply_regenerated_segment_card(target_dir, req.ep, seg_id, new_seg_content, model=target_model)
-            if data is None:
-                # 有界重试：带解析问题反馈再流式生成一次
-                logger.warning(
-                    "storyboard ep=%s seg=%s 第 1 次输出未按中文卡解析（已带反馈重试）。原始输出前 400 字: %r",
-                    req.ep, seg_id, new_seg_content[:400],
-                )
-                retry_prompt = user_p + "\n\n" + _card_retry_feedback(all_issues)
-                await task_ctx.report_progress(0.35, "第一次输出未按分镜卡解析，正在带反馈重试...")
-                retry_filter = ChineseStreamFilter()
-                retry_output = ""
-                try:
-                    async for kind, chunk in router_inst.stream_reasoning_and_text(
-                        prompt=retry_prompt,
-                        system_prompt=sys_p,
-                        max_tokens=4000,
-                        on_activity=task_ctx.heartbeat_sync,
-                    ):
-                        if kind == "thinking":
-                            yield f"event: thinking\ndata: {json.dumps({'text': chunk}, ensure_ascii=False)}\n\n"
-                            await task_ctx.heartbeat("深度思考中...")
-                        elif kind == "notice":
-                            yield f"event: text\ndata: {json.dumps({'text': f'\\n[提示: {chunk}]\\n'}, ensure_ascii=False)}\n\n"
-                            await task_ctx.heartbeat(chunk, force=True)
-                        else:
-                            retry_output += chunk
-                            visible = retry_filter.feed(chunk)
-                            if visible:
-                                yield f"event: text\ndata: {json.dumps({'text': visible}, ensure_ascii=False)}\n\n"
-                            await task_ctx.heartbeat(f"带反馈重试中 · 已输出 {len(retry_output)} 字")
-                    rt = retry_filter.flush()
-                    if rt:
-                        yield f"event: text\ndata: {json.dumps({'text': rt}, ensure_ascii=False)}\n\n"
-                except Exception as e:
-                    logger.error(f"重试流式请求失败: {e}", exc_info=True)
-                new_seg_content = retry_output.strip() or new_seg_content
-                if retry_output.strip():
-                    data, all_issues = _apply_regenerated_segment_card(target_dir, req.ep, seg_id, new_seg_content, model=target_model)
-            if data is None:
-                yield f"event: error\ndata: {json.dumps({'error': '；'.join(all_issues[-2:]) or '两次输出均未按中文分镜卡格式解析成功'}, ensure_ascii=False)}\n\n"
-                return
-
-            res = get_h3_segments_response(target_dir, req.ep)
-            segs = res.get("segments") or []
-            target_seg = next((s for s in segs if s["segment_id"] == seg_id), None)
-            elapsed = time.time() - t0
-
-            task_ctx.set_result({
-                "segment_id": seg_id,
-                "chars": len(new_seg_content),
-                "thinking_chars": len(full_thinking),
-                "shots": len(target_seg.get("shots", [])) if target_seg else 0,
-                "issues": len(all_issues),
-            })
-            await task_ctx.report_progress(1.0, f"第 {seg_id} 段分镜重出完成")
-
-            done_payload = {
-                "ok": True,
-                "ep": req.ep,
-                "segment_id": seg_id,
-                "segment": target_seg,
-                "prompt": target_seg.get("full_prompt", "") if target_seg else new_seg_content,
-                "thinking": full_thinking,
-                "elapsed_ms": int(elapsed * 1000),
-                "message": f"第 {req.ep} 集第 {seg_id} 段已重新生成",
-                "issues": all_issues,
-                "segments": segs,
-            }
-            yield f"event: done\ndata: {json.dumps(done_payload, ensure_ascii=False)}\n\n"
-
-    return StreamingResponse(
-        sse_generator(),
-        media_type="text/event-stream; charset=utf-8",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
-
-
-@router.post("/api/drama/storyboard/stream", response_class=StreamingResponse)
-@router.post("/api/drama/storyboard")
-async def generate_storyboard_stream(req: Dict[str, Any]):
-    """流式生成分镜并编译提示词 (SSE)。真实调用大模型并实时组装提示词与分段。"""
+@router.post("/api/drama/storyboard/jobs", response_model=JobSubmitResponse)
+async def submit_storyboard_jobs(req: Dict[str, Any]):
+    """投递整章分镜任务；API 侧先跑剧本就绪门，避免把注定失败的任务塞进队列。"""
     drama_name = req.get("dramaPath") or req.get("project") or req.get("drama")
     target_dir = get_active_project_dir(drama_name)
-    ep = int(req.get("ep") or 1)
-    req_id = req.get("request_id") or f"req-{int(time.time()*1000)}"
-
-    script_content = req.get("script_content") or req.get("script") or ""
-    if not script_content:
-        script_content = find_script_text(target_dir, ep)
-    if not script_content:
-        script_content = f"第 {ep} 集正文：主角登场，在议事大厅遭遇重大冲突，誓死抗争并力挽狂澜。"
-
-    all_assets = list_assets(target_dir)
-    assets_desc = "\n".join(
-        [f"- {a.get('code')}: {a.get('name')} ({a.get('role', '')}, {a.get('kind', '')})" for a in all_assets[:15]]
-    ) or "- CHR-001: 主角 (冷峻坚毅)\n- CHR-002: 配角 (傲慢冷艳)\n- SCN-001: 议事大厅 (室内)"
-
-    async def sse_generator() -> AsyncGenerator[str, None]:
-        t0 = time.time()
-        yield f"event: request_started\ndata: {json.dumps({'status': 'started', 'request_id': req_id}, ensure_ascii=False)}\n\n"
-        yield f"event: progress\ndata: {json.dumps({'stage': 'storyboard', 'message': f'短剧视听总监正在规划第 {ep} 集分段镜头与提示词...'}, ensure_ascii=False)}\n\n"
-
-        sys_p = _episode_card_sys_prompt(target_dir=target_dir)
-        try:
-            from server.core.prompt_registry import prompt_registry
-            _, user_p = prompt_registry.render_prompt(
-                "storyboard_card_director",
-                {
-                    "ep": ep,
-                    "script_content": script_content,
-                    "assets_desc": assets_desc,
-                },
-                project_dir=target_dir,
-            )
-        except Exception:
-            user_p = (
-                f"【第 {ep} 集短剧剧本】\n{script_content}\n\n"
-                f"【可用资产清单】\n{assets_desc}\n\n"
-                f"请开始为第 {ep} 集输出完整的短剧分段分镜表："
-            )
-
-        full_output = ""
-        router_inst = ProviderRouter(project_dir=target_dir)
-        target_model = router_inst.cfg.models.text or router_inst.cfg.model or "spark-x2.6"
-        drama_key = os.path.basename(target_dir)
-
-        async with task_manager.track_context(
-            job_type="storyboard_stream",
-            title=f"第 {ep} 集全集视听分镜生成",
-            detail=f"剧目: {drama_key} | 模型: {target_model}",
-            project=drama_name or drama_key,
-            ep=ep,
-            kind="llm",
-            model=target_model,
-            payload={
-                "stage": "storyboard",
-                "project": drama_name or drama_key,
-                "ep": ep,
-                "request_id": req_id,
-            },
-        ) as task_ctx:
-            await task_ctx.report_progress(0.1, f"短剧视听总监正在规划第 {ep} 集分段镜头与提示词...")
-
-            # 有界重试：第一次输出解析失败时，带错误反馈重试一次；仍失败走剧本兜底拆解。
-            data: Optional[Dict[str, Any]] = None
-            flow_issues: List[str] = []
-            attempt_prompt = user_p
-            for attempt in range(2):
-                cn_filter = ChineseStreamFilter()
-                full_output = ""
-                try:
-                    async for kind, chunk in router_inst.stream_reasoning_and_text(prompt=attempt_prompt, system_prompt=sys_p, max_tokens=4000, on_activity=task_ctx.heartbeat_sync):
-                        if kind == "thinking":
-                            yield f"event: thinking\ndata: {json.dumps({'text': chunk}, ensure_ascii=False)}\n\n"
-                            await task_ctx.heartbeat("深度思考中...")
-                        elif kind == "notice":
-                            # 运行期提示（如溢出重发）：画布可见 + 任务卡片同步，不再纯静默；force 防被节流吞掉
-                            yield f"event: text\ndata: {json.dumps({'text': f'\\n[提示: {chunk}]\\n'}, ensure_ascii=False)}\n\n"
-                            await task_ctx.heartbeat(chunk, force=True)
-                        else:
-                            full_output += chunk
-                            visible = cn_filter.feed(chunk)
-                            if visible:
-                                yield f"event: text\ndata: {json.dumps({'text': visible}, ensure_ascii=False)}\n\n"
-                            await task_ctx.heartbeat(f"模型输出中 · 已输出 {len(full_output)} 字")
-                except Exception as e:
-                    logger.error(f"流式分镜大模型生成失败: {e}", exc_info=True)
-                    yield f"event: text\ndata: {json.dumps({'text': f'\\n[提示: 大模型响应异常: {e}，将启用基于剧本与资产的兜底拆解]\\n'}, ensure_ascii=False)}\n\n"
-                    break  # 传输层异常不重试：网络/配额问题重试同样会挂
-                tail = cn_filter.flush()
-                if tail:
-                    yield f"event: text\ndata: {json.dumps({'text': tail}, ensure_ascii=False)}\n\n"
-
-                attempt_data, attempt_issues = parse_storyboard_card(full_output, ep, _name_by_code(target_dir))
-                if _card_output_usable(attempt_data):
-                    data, flow_issues = attempt_data, attempt_issues
-                    break
-                if attempt == 0:
-                    flow_issues = attempt_issues
-                    logger.warning(
-                        "storyboard ep=%s 第 1 次输出未按中文卡解析（已带反馈重试）。原始输出前 600 字: %r",
-                        ep, full_output[:600],
-                    )
-                    yield f"event: text\ndata: {json.dumps({'text': '\\n[提示: 第一次输出格式未达标，正在带错误反馈重试一次…]\\n'}, ensure_ascii=False)}\n\n"
-                    await task_ctx.report_progress(0.35, "第一次输出格式未达标，正在带错误反馈重试...")
-                    attempt_prompt = user_p + "\n\n" + _card_retry_feedback(attempt_issues)
-
-            if not _card_output_usable(data):
-                data = build_fallback_storyboard_json(script_content, ep, all_assets)
-                flow_issues.append("WARN: 两次输出均未按中文分镜卡格式解析成功，已按剧本镜头行兜底拆解")
-                if full_output:
-                    logger.warning(
-                        "storyboard ep=%s 两次输出均解析失败（已兜底）。末次原始输出前 600 字: %r", ep, full_output[:600],
-                    )
-                yield f"event: text\ndata: {json.dumps({'text': '\\n[提示: 两次输出格式均未达标，已按剧本镜头行兜底拆解，可逐段「重出」精修]\\n'}, ensure_ascii=False)}\n\n"
-
-            await task_ctx.report_progress(0.85, "正在编译分镜卡与双语提示词...")
-            compile_issues, validate_issues = _persist_storyboard_episode(target_dir, ep, data, model=target_model)
-            all_issues = flow_issues + compile_issues + [f"{lv}: {msg}" for lv, msg in validate_issues]
-            if all_issues:
-                logger.warning("第 %d 集分镜编译提示: %s", ep, " | ".join(all_issues[:8]))
-
-            res = get_h3_segments_response(target_dir, ep)
-            segs = res.get("segments") or []
-            await task_ctx.report_progress(1.0, f"第 {ep} 集分镜编译完毕，共 {len(segs)} 段")
-            task_ctx.set_result({"ep": ep, "segments": len(segs), "issues": len(all_issues)})
-
-        elapsed = time.time() - t0
-        yield f"event: request_finished\ndata: {json.dumps({'ok': True, 'elapsed_ms': int(elapsed * 1000)}, ensure_ascii=False)}\n\n"
-        yield f"event: done\ndata: {json.dumps({'ok': True, 'stage': 'storyboard', 'ep': ep, 'segments': segs, 'summary': f'第 {ep} 集中文分镜卡编译完毕，共 {len(segs)} 段', 'issues': all_issues}, ensure_ascii=False)}\n\n"
-
-    return StreamingResponse(
-        sse_generator(),
-        media_type="text/event-stream; charset=utf-8",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
+    chapter = int(req.get("chapter") or 1)
+    _require_script_ready(target_dir, chapter)
+    request_id = req.get("client_request_id") or req.get("request_id")
+    return submit_job(
+        job_type="storyboard_stream",
+        handler="storyboard_stream",
+        project=drama_name,
+        ep=chapter,
+        client_request_id=request_id,
+        dedupe_key=f"storyboard:{project_key(drama_name)}:{chapter}",
+        kind="llm",
+        max_attempts=1,
+        message=f"第 {chapter} 章分镜生成任务已入队",
+        payload={"chapter": chapter, "script_content": req.get("script_content") or ""},
     )
+
+
+@router.post("/api/storyboard/regenerate-segment/jobs", response_model=JobSubmitResponse)
+async def submit_regenerate_segment_jobs(req: RegenerateSegmentRequest):
+    """投递单段重出任务（付费模型调用，max_attempts=1）。"""
+    drama_name = req.project or req.drama
+    seg_id = int(req.segment_id or 1)
+    return submit_job(
+        job_type="storyboard_segment",
+        handler="storyboard_segment",
+        project=drama_name,
+        ep=int(req.chapter),
+        segment_id=seg_id,
+        client_request_id=req.client_request_id,
+        dedupe_key=f"storyboard_seg:{project_key(drama_name)}:{int(req.chapter)}:{seg_id}",
+        kind="llm",
+        max_attempts=1,
+        message=f"第 {int(req.chapter)} 章第 {seg_id} 段重出任务已入队",
+        payload={"chapter": int(req.chapter), "segment_id": seg_id},
+    )
+
+
+
+
 
 
 @router.get("/api/storyboard/view")
 async def get_storyboard_view(
-    ep: int = Query(1),
+    chapter: int = Query(1),
     project: Optional[str] = Query(None),
     drama: Optional[str] = Query(None),
 ):
     """分镜 tab 的统一只读视图（对齐前端 StoryboardView 契约，字段按真源实态填诚实值）。
 
-    artifacts.model 指向新真源 storyboard/ep-NNN.json（旧 model/ep-NNN.json 判断位已退役）；
-    can_complete / can_rebuild_model 恒 False——新链路无 TODO 槽补全、无旧引擎重建。
+    artifacts.storyboard 指向新真源 storyboard/ch-NNN.json（旧 model/ep-NNN.json 判断位已退役）。
     """
     target_dir = get_active_project_dir(project or drama)
-    state = _episode_source_state(target_dir, ep)
-    p_res = get_h3_segments_response(target_dir, ep)
+    state = _chapter_source_state(target_dir, chapter)
+    p_res = get_h3_segments_response(target_dir, chapter)
     segs = p_res.get("segments", [])
     prompts_status = state["prompts_status"]
     has_material = bool(state["has_source"] or state["script_path"] or state["prompts_exists"])
@@ -1493,7 +1860,7 @@ async def get_storyboard_view(
 
     # 产物自描述溯源 + 剧本漂移：真源 JSON 里盖过 generated_at / model（save_storyboard 落盘时写）；
     # 「是不是最新的」的真答案是相对源内容的——剧本比真源新即漂移（epoch 比较，1s 容差防同写竞态）。
-    source_data = load_storyboard(target_dir, ep) or {}
+    source_data = load_storyboard(target_dir, chapter) or {}
     model_name = str(source_data.get("model") or "")
     generated_at = str(source_data.get("generated_at") or "")
     script_epoch = (
@@ -1505,23 +1872,17 @@ async def get_storyboard_view(
     stale = bool(script_epoch > 0 and source_epoch > 0 and script_epoch > source_epoch + 1.0)
 
     readiness = "compiled" if prompts_status == "ok" else ("ready_to_compile" if has_material else "draft")
-    if readiness == "draft":
-        next_action = "generate_storyboard"
-    elif can_compile:
-        next_action = "compile_prompts"
-    else:
-        next_action = "none"
 
     return {
         "ok": True,
-        "ep": ep,
+        "chapter": chapter,
         "script": {
             "path": state["script_path"],
             "mtime": state["script_mtime"],
         },
         "display": {"shots": []},
         "artifacts": {
-            "model": {
+            "storyboard": {
                 "exists": state["has_source"],
                 "path": state["source_path"],
                 "load_error": "",
@@ -1536,24 +1897,22 @@ async def get_storyboard_view(
                 "path": state["prompts_file"],
                 "chars": os.path.getsize(state["prompts_file"]) if state["prompts_file"] and os.path.isfile(state["prompts_file"]) else 0,
                 "status": prompts_status,
-                "note": "编译产物可解析" if prompts_status == "ok" else "编译产物缺失或不可解析",
+                "note": state["prompts_note"],
                 "mtime": state["prompts_mtime"],
             },
-            "lock": {"exists": False, "path": "", "compiled_at": "", "complete": None, "gate": {}},
         },
         "prompts_status": prompts_status,
-        "prompts_note": "编译产物可解析" if prompts_status == "ok" else "编译产物缺失或不可解析",
+        "prompts_note": state["prompts_note"],
         "stale": stale,
         "stale_reason": "剧本比当前分镜卡新，分镜可能基于旧稿" if stale else "",
         "readiness": readiness,
         "can_compile": can_compile,
         "can_compile_free": can_compile,
-        "can_complete": False,
-        "can_rebuild_model": False,
         "can_view_prompts": bool(state["prompts_exists"]),
         "allowed_actions": ["compile_prompts"] if can_compile else [],
-        "next_action": next_action,
         "blockers": [],
+        "delivery_ready": prompts_status == "ok" and not state["delivery_errors"],
+        "delivery_blockers": state["delivery_errors"],
         "warnings": [],
         "missing_fields": [],
         "message": f"真源 {'存在' if state['has_source'] else '缺失'}；编译产物 {prompts_status}",

@@ -136,7 +136,7 @@ export const ColorSwatchChip: React.FC<ColorSwatchChipProps> = ({
       </span>
 
       {/* HEX 色值 */}
-      <span className="font-mono text-ui-label text-muted-foreground transition-colors group-hover:text-foreground">
+      <span className="font-mono text-ui-micro text-muted-foreground transition-colors group-hover:text-foreground">
         {item.hex}
       </span>
 
@@ -185,16 +185,16 @@ export const ColorPaletteBar: React.FC<ColorPaletteBarProps> = ({
   return (
     <div
       className={cn(
-        "rounded-md border border-border/70 bg-card/60 p-2.5 space-y-2",
+        "space-y-2 rounded-lg border border-border/70 bg-muted/25 p-2.5",
         className,
       )}
     >
       <div className="flex items-center justify-between">
-        <span className="text-ui-label font-semibold text-foreground flex items-center gap-1.5">
+        <span className="flex items-center gap-1.5 text-ui-label font-semibold text-foreground">
           <Palette className="size-3.5 text-primary" />
           {title}
         </span>
-        <Badge variant="muted" size="sm" className="font-mono text-ui-label">
+        <Badge variant="muted" size="sm" className="font-mono text-ui-micro tabular-nums">
           {items.length} 组取色样本
         </Badge>
       </div>
@@ -353,7 +353,7 @@ export const InteractivePaletteEditor: React.FC<InteractivePaletteEditorProps> =
         onColorChange={handleColorChange}
       />
 
-      <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-border/80 bg-muted/20 p-2 text-ui-label">
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-border/80 bg-muted/35 p-2 text-ui-label">
         <span className="text-muted-foreground flex items-center gap-1 font-medium">
           <Pipette className="size-3.5 text-primary" />
           取色盘拾色器:

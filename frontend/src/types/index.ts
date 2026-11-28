@@ -1,5 +1,22 @@
-export * from './api.generated'
-import type { StyleGroup } from './api.generated'
+export * from './protocol'
+import type { components } from '@/api/schema'
+import type { StyleGroup } from './protocol'
+
+export type RegistryIdentity = components['schemas']['Identity']
+export type RegistryLook = components['schemas']['Look']
+export type RegistryNameEntry = components['schemas']['NameEntry']
+export type RegistryMark = components['schemas']['Mark']
+export type RegistryProposal = components['schemas']['Proposal']
+export type AssetMediaItemResponse = components['schemas']['AssetMediaItemResponse']
+export type AssetListV2Response = components['schemas']['AssetListResponse']
+export type AssetBatchMutationRequest = components['schemas']['AssetBatchMutationRequest']
+export type AssetBatchMutationResponse = components['schemas']['AssetBatchMutationResponse']
+export type ResolveProposalsRequest = components['schemas']['ResolveProposalsRequest']
+export type SubjectSlotModel = components['schemas']['SubjectSlotModel']
+export type ShotCastOverride = components['schemas']['ShotCastOverride']
+export type UpdateSegmentCardRequest = components['schemas']['UpdateSegmentCardRequest']
+export type UpdateSegmentCardShot = components['schemas']['UpdateSegmentCardShot']
+export type AssetMediaIndex = Record<string, Record<string, AssetMediaItemResponse[]>>
 
 export interface DramaInfo {
   id: string
@@ -8,11 +25,9 @@ export interface DramaInfo {
   label?: string
   style?: string
   description?: string
-  episodes_count?: number
+  chapter_count?: number
   assets_count?: number
   status?: string
-  /** 该剧目是否有外部 Agent / CLI 正在执行（后端读 .run_state.json） */
-  is_running?: boolean
   workspace_status?: ProjectWorkspaceStatus
 }
 
@@ -38,10 +53,8 @@ export interface StyleLockInfo {
 }
 
 export interface ProjectWorkspaceStatus {
-  status: "uninitialized" | "initializing" | "episode_plan_draft" | "episode_plan_locked" | "script_draft" | "initialized" | "stale" | "failed" | string
+  status: "uninitialized" | "initializing" | "script_draft" | "initialized" | "stale" | "failed" | string
   has_source: boolean
-  initialized_episodes: number[]
-  review_episodes?: number[]
   error?: string
 }
 
@@ -59,7 +72,7 @@ export interface ProjectWorkspaceStatus {
 
 /* ===================== 资产清单（C-ASSET-LIST@1 / C-ASSET-UI@1） ===================== */
 
-/** 一条资产在当前集里的可见状态（后端按集计算，前端只展示） */
+/** 一条资产在当前章里的可见状态（后端按章计算，前端只展示） */
 export type AssetState = 'pending' | 'ready' | 'inherited'
 
 export interface AssetListItem {
@@ -73,16 +86,21 @@ export interface AssetListItem {
   aliases: string[]
   purpose: string
   description: string
-  first_ep: number
-  episodes: number[]
+  first_chapter: number
+  chapters: number[]
   source: 'rule' | 'model' | 'manual'
   state: AssetState
-  inherit_from_ep: number | null
+  inherit_from_chapter: number | null
   has_image: boolean
   /** 已出图时的静态地址（/assets/ref/CODE.ext）；未出图为空串 */
   image_url?: string
   /** 提示词就绪状态与多维提示词 */
   has_prompt?: boolean
+  /** v4 图片门禁：母图是否已批准进视频参考槽（ref_manifest 的 video_ready） */
+  video_ready?: boolean
+  has_video_ready?: boolean
+  /** 后端按资产块内容判定：ready / pending（仍有 TODO 槽）/ missing（还没有块） */
+  prompt_status?: 'ready' | 'pending' | 'missing'
   /** 无模型兜底时只标记的基线占位：提示词不可用，禁止出图/出分镜 */
   prompt_baseline?: boolean
   master_prompt?: string
@@ -108,6 +126,7 @@ export interface AssetPromptGenerateResponse {
   ok: boolean
   code?: string
   name?: string
+  prompt?: string
   master_prompt?: string
   four_panel_prompt?: string
   prompt_master?: string
@@ -119,44 +138,40 @@ export interface AssetPromptGenerateResponse {
 }
 
 export interface AssetListResponse {
-  ok: boolean
-  ep: number
-  locked: boolean
+  ok?: boolean
+  ep?: number
+  locked?: boolean
   revision: number
-  migrated: boolean
+  migrated?: boolean
   items: AssetListItem[]
-  notes: string[]
+  notes?: string[]
   degraded?: boolean
   degraded_reason?: string
   extracted?: { characters: number; scenes: number; props: number }
-  /** 解锁时若该集已有分镜，后端会带一句「改完清单需要重新出分镜」的提醒 */
+  /** v2 Asset Identity Registry 字段（/api/assets/list 返回） */
+  identities?: RegistryIdentity[]
+  looks?: RegistryLook[]
+  media_index?: AssetMediaIndex
+  proposals?: RegistryProposal[]
+  diagnostics?: Record<string, unknown>
+  /** 解锁时若该章已有分镜，后端会带一句「改完清单需要重新出分镜」的提醒 */
   warning?: string
-  /** 这次改动的影响面：只在这集已有分镜、且内容真的变了时才出现 */
+  /** 这次改动的影响面：只在这章已有分镜、且内容真的变了时才出现 */
   impact?: AssetChangeImpact
 }
 
 /**
- * 资产变更的影响面（P2）：清单里的内容改了，本集已有分镜就得重出。
- * 后端同时会把这一集写进 `.studio/storyboard-stale.json`，重出分镜成功后自动清掉。
+ * 资产变更的影响面（P2）：清单里的内容改了，本章已有分镜就得重出。
+ * 后端同时会把这一章写进 `.studio/storyboard-stale.json`，重出分镜成功后自动清掉。
  */
 export interface AssetChangeImpact {
   has_storyboard: boolean
-  /** 本集骨架现有镜头数：提示「N 个镜头需重出」 */
+  /** 本章骨架现有镜头数：提示「N 个镜头需重出」 */
   shots: number
   stale: boolean
   asset_revision: number
   reason: string
 }
-
-/**
- * 清单更新请求的一条：只回传后端允许编辑的子集。
- * `code` 允许空串 —— 新增条目由后端分配图号（前端不自行编号）。
- * `state` / `inherit_from_ep` / `has_image` 是派生展示字段，绝不回传。
- */
-export type AssetUpdateItem = Pick<
-  AssetListItem,
-  'code' | 'kind' | 'name' | 'aliases' | 'purpose' | 'description' | 'first_ep' | 'episodes' | 'source'
->
 
 export interface RefImageSubImage {
   id: string
@@ -188,15 +203,13 @@ export interface ChapterItem {
   line_count?: number
   excerpt?: string
   status?: 'pending' | 'running' | 'done' | 'failed'
-  /** 本章命中的首个集号；未进入任何分集计划时为 null（绝不回退成章节号） */
-  episode?: number | null
-  /** 本章命中的全部集号（一章可拆多集；多章可并一集） */
-  episodes?: number[]
-  episode_count?: number
-  episode_source?: 'plan' | 'unmapped'
+  /** 本章对应的章号；未进入任何章节计划时为 null（绝不回退成章节号） */
+  chapter?: number | null
   planning_method?: string
-  /** 本章已写成剧本的集号 */
-  done_episodes?: number[]
+  /** 本章已写成剧本的章号 */
+  done_chapters?: number[]
+  /** 本章已有剧本成稿（服务端目录聚合口径） */
+  has_script?: boolean
   script_summary?: string
   has_storyboard?: boolean
 }
@@ -213,167 +226,71 @@ export interface ChapterParseResponse {
   error?: string
 }
 
-export interface EpisodeSourceSpan {
-  chapter: number
-  start_line: number
-  end_line: number
-  source_refs?: string[]
-  chars?: number
+/**
+ * GET /api/novel/chapters：服务端物化的章节目录。
+ * 状态由后端聚合，前端不再用剧本全文快照拼状态。
+ */
+export interface ChapterIndexResponse extends ChapterParseResponse {
+  schema_version: number
+  planning_method?: string | null
+  stale?: boolean
+  stats?: {
+    chapters_count?: number
+    total_chars?: number
+    recommended_chapter?: number
+    done_chapters?: number
+  }
 }
 
-export interface EpisodePlanItem {
-  ep: number
-  episode_id: string
+/** 计划条目里的一个状态变化（C-STORE@1 ChapterPlanItem.state_changes 元素） */
+export interface ChapterStateChange {
+  ordinal: number
+  change: string
+  evidence: string
+  hook: string
+}
+
+export interface ChapterPlanItem {
+  chapter: number
+  chapter_id: string
   title: string
-  target_seconds: number
-  source_spans: EpisodeSourceSpan[]
+  summary: string
   entering_state: string
   hook: string
   goal: string
   opposition: string
-  first_strategy?: string
+  first_strategy: string
   turn: string
-  local_payoff: string
-  exit_state: string
-  next_episode_first_action: string
-  major_beats?: string[]
-  characters?: string[]
-  props?: string[]
-  /** 代码按字数折算的单集时长事实值（C-UI-DURATION@1）：保留给内部消费，不再作为分集行展示主值 */
-  estimated_seconds?: number
-  /** 本集原料字数（C-CHARS-BASIS@1）：分集行展示主值，直取后端；缺失/非法不渲染原料行 */
-  chars?: number
-  /** 本集原料下限/上限（C-CHARS-BASIS@1）：后端按该集目标派生；0 表示算不出对照区间，前端不渲染 */
-  chars_floor?: number
-  chars_ceiling?: number
-  confidence?: string
-  warnings?: string[]
+  state_changes: ChapterStateChange[]
+  chars: number
 }
 
-export interface EpisodePlanValidation {
+export interface ChapterPlanValidation {
   ok: boolean
   errors: string[]
   warnings: string[]
 }
 
-export interface EpisodePlan {
+export interface ChapterPlan {
   schema_version: number
   plan_id: string
   revision: number
-  status: "draft" | "ready" | "approved" | "locked" | "stale" | string
+  status: "draft" | "ready"
+  planning_method: "chapter_direct" | string
   source_hash: string
-  target_seconds: number
-  episode_count: number
-  append_pending_chapters?: number
-  planning_method?: "model_semantic" | "offline_character_fallback" | "user_validated_fallback" | string
-  migration_state?: "source_unverified" | string
-  source_index: Array<{ num: number; title: string; chars: number; line_count: number; source_hash?: string }>
-  episodes: EpisodePlanItem[]
-  coverage?: { chapters: number; episodes: number }
-  warnings?: string[]
-  stale_reason?: string
-  updated_at?: number
+  chapters: ChapterPlanItem[]
 }
 
-/** 分集结果里单集的容量核对行：只描述后端给的数字，不在前端补算 */
-export interface EpisodeCountEpisodeRow {
-  ep: number
-  chars: number
-  chars_lower: number
-  chars_upper: number
-  status: "under" | "over" | "ok" | string
-  /** 代码按字数折算的单集时长事实值（C-UI-DURATION@1）：保留给内部消费，不再作为分集行展示主值 */
-  estimated_seconds?: number
-  /** 本集原料下限/上限（C-CHARS-BASIS@1）：0 或缺失时不渲染对照区间 */
-  chars_floor?: number
-  chars_ceiling?: number
-  /** 单集目标时长：与折算值分列对照展示，不合并成单值 */
-  target_seconds?: number
-  spans?: Array<Record<string, unknown>>
-}
-
-/** 集间均衡的结构化细节：最大集 / 最小集与倍数 */
-export interface EpisodeCountBalanceDetail {
-  large_ep: number
-  large_chars: number
-  small_ep: number
-  small_chars: number
-  ratio: number
-}
-
-/** 自报时长与字数折算的交叉核对结果（后端与 validate_plan 同一判定） */
-export interface EpisodeCountDurationMismatch {
-  ep: number
-  chars: number
-  declared_seconds: number
-  derived_seconds: number
-  ratio: number
-  target_seconds: number
-  warning?: string
-}
-
-/**
- * 分集计划顶层的容量结论（后端 `capacity_hint`）。
- * 字段全部可选：旧计划只有前几个字段，缺失时前端走回退分支，不补默认值。
- */
-export interface EpisodeCapacityHint {
-  total_source_chars?: number
-  per_ep_chars?: number
-  per_ep_chars_lo?: number
-  per_ep_chars_hi?: number
-  lo?: number
-  hi?: number
-  recommended?: number
-  raw_episodes?: number
-  basis?: string
-  is_suggestion?: boolean
-  /** 单集标称秒数（60~180 秒，默认 90）；旧计划缺失 → 前端回退计划顶层 target_seconds */
-  seconds_per_episode?: number
-  /** 单集时长下限/上限；旧计划缺失 */
-  seconds_min?: number
-  seconds_max?: number
-}
-
-/** 分集结果的只读核对（后端 episode_count_check）：requested 只在旧计划里存在，作历史信息 */
-export interface EpisodeCountCheck {
-  requested: number | null
-  actual: number
-  match: boolean | null
-  requires_confirmation: boolean
-  capacity_hint?: EpisodeCapacityHint
-  count_status?: "ok" | "under" | "over" | string
-  count_warning?: string | null
-  balance_ratio?: number | null
-  balance_warning?: string | null
-  balance_detail?: EpisodeCountBalanceDetail | null
-  duration_mismatch?: EpisodeCountDurationMismatch[]
-  episodes: EpisodeCountEpisodeRow[]
-  out_of_range: number[]
-}
-
-export interface EpisodePlanResponse {
+export interface ChapterPlanResponse {
   ok: boolean
   exists?: boolean
-  plan?: EpisodePlan | null
-  validation?: EpisodePlanValidation
-  /** 分集结果只读核对；旧计划可能带回 requested，只作历史信息，缺省为 null */
-  episode_count_check?: EpisodeCountCheck | null
+  plan?: ChapterPlan | null
+  chapters?: ChapterPlanItem[]
   message?: string
   error?: string
-  execution_log?: string[]
 }
 
-/** 自定义集数超出容量区间时的冲突审计（laoli 分集选择门 CAPACITY_CONFLICT_AUDIT） */
-export interface CapacityConflictAudit {
-  conflict_status: "BELOW_RANGE" | "ABOVE_RANGE"
-  requested_episode_count: number
-  capacity_range: { lo: number; hi: number; recommended: number }
-  planning_source_chars: number
-  basis: string
-  cost: string
-}
-
-export interface EpisodePlanJob {
+export interface ChapterPlanJob {
   job_id: string
   status: "queued" | "running" | "cancel_requested" | "interrupted" | "failed" | "cancelled" | "completed" | string
   stage: string
@@ -384,22 +301,13 @@ export interface EpisodePlanJob {
   batch_total: number
   current_batch: number
   completed_batches: number[]
-  completed_episodes: number
+  completed_chapters: number
   event_sequence: number
   created_at?: number
   updated_at?: number
   error?: string
-  plan?: EpisodePlan
-  validation?: EpisodePlanValidation
-  /** 用户指定的总集数；smart 模式为 null */
-  target_episodes?: number | null
-  quota_plan?: {
-    mode: "smart" | "user_defined"
-    batches: number[]
-    sum: number
-    capacity_conflict_audit?: CapacityConflictAudit
-    user_confirmation_status?: "CONFIRMED_OVERRIDE"
-  }
+  plan?: ChapterPlan
+  validation?: ChapterPlanValidation
 }
 
 export interface NovelUploadResponse {
@@ -421,10 +329,9 @@ export interface HubDocMeta {
   mtime: number
 }
 
-export type EpisodeStage =
+export type ChapterStage =
   | 'empty'
-  | 'episode_plan_draft'
-  | 'episode_plan_locked'
+
   | 'stale'
   | 'draft'
   | 'script_draft'
@@ -434,17 +341,17 @@ export type EpisodeStage =
   | 'rendered'
   | 'delivered'
 
-export interface EpisodeMatrixItem {
-  ep: number
+export interface ChapterMatrixItem {
+  chapter: number
   has_script: boolean
   has_script_draft?: boolean
-  /** 这集留有失败稿（重试成功后会清掉）；与 has_script_draft 独立存在 */
+  /** 这一章留有失败稿（重试成功后会清掉）；与 has_script_draft 独立存在 */
   has_failed_draft?: boolean
   /** 失败稿的逐条原因（后端最多 3 条）；没有失败稿时为空数组 */
   failed_issues?: string[]
-  /** 这集已经出过分镜（分镜结果在盘）；后端后补的字段，未给时视为还没有分镜 */
+  /** 这一章已经出过分镜（分镜结果在盘）；后端后补的字段，未给时视为还没有分镜 */
   has_storyboard?: boolean
-  /** 这集已出分镜的逐镜文本列表（刷新恢复分镜展示用） */
+  /** 这一章已出分镜的逐镜文本列表（刷新恢复分镜展示用） */
   storyboard_shots?: string[]
 
   script_stage?: 'new' | 'review' | 'storyboard' | string
@@ -454,13 +361,13 @@ export interface EpisodeMatrixItem {
   video_count: number
   is_delivered: boolean
   is_active: boolean
-  stage: EpisodeStage
+  stage: ChapterStage
 }
 
-/** GET /api/script/episodes 的单项：已生成剧本的集（全文与字数） */
-export interface ScriptEpisodeView {
-  ep: number
-  /** 从分集计划取的标题；后端取不到时为空串，前端不造标题 */
+/** GET /api/script/chapters 的单项：已生成剧本的章（全文与字数） */
+export interface ScriptChapterView {
+  chapter: number
+  /** 从章节计划取的标题；后端取不到时为空串，前端不造标题 */
   title: string
   /** 剧本正稿全文 */
   text: string
@@ -469,7 +376,7 @@ export interface ScriptEpisodeView {
 }
 
 /* ===================== 按人工意见精修（上游阶段④F，没有 AI 评审） ===================== */
-/* 形状与 scripts/studio_server.py 的精修日志逐字段对齐：审核是人看的，
+/* 形状与 scripts/server 的精修日志逐字段对齐：审核是人看的，
    这里只记录「用户提了什么意见、模型怎么回话、正稿哈希怎么变的」。 */
 
 /** 一次精修的落账条目：一次意见只出一个正式版本 */
@@ -486,10 +393,10 @@ export interface ScriptRefinement {
   formal_revision_count: number
 }
 
-/** GET /api/script/refine-log：某一集的精修日志（只增不改） */
+/** GET /api/script/refine-log：某一章的精修日志（只增不改） */
 export interface ScriptRefineLog {
   ok: boolean
-  ep: number
+  chapter: number
   draft_hash: string
   refinements: ScriptRefinement[]
   latest: ScriptRefinement | null
@@ -522,21 +429,22 @@ export interface HubData {
     style?: string
     description?: string
   }
-  episodes: number[]
-  episode_matrix: EpisodeMatrixItem[]
-  active_episode: number
+  chapters: number[]
+  chapter_matrix: ChapterMatrixItem[]
+  active_chapter: number
   docs: HubDocMeta[]
-  contents: Record<string, string>
+  /** 正文是可选的：默认轻量响应不带，只有 include_contents=1 才返回 */
+  contents?: Record<string, string>
   /** 03-画风锁.md 的结构化只读摘要；null 表示还没有生效的画风锁 */
   style_lock?: StyleLockInfo | null
-  /** 已出分镜各集的镜头预览列表（集号 → 逐镜文本） */
+  /** 已出分镜各章的镜头预览列表（章号 → 逐镜文本） */
   storyboard_shots?: Record<string, string[]>
   error?: string
 }
 
 /* ===================== 付费动作预览与一次性确认令牌（/api/paid/preview） ===================== */
 /* PaidAction / PaidPreview / PaidProblem / PaidWorkOrder / PaidCost 由
-   contracts/studio-api.schema.json 生成，别再在这里手写第二份——扣费字段的口径只有一处。 */
+   types/protocol.ts 维一份领域投影；HTTP 传输形状看 api/schema.d.ts。 */
 
 
 /** 外部 Agent / CLI 心跳（前端归一化后的稳定视图） */export interface RunState {
@@ -589,6 +497,9 @@ export interface StudioTaskListResponse {
   counts: Record<StudioTaskStatus, number>
   tasks: StudioTask[]
   server_time: number
+  /** Worker 存活状态（/api/tasks/list 顶层返回）；缺省视为在线，不误报 */
+  worker_online?: boolean
+  worker_count?: number
 }
 
 /* ===================== 提示词与控制词典中台契约 (/api/prompts · /api/dictionaries) ===================== */
@@ -801,8 +712,8 @@ export interface PromptPreviewStats {
 
 export interface PreviewCompiledPromptRequest {
   stage?: "script" | "assets" | "storyboard"
-  ep?: number
-  target_model?: "seedance" | "h3"
+  chapter?: number
+  target_model?: "seedance25" | "seedance20" | "h3"
   scene_type?: "combat" | "dialogue"
   style_card?: string
   style_group?: string
@@ -823,7 +734,7 @@ export interface PreviewCompiledPromptResponse {
   ok: boolean
   stage: string
   project_name?: string
-  ep?: number
+  chapter?: number
   target_model: string
   scene_type: string
   style_code: string

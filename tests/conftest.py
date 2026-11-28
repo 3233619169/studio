@@ -82,24 +82,7 @@ def pytest_sessionstart(session):
 
 
 @pytest.fixture(autouse=True)
-def _isolate_llm_cache(monkeypatch, tmp_path):
-    """LLM 结果缓存是**跨进程落盘**的全局状态：精修/分镜的 handler 侧缓存会把
-    上一次运行生成的条目写进真实缓存目录，下一次运行同输入直接回放，模型
-    调用桩不再被触发——断言就漂了。每个测试各自指向独立目录并前后清空，
-    与 task_tracker.reset() 同一套隔离纪律。测试自带的同名 fixture（如
-    test_llm_cache）后实例化，会覆盖这里的 env，互不冲突。
-    """
-    scripts_dir = os.path.join(_REPO_ROOT, "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    import llm_cache
-    monkeypatch.setenv(llm_cache.CACHE_DIR_ENV, str(tmp_path / "llm_cache"))
-    llm_cache.clear_cache()
-    yield
-    llm_cache.clear_cache()
 
-
-@pytest.fixture(autouse=True)
 def _isolate_workspace_state(monkeypatch, tmp_path):
     """`.studio_workspace_state.json` 也是跨进程落盘的全局状态：测试只要调到
     set_active_project_dir（直调或经 switch_drama）就会把「当前剧目」写进真实
@@ -111,6 +94,112 @@ def _isolate_workspace_state(monkeypatch, tmp_path):
     monkeypatch.setenv("STUDIO_WORKSPACE_ROOT", str(tmp_path / "ws_root"))
     monkeypatch.setenv("STUDIO_ALLOW_EXTERNAL_PROJECTS", "1")
     yield
+
+
+@pytest.fixture
+def minimal_project(tmp_path):
+    """§14.1 最小测试项目 fixture（只写最小文件，不读真实项目）。"""
+    import json
+
+    proj = tmp_path / "proj"
+    (proj / "storyboard").mkdir(parents=True)
+    (proj / "assets").mkdir(parents=True)
+
+    (proj / "drama_meta.json").write_text(
+        json.dumps(
+            {
+                "asset_material_mode": "M1",
+                "video_model": "seedance25",
+                "aspect_ratio": "16:9",
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (proj / "03-画风锁.md").write_text("STYLE: anime cel, 16:9\n", encoding="utf-8")
+    (proj / "storyboard" / "ch-001.json").write_text(
+        json.dumps(
+            {
+                "segments": [
+                    {
+                        "segment_id": 1,
+                        "subjects": [
+                            {
+                                "slot": 1,
+                                "entity_id": "ENT-CHR-001",
+                                "look_uid": "LK-000001",
+                                "name": "叶飞",
+                            }
+                        ],
+                        "shots": [
+                            {
+                                "no": 1,
+                                "size": "中景",
+                                "action_cn": "叶飞转身",
+                                "cast_overrides": [],
+                            }
+                        ],
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (proj / "assets" / ".asset_list.json").write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "schema_version": 2,
+                "revision": 1,
+                "next_look_seq": 2,
+                "identities": {
+                    "ENT-CHR-001": {
+                        "entity_id": "ENT-CHR-001",
+                        "base_code": "CHR-001",
+                        "kind": "character",
+                        "canonical_name": "叶飞",
+                        "names": [],
+                        "cast_ref": None,
+                        "marks": [],
+                        "distinct_from": [],
+                    }
+                },
+                "looks": {
+                    "LK-000001": {
+                        "uid": "LK-000001",
+                        "entity_id": "ENT-CHR-001",
+                        "look_id": "CHR-001",
+                        "variant_type": "base",
+                        "label": "默认",
+                        "from": {"chapter": 1},
+                        "parent_uid": None,
+                        "face_ref_uid": None,
+                        "marks_added": [],
+                        "concealed_marks": [],
+                        "conceal": False,
+                        "status": "active",
+                    }
+                },
+                "proposals": [],
+                "merge_media_pending": [],
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (proj / "assets" / "ref_manifest.json").write_text(
+        json.dumps(
+            {"schema_version": 2, "media_revision": 1, "looks": {}, "orphans": []},
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return proj
 
 
 @pytest.hookimpl(trylast=True)

@@ -13,12 +13,10 @@ import wave
 
 import pytest
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
-sys.path.insert(0, str(SCRIPTS))
 
-import export_cutlist as cut
-import media_provenance as mp
-import tts_duration as tts
+from studio_core import export_cutlist as cut
+from studio_core import media_provenance as mp
+from studio_core import tts_duration as tts
 
 
 def write_wav(path, seconds=0.5):
@@ -50,7 +48,7 @@ def accepted_task(root, rel, no, prompt=""):
 
 
 def save(root, manifest):
-    mp._atomic_json(mp.episode_manifest_path(str(root), 1), manifest)
+    mp._atomic_json(mp.chapter_manifest_path(str(root), 1), manifest)
 
 
 def refresh_hash(root, task):
@@ -63,25 +61,25 @@ def refresh_hash(root, task):
 @pytest.fixture
 def project(tmp_path):
     (tmp_path / "scripts").mkdir()
-    media = tmp_path / "media" / "ep-001"
+    media = tmp_path / "media" / "ch-001"
     media.mkdir(parents=True)
-    script = "## 第 1 集 · 测试\n\n【场景】竹林 · 日 · 外\n\n"
+    script = "## 第 1 章 · 测试\n\n【场景】竹林 · 日 · 外\n\n"
     for no, seconds, text in [(1, 1, ""), (2, 2, "你好。"), (3, 1, ""),
                                (4, 2, "再见。"), (5, 1, "")]:
         script += "【镜 %d】中景 ｜ 固定 ｜ %ss\n【动作】站立\n" % (no, seconds)
         if text:
             script += "甲：%s\n" % text
-    (tmp_path / "scripts" / "ep-001.md").write_text(script, encoding="utf-8")
+    (tmp_path / "scripts" / "ch-001.md").write_text(script, encoding="utf-8")
     ep = cut.es.parse(script)[0]
-    manifest = {"episode": 1, "tasks": {"images": [], "videos": [], "voices": []}}
+    manifest = {"chapter": 1, "tasks": {"images": [], "videos": [], "voices": []}}
     for scene in ep["scenes"]:
         for shot in scene["shots"]:
             no = shot["no"]
-            rel = "media/ep-001/shot_%02d.mp4" % no
+            rel = "media/ch-001/shot_%02d.mp4" % no
             (tmp_path / rel).write_bytes(b"synthetic video placeholder")
             manifest["tasks"]["videos"].append(accepted_task(tmp_path, rel, no))
             if shot["lines"]:
-                rel = "media/ep-001/voice_%02d.wav" % no
+                rel = "media/ch-001/voice_%02d.wav" % no
                 write_wav(tmp_path / rel)
                 task = accepted_task(tmp_path, rel, no, cut.es.subtitle_text(shot["lines"][0]))
                 task.update(duration_sec=999, duration_source="estimate")
@@ -107,7 +105,7 @@ def test_measured_current_file_beats_cached_estimate(tmp_path, project):
     assert [s["audio_duration_sec"] for s in speech] == [0.5, 0.5]
     assert {s["audio_duration_source"] for s in speech} == {"wav-header"}
     # Validation is read-only and does not rewrite an old estimate to look measured.
-    assert mp.load_episode_manifest(str(tmp_path), 1)[1] == manifest
+    assert mp.load_chapter_manifest(str(tmp_path), 1)[1] == manifest
 
 
 def test_overflow_is_repair_not_clipping(tmp_path, project):
@@ -140,7 +138,7 @@ def test_unknown_estimated_nonfinite_cannot_approve(tmp_path, project, monkeypat
 def test_unknown_file_cannot_use_task_duration(tmp_path, project, monkeypatch):
     _, manifest = project
     task = manifest["tasks"]["voices"][0]
-    task["target_file"] = "media/ep-001/voice_02.unknown"
+    task["target_file"] = "media/ch-001/voice_02.unknown"
     (tmp_path / task["target_file"]).write_bytes(b"not an audio file")
     task.update(duration_sec=0.25, duration_source="wav-header")
     refresh_hash(tmp_path, task)
@@ -201,12 +199,12 @@ def test_missing_or_stale_voice_blocks(tmp_path, project, fault, expected):
 
 
 def test_missing_and_malformed_manifest_and_script(tmp_path, project):
-    manifest_path = Path(mp.episode_manifest_path(str(tmp_path), 1))
+    manifest_path = Path(mp.chapter_manifest_path(str(tmp_path), 1))
     manifest_path.unlink()
     assert codes(tmp_path) == {"tts.manifest_missing"}
     manifest_path.write_text("invalid", encoding="utf-8")
     assert codes(tmp_path) == {"tts.manifest_missing"}
-    (tmp_path / "scripts" / "ep-001.md").unlink()
+    (tmp_path / "scripts" / "ch-001.md").unlink()
     assert codes(tmp_path) == {"tts.script_missing"}
 
 
@@ -240,16 +238,16 @@ def test_new_take_clears_old_duration_and_review(tmp_path, project, change):
     elif change == "request":
         updates["provenance"] = {"request_id": "new"}
     else:
-        kwargs["target_file"] = "media/ep-001/replacement.wav"
-    updated = mp.update_episode_task(str(tmp_path), 1, "audio", updates, **kwargs)
+        kwargs["target_file"] = "media/ch-001/replacement.wav"
+    updated = mp.update_chapter_task(str(tmp_path), 1, "audio", updates, **kwargs)
     assert not {"duration_sec", "duration_source", "review", "qc"}.intersection(updated)
     assert updated["status"] == "planned"
-    assert len(mp.load_episode_manifest(str(tmp_path), 1)[1]["tasks"]["voices"]) == 2
+    assert len(mp.load_chapter_manifest(str(tmp_path), 1)[1]["tasks"]["voices"]) == 2
     assert task["duration_sec"] == 999
 
 
 def test_new_take_can_record_its_fresh_measurement(tmp_path, project):
-    updated = mp.update_episode_task(str(tmp_path), 1, "audio", {
+    updated = mp.update_chapter_task(str(tmp_path), 1, "audio", {
         "status": "needs_review", "new_attempt": {"request_id": "new"},
         "duration_sec": 0.5, "duration_source": "wav-header",
     }, shot_id=2, create=False)
@@ -259,11 +257,11 @@ def test_new_take_can_record_its_fresh_measurement(tmp_path, project):
 
 def test_full_multiline_prompt_required_and_producer_shot_ids_supported(tmp_path, project):
     _, manifest = project
-    path = tmp_path / "scripts" / "ep-001.md"
+    path = tmp_path / "scripts" / "ch-001.md"
     path.write_text(path.read_text(encoding="utf-8").replace("甲：你好。", "甲：你好。\n乙：欢迎。"), encoding="utf-8")
     assert "tts.prompt_mismatch" in codes(tmp_path)
     task = manifest["tasks"]["voices"][0]
-    task.update(shot_id="ep-001_shot-02", shot_no=2, prompt="你好。\n欢迎。")
+    task.update(shot_id="ch-001_shot-02", shot_no=2, prompt="你好。\n欢迎。")
     task["prompt_hash"] = mp.sha256_text(task["prompt"])
     task["provenance"]["parameter_snapshot"]["text_sha256"] = task["prompt_hash"]
     save(tmp_path, manifest)
@@ -277,8 +275,8 @@ def test_script_changes_and_cutlist_changes_block_at_execution(tmp_path, project
     changed = copy.deepcopy(data)
     changed["shots"][0]["duration"] = 0.5
     assert "tts.cutlist_stale" in cut.execute_render_job(changed, str(tmp_path))[1]
-    path = tmp_path / "scripts" / "ep-001.md"
-    manifest["provenance"] = {"source_paths": {"script": "scripts/ep-001.md"},
+    path = tmp_path / "scripts" / "ch-001.md"
+    manifest["provenance"] = {"source_paths": {"script": "scripts/ch-001.md"},
                               "source_hashes": {"script": mp.sha256_file(str(path))}}
     save(tmp_path, manifest)
     path.write_text(path.read_text(encoding="utf-8").replace("你好。", "换词。"), encoding="utf-8")
@@ -323,19 +321,19 @@ def test_native_never_requires_tts_measurement_and_scripts_unchanged(tmp_path, p
     monkeypatch.setattr(cut.subprocess, "run", run)
     cut.execute_render_job(data, str(tmp_path))
     assert calls[0] == ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i",
-                        str(tmp_path / "concat_ep-001.txt"), "-c:v", "libx264", "-preset", "fast",
-                        "-crf", "20", "-c:a", "aac", str(tmp_path / "deliver" / "ep-001_roughcut.mp4")]
+                        str(tmp_path / "concat_ch-001.txt"), "-c:v", "libx264", "-preset", "fast",
+                        "-crf", "20", "-c:a", "aac", str(tmp_path / "deliver" / "ch-001_roughcut.mp4")]
 
 
 def test_external_scripts_explicitly_rejected_before_writes(tmp_path, project):
     ep, _ = project
     data = cut.build_cutlist_data(ep, str(tmp_path), audio_mode="external")
     out = tmp_path / "unsupported"
-    with pytest.raises(ValueError, match="--render --audio-mode external"):
+    with pytest.raises(ValueError, match="外部配音模式不支持一键渲染脚本"):
         cut.generate_ffmpeg_scripts(data, str(out))
     assert not out.exists()
-    assert "--render --audio-mode external" in cut.render_cutlist_md(data)
-    assert "render_ep-001.bat" not in cut.render_cutlist_md(data)
+    assert "在 Web 交付页导出分镜表" in cut.render_cutlist_md(data)
+    assert "render_ch-001.bat" not in cut.render_cutlist_md(data)
 
 
 def test_external_cli_requires_project(monkeypatch):
@@ -350,9 +348,9 @@ def test_external_cutlist_does_not_render_or_create_native_scripts(tmp_path, pro
     monkeypatch.setattr(cut, "generate_ffmpeg_scripts", lambda *a: pytest.fail("external cannot generate native scripts"))
     monkeypatch.setattr(cut, "execute_render_job", lambda *a: pytest.fail("cutlist cannot render"))
     assert cut.main() == 0
-    data = json.loads((tmp_path / "deliver/ep-001_cutlist.json").read_text(encoding="utf-8"))
+    data = json.loads((tmp_path / "deliver/ch-001_cutlist.json").read_text(encoding="utf-8"))
     assert data["audio_mode"] == "external"
-    assert not (tmp_path / "render_ep-001.bat").exists()
+    assert not (tmp_path / "render_ch-001.bat").exists()
 
 
 def mock_successful_render(monkeypatch, tmp_path, duration=7):
@@ -364,7 +362,11 @@ def mock_successful_render(monkeypatch, tmp_path, duration=7):
         calls.append((cmd, kwargs))
         assert isinstance(cmd, list) and not kwargs.get("shell", False)
         if cmd[0] == "ffmpeg":
-            Path(cmd[-1]).write_bytes(b"synthetic output" * 200)
+            out = Path(cmd[-1])
+            # 相对输出（包括占位 "-"）只允许落在 tmp_path，绝不写到仓库根目录。
+            if not out.is_absolute():
+                out = tmp_path / out.name
+            out.write_bytes(b"synthetic output" * 200)
             return SimpleNamespace(returncode=0, stderr="")
         return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({
             "format": {"duration": duration}, "streams": [
@@ -380,7 +382,7 @@ def test_external_mux_actual_inputs_offsets_silence_and_shared_qc(tmp_path, proj
     ep, manifest = project
     # Quotes/filter punctuation stay in argv, never in ffmpeg filter syntax.
     task = manifest["tasks"]["voices"][0]
-    new_rel = "media/ep-001/voice ' [x];,.wav"
+    new_rel = "media/ch-001/voice ' [x];,.wav"
     (tmp_path / task["target_file"]).rename(tmp_path / new_rel)
     task["target_file"] = new_rel
     refresh_hash(tmp_path, task)
@@ -401,12 +403,12 @@ def test_external_mux_actual_inputs_offsets_silence_and_shared_qc(tmp_path, proj
     assert all("[%d:a" % n not in graph for n in range(5))
     assert "-shortest" not in cmd and "-t" not in cmd
     assert "atrim" not in graph and "atempo" not in graph
-    report = json.loads((tmp_path / "media" / "ep-001" / "render_qc.json").read_text(encoding="utf-8"))
+    report = json.loads((tmp_path / "media" / "ch-001" / "render_qc.json").read_text(encoding="utf-8"))
     assert report["status"] == "needs_review" and report["review"] is None
     assert report["parameter_snapshot"]["audio_mode"] == "external"
     assert report["parameter_snapshot"]["native_audio"] is False
     assert len(report["parameter_snapshot"]["speech_timeline"]) == 2
-    assert not (tmp_path / "concat_ep-001.txt").exists()
+    assert not (tmp_path / "concat_ch-001.txt").exists()
 
 
 def test_production_qc_gate_still_blocks_external(tmp_path, project, monkeypatch):
@@ -420,7 +422,7 @@ def test_production_qc_gate_still_blocks_external(tmp_path, project, monkeypatch
 
 def test_no_dialogue_renders_silence_without_voice_tasks(tmp_path, project, monkeypatch):
     _, manifest = project
-    path = tmp_path / "scripts" / "ep-001.md"
+    path = tmp_path / "scripts" / "ch-001.md"
     script = path.read_text(encoding="utf-8").replace("甲：你好。\n", "").replace("甲：再见。\n", "")
     path.write_text(script, encoding="utf-8")
     manifest["tasks"]["voices"] = []
@@ -463,7 +465,7 @@ def test_latest_attempt_pointer_and_shared_artifact_are_ambiguous(tmp_path, proj
 @pytest.mark.parametrize("duration", ["missing", "0s", "9" * 400 + "s"])
 def test_external_requires_real_finite_shot_allocation(tmp_path, project, duration):
     _, manifest = project
-    path = tmp_path / "scripts" / "ep-001.md"
+    path = tmp_path / "scripts" / "ch-001.md"
     script = path.read_text(encoding="utf-8").replace("｜ 2s", "｜ " + duration)
     path.write_text(script, encoding="utf-8")
     assert "tts.shot_duration_unknown" in codes(tmp_path)
@@ -472,7 +474,7 @@ def test_external_requires_real_finite_shot_allocation(tmp_path, project, durati
 
 
 def test_current_take_metadata_survives_nonreplacement_update(tmp_path, project):
-    updated = mp.update_episode_task(str(tmp_path), 1, "audio", {"status": "accepted"}, shot_id=2, create=False)
+    updated = mp.update_chapter_task(str(tmp_path), 1, "audio", {"status": "accepted"}, shot_id=2, create=False)
     assert updated["duration_sec"] == 999 and updated["review"]["decision"] == "accepted"
 
 

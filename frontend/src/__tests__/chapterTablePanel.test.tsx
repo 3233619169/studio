@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import * as React from "react"
+import { fireEvent, render, waitFor } from "@testing-library/react"
 import { renderToString } from "react-dom/server"
 import { describe, expect, test, vi } from "vitest"
 
 import type { ChapterItem } from "@/types"
+import { api } from "@/api/actions"
 import { ChapterTablePanel, parseDialogueText, splitShotHeader } from "@/components/onboarding/novel/ChapterTablePanel"
 import { ChapterScriptLiveCanvas } from "@/components/onboarding/novel/ChapterScriptLiveCanvas"
 import { FLOW_SKILLS } from "@/lib/novelFlow"
@@ -25,7 +27,7 @@ const mockChapters: ChapterItem[] = [
     line_count: 55,
     excerpt: "青云峰上风云激荡，各位长老争相收徒……",
     status: "done",
-    episode: 2,
+    chapter: 2,
   },
   {
     num: 3,
@@ -45,7 +47,7 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
         project="/test/project"
         chapters={[]}
         selectedChapter={null}
-        runningEp={null}
+        runningChapter={null}
         onSelectChapter={vi.fn()}
         onStartChapter={vi.fn()}
         onViewScript={vi.fn()}
@@ -58,14 +60,14 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
     expect(html).toContain(".txt、.docx、.md")
   })
 
-  test("章节表格呈现：每一章一行，展示章号、标题、字数与状态", () => {
+  test("章节列表页已下线：没有选中章时不渲染全章表格", () => {
     const html = renderToString(
       <ChapterTablePanel
         dramaName="测试剧目"
         project="/test/project"
         chapters={mockChapters}
         selectedChapter={1}
-        runningEp={null}
+        runningChapter={null}
         onSelectChapter={vi.fn()}
         onStartChapter={vi.fn()}
         onViewScript={vi.fn()}
@@ -73,40 +75,14 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
       />,
     )
 
-    // 表头
-    expect(html).toContain("章号")
-    expect(html).toContain("章节标题")
-    expect(html).toContain("字数")
-    expect(html).toContain("状态")
-    expect(html).toContain("操作")
-
-    // 第一章（待开始）
-    expect(html).toContain("第 1 章")
-    expect(html).toContain("初入江湖")
-    expect(html).toContain("2,850 字")
-    expect(html).toContain("待开始")
-    expect(html).toContain("开始")
-
-    // 第二章（已生成）
-    expect(html).toContain("第 2 章")
-    expect(html).toContain("惊动四方")
-    expect(html).toContain("3,100 字")
-    expect(html).toContain("已生成剧本")
-    expect(html).toContain("查看剧本")
-
-    // 第三章（生成中）
-    expect(html).toContain("第 3 章")
-    expect(html).toContain("神秘古戒")
-    expect(html).toContain("2,400 字")
-    expect(html).toContain("正在写剧本")
-
-    // 顶部统计与选中开始按钮
-    expect(html).toMatch(/共\s*(?:<!-- -->)?\s*3\s*(?:<!-- -->)?\s*章/)
-    expect(html).toMatch(/选中开始.*第\s*1\s*章/)
-    expect(html).toContain("重新上传")
+    // 章节列表页已经下线：无钻取章时不出现表头、筛选、重新上传与逐章操作。
+    expect(html).not.toContain("章号")
+    expect(html).not.toContain("章节标题")
+    expect(html).not.toContain("重新上传")
+    expect(html).not.toContain("搜索章节名称或序号")
   })
 
-  test("序章特殊处理：num 为 0 时显示为「序章」", () => {
+  test("序章特殊处理：num 为 0 时详情页显示为「序章」", () => {
     const prologueChapters: ChapterItem[] = [
       {
         num: 0,
@@ -122,27 +98,28 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
         project="/test/project"
         chapters={prologueChapters}
         selectedChapter={0}
-        runningEp={null}
+        runningChapter={null}
         onSelectChapter={vi.fn()}
         onStartChapter={vi.fn()}
         onViewScript={vi.fn()}
         onUploadNovel={vi.fn()}
+        initialDetailChapter={0}
+        initialDetailTab="script"
       />,
     )
 
     expect(html).toContain("序章")
     expect(html).toContain("千年前的浩劫")
-    expect(html).toContain("1,500 字")
   })
 
-  test("钻取剧本创作（原著视图）：展示返回章节列表按钮、章节标题、字数、正文摘要与复制按钮", () => {
+  test("钻取剧本创作（原著视图）：章节信息唯一承接在 sr-only 标题，阶段页签与主推进收敛顶栏", () => {
     const html = renderToString(
       <ChapterTablePanel
         dramaName="测试剧目"
         project="/test/project"
         chapters={mockChapters}
         selectedChapter={1}
-        runningEp={null}
+        runningChapter={null}
         onSelectChapter={vi.fn()}
         onStartChapter={vi.fn()}
         onUploadNovel={vi.fn()}
@@ -152,63 +129,64 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
     )
 
     // 顶部导航与章节信息
-    expect(html).toContain("返回章节列表")
+    expect(html).not.toContain("返回章节列表")
     expect(html).toMatch(/第\s*1\s*章.*初入江湖/)
-    expect(html).toContain("2,850 字")
 
-    // 三阶段步进器：原著并入「1. 剧本创作」，不再有独立原著 tab
-    expect(html).toContain("1. 剧本创作")
-    expect(html).toContain("2. 资产库")
-    expect(html).toContain("3. 视听分镜")
+    // 阶段页签由顶栏 DetailStageStepper 唯一承接，面板不再渲染第二套 Tabs；
+    // 主推进 CTA（以此章写剧本 / 下一步）收敛顶栏，工具条内零残留
+    expect(html).not.toContain("1. 剧本创作")
+    expect(html).not.toContain("以此章写剧本")
 
-    // 原著视图内容头与正文内容
-    expect(html).toContain("原著正文")
+    // 原著视图内容头与正文内容（纸张标题为「原文」；「原著正文·N字」元信息已随工具条中段删除）
+    expect(html).toContain("原文")
     expect(html).toContain("复制原文")
     expect(html).toContain("少年踏入青云门，山门前立着一块巨大的问仙石……")
-    expect(html).toContain("以此章写剧本")
   })
 
-  test("钻取改编剧本详情视图（已生成剧本）：展示剧本正文结构、字数、重新生成与复制剧本按钮", () => {
-    const mockEpisodes = [
-      {
-        ep: 2,
-        title: "第 2 集 · 惊动四方",
-        text: "## 第 2 集 · 惊动四方\n【场景】青云峰 大殿 日内\n李长老：此子根骨奇佳，当入我门下！\n【集末钩子】天空忽然乌云密布，雷声阵阵。",
+  test("钻取改编剧本详情视图（已生成剧本）：剧本正文结构 + 复制/重新生成按钮，状态徽标不再在工具条重复", async () => {
+    const scriptText =
+      "## 第 2 章 · 惊动四方\n【场景】青云峰 大殿 日内\n李长老：此子根骨奇佳，当入我门下！\n【章末钩子】天空忽然乌云密布，雷声阵阵。"
+    vi.spyOn(api, "getEpisodeScript").mockResolvedValue({
+      ok: true,
+      chapter: 2,
+      script_content: scriptText,
+    } as never)
 
-        chars: 88,
-      },
-    ]
-
-    const html = renderToString(
+    const { container } = render(
       <ChapterTablePanel
         dramaName="测试剧目"
         project="/test/project"
         chapters={mockChapters}
         selectedChapter={2}
-        runningEp={null}
+        runningChapter={null}
         scriptStatus={{ 2: "done" }}
         onSelectChapter={vi.fn()}
         onStartChapter={vi.fn()}
         onUploadNovel={vi.fn()}
-        reviewEpisodes={mockEpisodes}
         initialDetailChapter={2}
         initialDetailTab="script"
       />,
     )
+    await waitFor(() => expect(api.getEpisodeScript).toHaveBeenCalled())
+    await waitFor(() => expect(container.textContent).toContain("此子根骨奇佳"))
+    const html = container.textContent ?? ""
 
-    expect(html).toContain("返回章节列表")
+    expect(html).not.toContain("返回章节列表")
     expect(html).toMatch(/第\s*2\s*章.*惊动四方/)
-    expect(html).toContain("已生成剧本")
-    expect(html).toContain("短剧正稿")
+    // 工具条中段的状态徽标与「短剧正稿·N字·N场·N角色」元信息已删除：状态由顶栏唯一承接
+    expect(html).not.toContain("已生成剧本")
+    expect(html).not.toContain("短剧正稿")
     expect(html).toContain("复制剧本")
     expect(html).toContain("重新生成")
 
     // 检查剧本行渲染（对白拆为角色名 + 台词两个文本节点）
-    expect(html).toContain("第 2 集 · 惊动四方")
-    expect(html).toContain("【场景】青云峰 大殿 日内")
+    expect(html).toContain("第 2 章 · 惊动四方")
+    // 【场景】只是解析标记：正文与场景导航都只显示场景名，不再把方括号前缀渲进纸面
+    expect(html).toContain("青云峰 大殿 日内")
+    expect(html).not.toContain("【场景】青云峰 大殿 日内")
     expect(html).toContain("李长老：")
     expect(html).toContain("此子根骨奇佳，当入我门下！")
-    expect(html).toContain("【集末钩子】天空忽然乌云密布，雷声阵阵。")
+    expect(html).toContain("【章末钩子】天空忽然乌云密布，雷声阵阵。")
   })
 
   test("钻取改编剧本详情视图（未生成剧本）：展示引导空态与开始生成本章剧本按钮", () => {
@@ -218,7 +196,7 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
         project="/test/project"
         chapters={mockChapters}
         selectedChapter={1}
-        runningEp={null}
+        runningChapter={null}
         scriptStatus={{ 1: "pending" }}
         onSelectChapter={vi.fn()}
         onStartChapter={vi.fn()}
@@ -228,7 +206,7 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
       />,
     )
 
-    expect(html).toContain("返回章节列表")
+    expect(html).not.toContain("返回章节列表")
     expect(html).toContain("本章剧本尚未生成")
     expect(html).toContain("开始生成本章剧本")
   })
@@ -240,7 +218,7 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
         project="/test/project"
         chapters={mockChapters}
         selectedChapter={3}
-        runningEp={3}
+        runningChapter={3}
         scriptStatus={{ 3: "running" }}
         onSelectChapter={vi.fn()}
         onStartChapter={vi.fn()}
@@ -250,9 +228,11 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
       />,
     )
 
-    expect(html).toContain("返回章节列表")
-    expect(html).toContain("AI Agent 剧本撰写中")
-    expect(html).toContain("AI 正在撰写第 3 集剧本…")
+    expect(html).not.toContain("返回章节列表")
+    // 工具条中段的「第 N 章 · AI 实时撰写中」与隐藏的停止按钮已删除：
+    // 画布状态由推演画布自身的加载文案承接，主推进收敛顶栏
+    expect(html).not.toContain("AI 实时撰写中")
+    expect(html).toContain("AI 正在撰写第 3 章剧本…")
     // 没有真实思考流时不得凭空造出「推理过程」与分步 CoT
     expect(html).not.toContain("Chain of Thought")
     expect(html).not.toContain("原著拆解与戏剧潜流挖掘")
@@ -265,15 +245,15 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
         seq: 1,
         skill: FLOW_SKILLS.writer_script,
         kind: "thinking" as const,
-        text: "正在构思本集戏剧冲突，锁定叶飞突破修为的关键时刻...",
-        ep: 3,
+        text: "正在构思本章戏剧冲突，锁定叶飞突破修为的关键时刻...",
+        chapter: 3,
       },
       {
         seq: 2,
         skill: FLOW_SKILLS.writer_script,
         kind: "text" as const,
         text: "【场景】紫竹林 清晨\n叶飞挥剑斩竹，汗如雨下。\n叶飞：（咬牙）只剩一个月了！",
-        ep: 3,
+        chapter: 3,
       },
     ]
 
@@ -283,7 +263,7 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
         project="/test/project"
         chapters={mockChapters}
         selectedChapter={3}
-        runningEp={3}
+        runningChapter={3}
         scriptStatus={{ 3: "running" }}
         onSelectChapter={vi.fn()}
         onStartChapter={vi.fn()}
@@ -296,12 +276,12 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
       />,
     )
 
-    expect(html).toContain("实时流式撰写中")
-    expect(html).toContain("正在构思本集戏剧冲突")
+    expect(html).not.toContain("AI 实时撰写中")
+    expect(html).toContain("正在构思本章戏剧冲突")
     expect(html).toContain("drama-cursor-blink")
   })
 
-  test("推理块只吃本集本技能：别集与别技能的思考不会串台", () => {
+  test("推理块只吃本章本技能：别章与别技能的思考不会串台", () => {
     const html = renderToString(
       <ChapterScriptLiveCanvas
         chapter={mockChapters[2]}
@@ -310,37 +290,37 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
             seq: 1,
             skill: FLOW_SKILLS.writer_script,
             kind: "thinking" as const,
-            text: "第 2 集的旧思考",
-            ep: 2,
+            text: "第 2 章的旧思考",
+            chapter: 2,
           },
           {
             seq: 2,
             skill: FLOW_SKILLS.assets,
             kind: "thinking" as const,
             text: "资产技能的思考",
-            ep: 3,
+            chapter: 3,
           },
           {
             seq: 3,
             skill: FLOW_SKILLS.writer_script,
             kind: "thinking" as const,
-            text: "第 3 集本集思考",
-            ep: 3,
+            text: "第 3 章本章思考",
+            chapter: 3,
           },
           {
             seq: 4,
             skill: FLOW_SKILLS.writer_script,
             kind: "text" as const,
             text: "【场景】深夜书房",
-            ep: 3,
+            chapter: 3,
           },
         ]}
         streamingActive={false}
       />,
     )
 
-    expect(html).toContain("第 3 集本集思考")
-    expect(html).not.toContain("第 2 集的旧思考")
+    expect(html).toContain("第 3 章本章思考")
+    expect(html).not.toContain("第 2 章的旧思考")
     expect(html).not.toContain("资产技能的思考")
   })
 
@@ -354,21 +334,21 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
             skill: FLOW_SKILLS.writer_script,
             kind: "thinking" as const,
             text: "上一轮的思考",
-            ep: 3,
+            chapter: 3,
           },
           {
             seq: 2,
             skill: FLOW_SKILLS.writer_script,
             kind: "text" as const,
             text: "上一轮正文",
-            ep: 3,
+            chapter: 3,
           },
           {
             seq: 3,
             skill: FLOW_SKILLS.writer_script,
             kind: "thinking" as const,
             text: "本轮的思考",
-            ep: 3,
+            chapter: 3,
           },
         ]}
         streamingActive={true}
@@ -381,6 +361,51 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
     expect((html.match(/复制思考/g) ?? []).length).toBe(1)
   })
 
+  test("C-STREAM@1 tool 模式：正文区显示「创作中…」占位（思考流照旧）", () => {
+    const html = renderToString(
+      <ChapterScriptLiveCanvas
+        chapter={mockChapters[2]}
+        streamMessages={[
+          {
+            seq: 1,
+            skill: FLOW_SKILLS.writer_script,
+            kind: "thinking" as const,
+            text: "tool 模式的思考流",
+            chapter: 3,
+          },
+        ]}
+        streamingActive={true}
+        scriptOutputMode="tool"
+      />,
+    )
+
+    // 正文区占位常显（正文无逐字流，job 完成后整块渲染）
+    expect(html).toContain("剧本创作中…")
+    // 思考流照旧：既有思考块实现不受 mode 影响
+    expect(html).toContain("tool 模式的思考流")
+  })
+
+  test("C-STREAM@1 mode 缺省按 text 处理：不渲染占位，行为与现状完全一致", () => {
+    const html = renderToString(
+      <ChapterScriptLiveCanvas
+        chapter={mockChapters[2]}
+        streamMessages={[
+          {
+            seq: 1,
+            skill: FLOW_SKILLS.writer_script,
+            kind: "thinking" as const,
+            text: "text 模式的思考流",
+            chapter: 3,
+          },
+        ]}
+        streamingActive={true}
+      />,
+    )
+
+    expect(html).not.toContain("剧本创作中…")
+    expect(html).toContain("text 模式的思考流")
+  })
+
   test("过程区不因正文到达而结束：流式期间一直显示当前阶段，结束后才收尾", () => {
     const streaming = renderToString(
       <ChapterScriptLiveCanvas
@@ -391,14 +416,14 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
             skill: FLOW_SKILLS.writer_script,
             kind: "thinking" as const,
             text: "还在推演",
-            ep: 3,
+            chapter: 3,
           },
           {
             seq: 2,
             skill: FLOW_SKILLS.writer_script,
             kind: "progress" as const,
             text: "正在写",
-            ep: 3,
+            chapter: 3,
           },
         ]}
         streamingActive={true}
@@ -417,14 +442,14 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
             skill: FLOW_SKILLS.writer_script,
             kind: "thinking" as const,
             text: "还在推演",
-            ep: 3,
+            chapter: 3,
           },
           {
             seq: 2,
             skill: FLOW_SKILLS.writer_script,
             kind: "text" as const,
             text: "正文来了",
-            ep: 3,
+            chapter: 3,
           },
         ]}
         streamingActive={false}
@@ -442,29 +467,29 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
             seq: 1,
             skill: FLOW_SKILLS.writer_script,
             kind: "progress" as const,
-            text: "正在把这一集的原文交给写作模型",
-            ep: 3,
+            text: "正在把这一章的原文交给写作模型",
+            chapter: 3,
           },
           {
             seq: 2,
             skill: FLOW_SKILLS.writer_script,
             kind: "progress" as const,
             text: "模型正在思考",
-            ep: 3,
+            chapter: 3,
           },
           {
             seq: 3,
             skill: FLOW_SKILLS.writer_script,
             kind: "progress" as const,
             text: "模型正在往下写",
-            ep: 3,
+            chapter: 3,
           },
           {
             seq: 4,
             skill: FLOW_SKILLS.writer_script,
             kind: "thinking" as const,
             text: "叶飞在紫竹林挥剑",
-            ep: 3,
+            chapter: 3,
           },
         ]}
         streamingActive={true}
@@ -472,7 +497,7 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
     )
 
     expect(html).toContain("正在撰写正文")
-    expect(html).toContain("读取本集原著")
+    expect(html).toContain("读取本章原著")
     expect(html).toContain("推演剧情与冲突")
     expect(html).not.toMatch(/第\s*\d+\s*\/\s*\d+\s*步/)
   })
@@ -487,28 +512,28 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
             skill: FLOW_SKILLS.writer_script,
             kind: "progress" as const,
             text: "模型正在往下写",
-            ep: 3,
+            chapter: 3,
           },
           {
             seq: 2,
             skill: FLOW_SKILLS.writer_script,
             kind: "thinking" as const,
             text: "叶飞握紧剑柄，想起师父临别前那句话。",
-            ep: 3,
+            chapter: 3,
           },
           {
             seq: 3,
             skill: FLOW_SKILLS.writer_script,
             kind: "text" as const,
             text: "【场景】紫竹林 清晨\n叶飞挥剑斩竹，汗如雨下。",
-            ep: 3,
+            chapter: 3,
           },
           {
             seq: 4,
             skill: FLOW_SKILLS.writer_script,
             kind: "text" as const,
             text: '{"summary":"实时渲染的剧情提炼","turn":"局势逆转"}',
-            ep: 3,
+            chapter: 3,
           },
         ]}
         streamingActive={true}
@@ -522,7 +547,7 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
     expect(html).not.toContain("挥剑斩竹")
     expect(html).not.toContain("实时渲染的剧情提炼")
     expect(html).not.toContain("原著核心提炼")
-    expect(html).not.toContain("90 秒节奏与集末钩子")
+    expect(html).not.toContain("90 秒节奏与章末钩子")
   })
 
   test("推理块不再伪装成「第 x/y 步」：没有任何假步骤与假进度", () => {
@@ -535,7 +560,7 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
             skill: FLOW_SKILLS.writer_script,
             kind: "thinking" as const,
             text: "真实思考内容",
-            ep: 3,
+            chapter: 3,
           },
         ]}
         streamingActive={true}
@@ -547,14 +572,85 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
     expect(html).not.toContain("原著拆解与戏剧潜流挖掘")
   })
 
-  test("三阶段流程步进器：完整呈现 1. 剧本创作（含原著对照） ➔ 2. 资产库 ➔ 3. 视听分镜", () => {
+  test("资产提取单步推演：清洗章节前缀且不出现两个重复标题，具备字数展示与可滚动视窗", () => {
+    const html = renderToString(
+      <ChapterScriptLiveCanvas
+        chapter={mockChapters[0]}
+        isAssetExtract={true}
+        streamMessages={[
+          {
+            seq: 1,
+            skill: FLOW_SKILLS.assets,
+            kind: "progress" as const,
+            text: "第 1 章· 提取清单",
+            chapter: 1,
+          },
+          {
+            seq: 2,
+            skill: FLOW_SKILLS.assets,
+            kind: "thinking" as const,
+            text: "凝气丹的material是天地灵草，需丹炉炼制，属于核心剧情道具...",
+            chapter: 1,
+          },
+        ]}
+        streamingActive={true}
+      />,
+    )
+
+    // 标题清洗掉章节前缀，呈现标准进行时动作，绝不出现「正在第 1 章· 提取清单」
+    expect(html).toContain("正在提取清单")
+    expect(html).not.toContain("正在第 1 章· 提取清单")
+
+    // 单步场景不出现内层重复的同名步骤标题（拒绝双 spinner 双标题）
+    // 即外层有「正在提取清单」，内层不再塞一个「提取清单」
+    const cleanMatches = html.match(/提取清单/g) ?? []
+    expect(cleanMatches.length).toBe(1)
+
+    // 完整思考内容与滚动容器
+    expect(html).toContain("凝气丹的material是天地灵草")
+    expect(html).toContain("max-h-72")
+    expect(html).toContain("overflow-y-auto")
+
+    // 行业实践：字数展示与复制
+    expect(html).toContain("字")
+    expect(html).toContain("复制思考")
+  })
+
+  test("完整思考内容保留与可滚动：长思考内容不被截断，完整呈现在滚动视窗中", () => {
+    // 构造超过 260 字符甚至上千字的长思考文本
+    const longThought = "推演角色动机与场景冲突。".repeat(30) + "终章伏笔已锁定。"
+    expect(longThought.length).toBeGreaterThan(300)
+
+    const html = renderToString(
+      <ChapterScriptLiveCanvas
+        chapter={mockChapters[0]}
+        streamMessages={[
+          {
+            seq: 1,
+            skill: FLOW_SKILLS.writer_script,
+            kind: "thinking" as const,
+            text: longThought,
+            chapter: 1,
+          },
+        ]}
+        streamingActive={true}
+      />,
+    )
+
+    // 既不切片截断首尾，也具备独立滚动视口
+    expect(html).toContain(longThought)
+    expect(html).toContain("max-h-72")
+    expect(html).toContain("overflow-y-auto")
+  })
+
+  test("阶段页签收敛顶栏：面板不再渲染第二套「1. 剧本创作 ➔ 2. 资产库 ➔ 3. 视听分镜」Tabs", () => {
     const html = renderToString(
       <ChapterTablePanel
         dramaName="测试剧目"
         project="/test/project"
         chapters={mockChapters}
         selectedChapter={2}
-        runningEp={null}
+        runningChapter={null}
         scriptStatus={{ 2: "done" }}
         onSelectChapter={vi.fn()}
         onStartChapter={vi.fn()}
@@ -564,13 +660,13 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
       />,
     )
 
-    expect(html).toContain("1. 剧本创作")
-    expect(html).toContain("2. 资产库")
-    expect(html).toContain("3. 视听分镜")
+    expect(html).not.toContain("1. 剧本创作")
+    expect(html).not.toContain("2. 资产库")
+    expect(html).not.toContain("3. 视听分镜")
     expect(html).not.toContain("本章原著")
   })
 
-  test("钻取资产提炼视图：呈现角色、场景、道具卡片与管理资产操作", () => {
+  test("钻取资产画廊：52px 顶栏 + 大画幅卡片，卡面不再承载编号与描述", () => {
     const mockAssets = {
       2: {
         items: [
@@ -587,7 +683,7 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
         project="/test/project"
         chapters={mockChapters}
         selectedChapter={2}
-        runningEp={null}
+        runningChapter={null}
         scriptStatus={{ 2: "done" }}
         assetLists={mockAssets}
         onSelectChapter={vi.fn()}
@@ -599,24 +695,30 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
       />,
     )
 
-    expect(html).toContain("第 2 集 · 资产清单")
-    expect(html).toContain("共 3 项")
+    // 统一工作台：章节抽屉按阶段收起，资产工具条只保留筛选、搜索、去重与批量生图
+    expect(html).toContain("章节列表")
+    expect(html).toContain("批量生图 (3)")
+    expect(html).not.toContain("本章状态与工具")
+    expect(html).not.toContain("下一步：规划分镜")
+
+    // 媒体优先：无图卡只展示类别图标与待生成，不把设定段落塞进画面
     expect(html).toContain("叶飞")
-    expect(html).toContain("玄天宗杂役弟子，背负灭门血仇")
     expect(html).toContain("紫竹林")
-    expect(html).toContain("杂役峰练剑之地，清晨雾气弥漫")
     expect(html).toContain("断剑")
-    expect(html).toContain("残破古剑，内藏玄机")
-    expect(html).toContain("管理资产")
-    expect(html).toContain("下一步：规划分镜")
+    expect(html).not.toContain("玄天宗杂役弟子，背负灭门血仇")
+    expect(html).not.toContain("杂役峰练剑之地，清晨雾气弥漫")
+    expect(html).not.toContain("残破古剑，内藏玄机")
+
+    // 旧清单编辑/锁定链路已删除：资产页只保留只读展示与 v2 入口
+    expect(html).not.toContain("添加资产")
+    expect(html).not.toContain("编辑资产")
+    expect(html).not.toContain("删除资产")
+    expect(html).not.toContain("未锁定")
+    expect(html).not.toContain("已锁定")
   })
 
-  test("钻取视听分镜视图：逐镜呈现镜号、景别、运镜机位、时长与画面表演动作", () => {
-    const mockEpisodes = [
-      {
-        ep: 2,
-        title: "第 2 集 · 惊动四方",
-        text: `## 第 2 集 · 惊动四方
+  test("钻取视听分镜视图：逐镜呈现镜号、景别、运镜机位、时长与画面表演动作", async () => {
+    const scriptText = `## 第 2 章 · 惊动四方
 【场景】青云峰 紫竹林 · 日 · 外
 【镜 1】全景 ｜ 缓推 ｜ 4s
 【动作】清晨雾气笼罩紫竹林，叶飞手持断剑连续劈斩，剑鸣震耳。
@@ -626,21 +728,21 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
 【镜 3】中景 ｜ 拉镜 ｜ 5s
 【动作】李长老飘然而至，面带惊色。
 李长老：此子剑意惊人！
-【集末钩子】暗处杀机已然逼近。`,
+【章末钩子】暗处杀机已然逼近。`
+    vi.spyOn(api, "getEpisodeScript").mockResolvedValue({
+      ok: true,
+      chapter: 2,
+      script_content: scriptText,
+    } as never)
 
-        chars: 180,
-      },
-    ]
-
-    const html = renderToString(
+    const { container } = render(
       <ChapterTablePanel
         dramaName="测试剧目"
         project="/test/project"
         chapters={mockChapters}
         selectedChapter={2}
-        runningEp={null}
+        runningChapter={null}
         scriptStatus={{ 2: "done" }}
-        reviewEpisodes={mockEpisodes}
         onSelectChapter={vi.fn()}
         onStartChapter={vi.fn()}
         onUploadNovel={vi.fn()}
@@ -648,8 +750,10 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
         initialDetailTab="storyboard"
       />,
     )
+    await waitFor(() => expect(container.textContent).toContain("共 3 镜"))
+    const html = container.textContent ?? ""
 
-    expect(html).toContain("第 2 集 · 导演视听分镜表")
+    expect(html).toContain("第 2 章 · 导演视听分镜表")
     expect(html).toContain("共 3 镜")
     expect(html).toContain("镜 1")
     expect(html).toContain("全景")
@@ -667,52 +771,43 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
     expect(html).not.toContain("复制逐镜")
   })
 
-  test("Master Table View 保持表格级纯净，移除分镜专用按钮与剧本生成", () => {
+  test("章节列表页已下线：Master Table View 工具栏不再渲染", () => {
     const html = renderToString(
       <ChapterTablePanel
         dramaName="测试剧目"
         project="/test/project"
         chapters={mockChapters}
         selectedChapter={1}
-        runningEp={null}
+        runningChapter={null}
         onSelectChapter={vi.fn()}
         onStartChapter={vi.fn()}
         onViewScript={vi.fn()}
         onUploadNovel={vi.fn()}
-
-        onOpenExternal={vi.fn()}
       />,
     )
 
-    expect(html).toContain("外部往返")
+    expect(html).not.toContain("外部往返")
     expect(html).not.toContain("剧本生成")
     expect(html).not.toContain("出片设置")
     expect(html).not.toContain("连出分镜")
   })
 
-  test("分镜详情视图支持视频提示词编译与出片设置；连出分镜已删", () => {
-    const mockEpisodes = [
-      {
-        ep: 2,
-        title: "第 2 集 · 惊动四方",
-        text: `## 第 2 集 · 惊动四方
-【场景】青云峰 紫竹林
-【镜 1】全景 ｜ 缓推 ｜ 4s
-【动作】清晨雾气笼罩紫竹林。`,
+  test("分镜详情视图支持视频提示词编译与出片设置；连出分镜已删", async () => {
+    vi.spyOn(api, "getEpisodeScript").mockResolvedValue({
+      ok: true,
+      chapter: 2,
+      script_content:
+        "## 第 2 章 · 惊动四方\n【场景】青云峰 紫竹林\n【镜 1】全景 ｜ 缓推 ｜ 4s\n【动作】清晨雾气笼罩紫竹林。",
+    } as never)
 
-        chars: 100,
-      },
-    ]
-
-    const html = renderToString(
+    const { container } = render(
       <ChapterTablePanel
         dramaName="测试剧目"
         project="/test/project"
         chapters={mockChapters}
         selectedChapter={2}
-        runningEp={null}
+        runningChapter={null}
         scriptStatus={{ 2: "done" }}
-        reviewEpisodes={mockEpisodes}
         onSelectChapter={vi.fn()}
         onStartChapter={vi.fn()}
         onUploadNovel={vi.fn()}
@@ -727,9 +822,11 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
         }}
       />,
     )
+    await waitFor(() => expect(container.textContent).toContain("第 2 章 · 导演视听分镜表"))
+    const html = container.textContent ?? ""
 
-    expect(html).toContain("第 2 集 · 导演视听分镜表")
-    // 冗余的「更多」菜单已清理；「连出分镜」批量按钮也已整体删除（逐集手动出 + 后台任务卡足够）
+    expect(html).toContain("第 2 章 · 导演视听分镜表")
+    // 冗余的「更多」菜单已清理；「连出分镜」批量按钮也已整体删除（逐章手动出 + 后台任务卡足够）
     expect(html).not.toContain("更多")
     expect(html).not.toContain("连出分镜")
     expect(html).toContain("分镜提示词已就绪")
@@ -739,32 +836,33 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
     expect(html).toContain("单镜头建议不超过 5 秒")
   })
 
-  test.each([false, true])("缺项时补全入口可用；首次编译不再需要手动按钮（busy=%s）", (busy) => {
-    const html = renderToString(
+  test("补全入口已退役：预检提示仍展示，但不再出现付费补全按钮", async () => {
+    vi.spyOn(api, "getStoryboardView").mockResolvedValue({ ok: false } as never)
+    vi.spyOn(api, "h3Segments").mockResolvedValue({ ok: true, chapter: 2, segments: [], count: 0, total_shots: 0, total_sec: 0 } as never)
+    const view = render(
       <ChapterTablePanel
         dramaName="测试剧目" project="/test/project" chapters={mockChapters}
-        selectedChapter={2} runningEp={null} scriptStatus={{ 2: "done" }}
+        selectedChapter={2} runningChapter={null} scriptStatus={{ 2: "done" }}
         onSelectChapter={vi.fn()} onStartChapter={vi.fn()} onUploadNovel={vi.fn()}
         initialDetailChapter={2} initialDetailTab="storyboard"
-        onCompleteStoryboard={vi.fn()}
-        promptBusy={{ 2: busy }} completionEp={busy ? 2 : null}
+        promptBusy={{ 2: false }}
         promptPreflight={{ 2: {
-          ok: true, ep: 2, can_compile: false, can_complete: true, readiness: "needs_completion",
-          model_missing: true, model_file: "h3.model.json", missing_fields: ["SEG-01.visual"],
+          ok: true, chapter: 2, can_compile: false, readiness: "needs_completion",
+          storyboard_missing: true, storyboard_file: "storyboard/ch-001.json", missing_fields: ["SEG-01.visual"],
           prompts_status: "missing", prompts_note: "", blockers: [], warnings: [],
         } }}
         promptNotices={{ 2: ["部分补全已保存", "资产未锁定；请先锁定资产清单"] }}
       />,
     )
+    await waitFor(() => expect(view.container.textContent).toContain("部分补全已保存"))
+    const html = view.container.textContent ?? ""
     expect(html).toContain("内容待补全")
     expect(html).toContain("校验与待处理项")
     expect(html).toContain("部分补全已保存")
     expect(html).toContain("资产未锁定；请先锁定资产清单")
     expect(html).not.toContain("不影响出片")
-    const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? []
-    const complete = buttons.find((button) => button.includes(busy ? "正在补全…" : "补全缺失内容（调用模型）"))
-    expect(complete).toBeDefined()
-    expect(complete!.includes('disabled=""')).toBe(busy)
+    expect(html).not.toContain("补全缺失内容（调用模型）")
+    expect(html).not.toContain("正在补全…")
     // 首次编译由自动 ensure 负责：缺项/不可编译时不再出现一个“点了必 FAIL”的按钮。
     expect(html).not.toContain("生成/编译提示词")
     expect(html).not.toContain("先补全缺失内容")
@@ -772,7 +870,7 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
 
   test("自动编译：分镜 tab 输入变化后走 ensure，不再要求用户点首次编译", () => {
     const source = readFileSync(path.resolve(import.meta.dirname, "../components/onboarding/NovelFlowPage.tsx"), "utf8")
-    const ensurePath = source.slice(source.indexOf("const runEnsurePrompts ="), source.indexOf("const runRebuildStoryboardModel ="))
+    const ensurePath = source.slice(source.indexOf("const runEnsurePrompts ="), source.indexOf("const runChain ="))
     expect(ensurePath).toContain("api.ensurePrompts(ep, project)")
     expect(ensurePath).toContain("result.preflight")
     expect(ensurePath).toContain("result.compiled")
@@ -787,49 +885,49 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
     expect(panel).toContain("storyboardView.prompts_status === \"ok\"")
   })
 
-  test("页面编排：手动编译入口已删，自动 ensure 是唯一编译路径", () => {
+  test("页面编排：旧补全与分场确认动作已删，自动 ensure 是唯一编译路径", () => {
     const source = readFileSync(path.resolve(import.meta.dirname, "../components/onboarding/NovelFlowPage.tsx"), "utf8")
     // 手动编译（runGeneratePrompts + api.compilePrompts）已整体删除：编译只由 ensure 驱动
     expect(source).not.toContain("runGeneratePrompts")
     expect(source).not.toContain("api.compilePrompts")
     expect(source).toContain("onEnsurePrompts={runEnsurePrompts}")
-    const completion = source.slice(source.indexOf("const runCompleteStoryboard ="), source.indexOf("const confirmSceneGate"))
-    expect(completion).toContain("llm.run((request) => api.completeStoryboard(ep, project, request))")
-    expect(completion).toContain("error.status === 422")
-    expect(completion).toContain("storyboardCompletionOf(error.body)")
-    expect(completion).toContain("api.preflightPrompts(ep, project)")
-    expect(completion).toContain("promptScopeRef.current === scope")
-    expect(completion).not.toContain("storyboard_done")
-    expect(completion).not.toContain("compilePrompts")
-    expect(source).toMatch(/<ConfirmDialog\s+open=\{pendingCompletionEp !== null\}/)
-    expect(source).toContain("description={STORYBOARD_COMPLETION_CONFIRMATION}")
-    expect(source).toContain("promptBusyRef.current = {}")
-    expect(source).toContain("setPendingCompletionEp(null)")
+    // 旧引擎的付费补全、分场确认、未登记二次确认全部退役
+    expect(source).not.toContain("runCompleteStoryboard")
+    expect(source).not.toContain("completeStoryboard")
+    expect(source).not.toContain("pendingCompletionEp")
+    expect(source).not.toContain("sceneConfirm")
+    expect(source).not.toContain("ackUnregisteredRef")
   })
 
-  test("当 chapters 中 status 为 pending 但 reviewEpisodes 存在剧本正稿时，章节状态自动恢复为已制作且可正常查看剧本", () => {
+  test("章节状态以服务端目录聚合字段为准：has_script 为真时恢复为已制作并可正常查看剧本", async () => {
     const chaptersWithPending: ChapterItem[] = [
-      { num: 1, title: "初入玄天", chars: 2500, excerpt: "第一章正文...", status: "pending" },
-    ]
-    const reviewEpisodesWithText = [
       {
-        ep: 1,
-        title: "第 1 集 · 初入玄天",
-        text: "【场景：紫竹林 - 日】\n少年挥剑。",
+        num: 1,
+        title: "初入玄天",
+        chars: 2500,
+        excerpt: "第一章正文...",
+        // 服务端目录里 status 仍是 pending 的旧数据，但 has_script / done_chapters 已聚合出成稿
+        status: "pending",
+        chapter: 1,
 
-        chars: 100,
+        done_chapters: [1],
+        has_script: true,
       },
     ]
+    vi.spyOn(api, "getEpisodeScript").mockResolvedValue({
+      ok: true,
+      ep: 1,
+      script_content: "【场景：紫竹林 - 日】\n少年挥剑。",
+    } as never)
 
-    const html = renderToString(
+    const { container } = render(
       <ChapterTablePanel
         dramaName="测试剧目"
         project="/test/project"
         chapters={chaptersWithPending}
         selectedChapter={1}
-        runningEp={null}
+        runningChapter={null}
         scriptStatus={{}}
-        reviewEpisodes={reviewEpisodesWithText}
         onSelectChapter={vi.fn()}
         onStartChapter={vi.fn()}
         onUploadNovel={vi.fn()}
@@ -837,9 +935,10 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
         initialDetailTab="script"
       />,
     )
+    await waitFor(() => expect(container.textContent).toContain("少年挥剑。"))
+    const html = container.textContent ?? ""
 
-    // 状态应正确被判定为已生成剧本（done）
-    expect(html).toContain("已生成剧本")
+    // 状态由顶栏承接；正文与复制按钮就位即代表 has_script 恢复成功
     expect(html).toContain("复制剧本")
     // 应展示剧本内容，而非“本章剧本尚未生成”
     expect(html).toContain("【场景：紫竹林 - 日】")
@@ -867,24 +966,25 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
     const live = renderToString(
       <ChapterTablePanel
         {...detailProps}
-        runningEp={1}
+        runningChapter={1}
         scriptStatus={{ 1: "running" }}
         streamingActive
       />,
     )
-    expect(live).toContain("停止生成")
+    // 画布挂出的真实标志：画布自身的「AI 正在撰写」加载文案（停止入口收敛顶栏）
+    expect(live).toContain("AI 正在撰写第 1 章剧本…")
 
     // 点了停止、状态机收回 running 之后：画布必须整体退出，
     // 不能留着「正在写」的外壳让用户以为还在生成
     const stopped = renderToString(
       <ChapterTablePanel
         {...detailProps}
-        runningEp={null}
+        runningChapter={null}
         scriptStatus={{}}
         streamingActive={false}
       />,
     )
-    expect(stopped).not.toContain("停止生成")
+    expect(stopped).not.toContain("AI 正在撰写第 1 章剧本…")
     expect(stopped).toContain("开始生成本章剧本")
   })
 
@@ -904,15 +1004,15 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
     // 停止就是停止：不能再 dispatch finished，否则 phase 被拨回确认态，
     // 「已停止」的反馈当场被「请确认」覆盖
     expect(stopSingle).not.toContain('type: "finished"')
-    // 不再按 find-first 逐类补 reset：多集同时挂着时必然漏掉后面的集
+    // 不再按 find-first 逐类补 reset：多章同时挂着时必然漏掉后面的章
     expect(stopSingle).not.toContain("storyboard_reset")
     expect(stopSingle).toContain('type: "cancelled"')
     // 硬停止：流计数直接归零，不靠逐层 endStream
     expect(stopSingle).toContain("streamDepthRef.current = 0")
 
-    // 每轮请求在自己的 finally 里释放本集标记，换代早退也漏不掉
-    expect(source).toContain('releaseEpisodeFlag("script", episode.ep)')
-    expect(source).toContain('releaseEpisodeFlag("storyboard", episode.ep)')
+    // 每轮请求在自己的 finally 里释放本章标记，换代早退也漏不掉
+    expect(source).toContain('releaseChapterFlag("script", chapter.chapter)')
+    expect(source).toContain('releaseChapterFlag("storyboard", chapter.chapter)')
   })
 
   test("画布展示判据收敛为单一派生量，运行中不再反写 forceCanvasEp", () => {
@@ -927,12 +1027,12 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
     }
     // 不得再出现散落的 forceCanvasEp OR 条件：那正是「停止后仍停在生成中」的成因
     expect(source).not.toMatch(/forceCanvasEp\?\.mode ===/)
-    expect(source).not.toMatch(/setForceCanvasEp\(\{ ep: (runningEp|assetRunningEp|storyboardRunningEp)/)
+    expect(source).not.toMatch(/setForceCanvasEp\(\{ chapter: (runningChapter|assetRunningEp|storyboardRunningEp)/)
     // forceCanvasEp 只剩一个语义：用户主动查看推演
     expect(source).toContain("只记录「用户主动要看推理过程」")
   })
 
-  test("写剧本失败消息行内提供「重试本集剧本」按钮：默认可点击", () => {
+  test("写剧本失败消息行内提供「重试本章剧本」按钮：默认可点击", () => {
     const html = renderToString(
       <ChapterScriptLiveCanvas
         chapter={mockChapters[0]}
@@ -941,7 +1041,7 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
             seq: 1,
             skill: FLOW_SKILLS.writer_script,
             kind: "error" as const,
-            text: "模型连接超时，本集剧本没有写完",
+            text: "模型连接超时，本章剧本没有写完",
           },
         ]}
         streamingActive={false}
@@ -949,15 +1049,15 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
       />,
     )
 
-    expect(html).toContain("模型连接超时，本集剧本没有写完")
-    expect(html).toContain("重试本集剧本")
+    expect(html).toContain("模型连接超时，本章剧本没有写完")
+    expect(html).toContain("重试本章剧本")
     const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? []
-    const retry = buttons.find((button) => button.includes("重试本集剧本"))
+    const retry = buttons.find((button) => button.includes("重试本章剧本"))
     expect(retry).toBeDefined()
     expect(retry!.includes('disabled=""')).toBe(false)
   })
 
-  test("流式进行中「重试本集剧本」按钮禁用", () => {
+  test("流式进行中「重试本章剧本」按钮禁用", () => {
     const html = renderToString(
       <ChapterScriptLiveCanvas
         chapter={mockChapters[0]}
@@ -966,7 +1066,7 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
             seq: 1,
             skill: FLOW_SKILLS.writer_script,
             kind: "error" as const,
-            text: "模型连接超时，本集剧本没有写完",
+            text: "模型连接超时，本章剧本没有写完",
           },
         ]}
         streamingActive={true}
@@ -975,7 +1075,7 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
     )
 
     const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? []
-    const retry = buttons.find((button) => button.includes("重试本集剧本"))
+    const retry = buttons.find((button) => button.includes("重试本章剧本"))
     expect(retry).toBeDefined()
     expect(retry!.includes('disabled=""')).toBe(true)
   })
@@ -989,15 +1089,15 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
             seq: 1,
             skill: FLOW_SKILLS.writer_script,
             kind: "error" as const,
-            text: "模型连接超时，本集剧本没有写完",
+            text: "模型连接超时，本章剧本没有写完",
           },
         ]}
         streamingActive={false}
       />,
     )
 
-    expect(html).toContain("模型连接超时，本集剧本没有写完")
-    expect(html).not.toContain("重试本集剧本")
+    expect(html).toContain("模型连接超时，本章剧本没有写完")
+    expect(html).not.toContain("重试本章剧本")
   })
 
   test("资产提取失败消息不挂写剧本重试按钮", () => {
@@ -1018,16 +1118,16 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
     )
 
     expect(html).toContain("资产清单提取失败")
-    expect(html).not.toContain("重试本集剧本")
+    expect(html).not.toContain("重试本章剧本")
   })
 
-  test("失败一键重试链路：ChapterTablePanel 按当前失败集透传，NovelFlowPage 以失败状态为条件复用重写链路", () => {
+  test("失败一键重试链路：ChapterTablePanel 按当前失败章透传，NovelFlowPage 以失败状态为条件复用重写链路", () => {
     const panelSource = readFileSync(
       path.resolve(import.meta.dirname, "../components/onboarding/novel/ChapterTablePanel.tsx"),
       "utf8",
     )
     expect(panelSource).toContain("onRetryScript")
-    // 透传门：非运行中且当前集剧本确为 failed 才把回调交给画布
+    // 透传门：非运行中且当前章剧本确为 failed 才把回调交给画布
     expect(panelSource).toMatch(/scriptStatus\[currentEp\] === "failed"/)
 
     const pageSource = readFileSync(
@@ -1036,16 +1136,23 @@ describe("ChapterTablePanel 章节表格组件测试", () => {
     )
     expect(pageSource).toContain("onRetryScript")
     // 页面端以当前画布章节的失败状态为条件，按重写口径复用既有写剧本链路
-    expect(pageSource).toContain("handleStartChapterScript(chapter, true, failedEp.ep)")
+    expect(pageSource).toContain("handleStartChapterScript(chapter, true)")
   })
 })
 
 describe("分镜卡双轨改造：中文审阅层 + 编译提示词层（即梦式）", () => {
-  const panelSource = () =>
-    readFileSync(
-      path.resolve(import.meta.dirname, "../components/onboarding/novel/ChapterTablePanel.tsx"),
-      "utf8",
-    )
+  const panelSource = () => {
+    const stageDir = "../components/onboarding/novel/stages"
+    return [
+      "../components/onboarding/novel/ChapterTablePanel.tsx",
+      `${stageDir}/StoryboardWorkbench.tsx`,
+      `${stageDir}/StoryboardSegmentCard.tsx`,
+      `${stageDir}/StoryboardShotList.tsx`,
+      `${stageDir}/StoryboardNotices.tsx`,
+    ]
+      .map((file) => readFileSync(path.resolve(import.meta.dirname, file), "utf8"))
+      .join("\n")
+  }
 
   test("分镜卡编辑草稿：台词行解析回结构化（心声/画外音/对白），空行跳过", () => {
     const parsed = parseDialogueText(`叶飞（心声）：一个月！只剩一个月！
@@ -1068,24 +1175,37 @@ describe("分镜卡双轨改造：中文审阅层 + 编译提示词层（即梦�
     expect(splitShotHeader("")).toEqual({ size: "中景", move: "固定机位" })
   })
 
-  test("逐镜时长真源优先：sh.dur_sec 存在时不再按段均摊兜底", () => {
+  test("逐镜时长真源优先：保留原始秒数，缺失时不再按段均摊", () => {
     const source = panelSource()
-    expect(source).toContain("const shotDur = sh.dur_sec")
-    expect(source).toContain("? Math.round(sh.dur_sec)")
+    // 编辑表单的时长输入直读真源秒数（缺失显示空，由用户填写）
+    expect(source).toContain("Number.isFinite(sh.dur_sec) ? sh.dur_sec")
+    // 打开编辑器时缺失时长置 NaN，不按镜头数均摊把估算值当真源
+    expect(source).toContain("不按镜头数均摊")
+    expect(source).not.toContain("Math.round(seg.duration_sec / seg.shots.length)")
   })
 
   test("分镜卡编辑只对真源段开放：legacy 英文解析段（无 size 字段）不给编辑入口", () => {
-    const source = panelSource()
-    expect(source).toContain("const hasCardSource = Boolean(")
+    // 门禁在 StoryboardWorkbench 的唯一编辑入口（本段分镜头部铅笔）上执行
+    const workbench = readFileSync(
+      path.resolve(import.meta.dirname, "../components/onboarding/novel/stages/StoryboardWorkbench.tsx"),
+      "utf8",
+    )
+    expect(workbench).toContain("const hasCardSource = focusedSegment")
     // 门禁判据：真源段的 shots 带 size 字段，legacy 段只有 shot_id/text
-    expect(source).toContain("(seg.shots[0] as any).size !== undefined")
-    expect(source).toContain("编辑分镜卡")
+    expect(workbench).toContain("(focusedSegment.shots[0] as any).size !== undefined")
+    expect(workbench).toContain("disabled={!hasCardSource}")
+    expect(workbench).toContain("编辑分镜卡")
   })
 
   test("手改稿（override）语义：徽章提示 + 手改保存带 track + 回到编译稿", () => {
     const source = panelSource()
-    expect(source).toContain(`seg.prompt_state === "modified"`)
-    expect(source).toContain("手改稿 · 与分镜卡不同步")
+    const inspector = readFileSync(
+      path.resolve(import.meta.dirname, "../components/onboarding/novel/StoryboardSegmentInspector.tsx"),
+      "utf8",
+    )
+    // 提示词已迁入右检查器：手改稿徽章与草稿差异判据在那里
+    expect(inspector).toContain("const isModified = prompt !== basePrompt")
+    expect(inspector).toContain("手改稿")
     // 保存提示词按出片模型分轨（Seedance 中文协议 / H3 英文协议）
     expect(source).toContain(`track: videoModel === "seedance20" ? "seedance" : "h3"`)
     // 手改稿清空 = 回到编译稿
@@ -1101,22 +1221,26 @@ describe("分镜卡双轨改造：中文审阅层 + 编译提示词层（即梦�
   })
 
   test("API 客户端：updateSegmentCard 打到 /storyboard/update-segment-card，类型带真源字段", () => {
-    const client = readFileSync(path.resolve(import.meta.dirname, "../api/client.ts"), "utf8")
-    expect(client).toContain("/storyboard/update-segment-card")
+    const actions = readFileSync(path.resolve(import.meta.dirname, "../api/actions.ts"), "utf8")
+    const client = readFileSync(path.resolve(import.meta.dirname, "../api/streaming.ts"), "utf8")
+    expect(actions).toContain("/api/storyboard/update-segment-card")
     expect(client).toContain(`"ready" | "modified" | "stale"`)
     expect(client).toContain("dur_sec?: number")
     expect(client).toContain("soundscape_cn?: string")
   })
 
   test("文案对齐双轨架构：重新分镜确认与画布完成横幅说明中文卡与双语编译", () => {
-    const source = panelSource()
-    expect(source).toContain("重新拆解为中文分镜卡")
-    expect(source).toContain("自动编译双语出片提示词")
+    const workbench = readFileSync(
+      path.resolve(import.meta.dirname, "../components/onboarding/novel/stages/StoryboardWorkbench.tsx"),
+      "utf8",
+    )
+    expect(workbench).toContain("重新拆解为中文分镜卡")
+    expect(workbench).toContain("自动编译双语出片提示词")
     const canvas = readFileSync(
       path.resolve(import.meta.dirname, "../components/onboarding/novel/ChapterScriptLiveCanvas.tsx"),
       "utf8",
     )
-    expect(canvas).toContain("拆解规划第 ${num} 集中文分镜卡")
+    expect(canvas).toContain("拆解规划第 ${num} 章中文分镜卡")
     expect(canvas).toContain("双语出片提示词已编译落盘")
   })
 
@@ -1135,17 +1259,128 @@ describe("分镜卡双轨改造：中文审阅层 + 编译提示词层（即梦�
     )
     expect(canvasCriterion).toContain("false,")
     expect(canvasCriterion).toContain("isCurrentChapterStoryboardRunning ||")
-    // 运行中提示条 + 工具栏手动入口（查看推演 / 查看正文）
-    expect(source).toContain("正在重新拆解本集中文分镜卡")
-    expect(source).toContain("查看推演")
-    expect(source).toContain("查看正文")
+    // 运行中提示条与工具栏手动入口都由分镜展示层承接
+    const workbench = readFileSync(
+      path.resolve(import.meta.dirname, "../components/onboarding/novel/stages/StoryboardWorkbench.tsx"),
+      "utf8",
+    )
+    expect(workbench).toContain("正在重新拆解本章中文分镜卡")
+    expect(workbench).toContain("onShowCanvas")
+    expect(workbench).toContain("onHideCanvas")
     // 跑完自动刷新分段面板（不退出 tab 也能看到新稿）
     expect(source).toContain("prevStoryboardRunningRef")
   })
 
+  test("固定15秒编辑门禁：非尾段不合目标不保存，尾段按平台区间放行", async () => {
+    const shots = [4, 4, 4].map((duration, index) => ({
+      local_id: index + 1,
+      header: `中景｜固定｜${duration}s`,
+      description: `镜头 ${index + 1}`,
+      dur_sec: duration,
+      size: "中景",
+      move: "固定",
+    }))
+    const segments = [1, 2].map((segmentId) => ({
+      segment_id: segmentId,
+      chapter: 2,
+      duration_label: "12s",
+      duration_sec: 12,
+      shot_count: 3,
+      full_prompt: "test prompt",
+      shots,
+    }))
+    vi.spyOn(api, "getProjectFormat").mockResolvedValue({ ok: false } as never)
+    vi.spyOn(api, "getEpisodeScript").mockResolvedValue({
+      ok: true,
+      chapter: 2,
+      script_content: "【镜 1】中景｜固定｜4s",
+    } as never)
+    vi.spyOn(api, "getStoryboardView").mockResolvedValue({ ok: false } as never)
+    vi.spyOn(api, "h3Segments").mockResolvedValue({
+      ok: true,
+      chapter: 2,
+      segments,
+      count: 2,
+      total_shots: 6,
+      total_sec: 24,
+    } as never)
+    const updateCard = vi.spyOn(api, "updateSegmentCard").mockResolvedValue({
+      ok: true,
+      segments,
+    } as never)
+
+    const view = render(
+      <ChapterTablePanel
+        dramaName="测试剧目"
+        project="/test/project"
+        chapters={mockChapters}
+        selectedChapter={2}
+        runningChapter={null}
+        scriptStatus={{ 2: "done" }}
+        onSelectChapter={vi.fn()}
+        onStartChapter={vi.fn()}
+        onUploadNovel={vi.fn()}
+        initialDetailChapter={2}
+        initialDetailTab="storyboard"
+        videoModel="seedance20"
+        videoModelRule={{
+          model: "seedance20",
+          label: "Seedance 2.0",
+          min_seconds: 4,
+          max_seconds: 15,
+          preferred_min_seconds: 4,
+          preferred_max_seconds: 15,
+          fragment_min_seconds: null,
+          fragment_max_seconds: null,
+          shot_min: 2,
+          shot_max: 5,
+          target_seconds: 15,
+        }}
+        segmentNotices={{
+          2: {
+            warnings: [],
+            errors: ["段 1 镜头时长合计 12s，当前模型要求精确 15 秒"],
+          },
+        }}
+      />,
+    )
+
+    // 默认进入导演台，首段镜头明细直接可见
+    await waitFor(() => expect(view.getByText("本段分镜 (3 镜 · 12s)")).toBeTruthy())
+    fireEvent.click(view.getAllByRole("button", { name: "编辑分镜卡" })[0])
+    expect(view.getByText(/本段镜头合计：12 秒 · 目标：15 秒/)).toBeTruthy()
+    expect(view.getByText("非尾段必须精确 15 秒")).toBeTruthy()
+    const durationInputs = view.getAllByTitle("本镜时长（1.5~6 秒）")
+    expect(durationInputs[0].getAttribute("min")).toBe("1.5")
+    expect(durationInputs[0].getAttribute("max")).toBe("6")
+    fireEvent.change(durationInputs[2], { target: { value: "5" } })
+    expect(view.getByText(/非尾段合计 13 秒，必须精确 15 秒/)).toBeTruthy()
+    fireEvent.click(view.getByRole("button", { name: /保存分镜卡/ }))
+    expect(updateCard).not.toHaveBeenCalled()
+
+    fireEvent.click(view.getByRole("button", { name: "取消" }))
+    fireEvent.click(view.getByLabelText("第 2 段，12 秒，待生成"))
+    await waitFor(() => expect(view.getByText("本段分镜 (3 镜 · 12s)")).toBeTruthy())
+    fireEvent.click(view.getAllByRole("button", { name: "编辑分镜卡" })[0])
+    expect(view.getByText("尾段 4~15 秒")).toBeTruthy()
+    fireEvent.click(view.getByRole("button", { name: /保存分镜卡/ }))
+    await waitFor(() => expect(updateCard).toHaveBeenCalledTimes(1))
+    const savedCard = updateCard.mock.calls[0][0] as { shots: Array<{ dur_sec: number }> }
+    expect(savedCard.shots.map((shot) => shot.dur_sec)).toEqual([4, 4, 4])
+  })
+
+  test("空分镜不冒充未规划：请求落地前只显示读取中，不弹付费生成入口", () => {
+    const source = panelSource()
+    const gate = source.indexOf("storyboardLoading || !storyboardSettled")
+    const cta = source.indexOf("本章分镜与出片提示词尚未规划")
+    expect(gate).toBeGreaterThan(-1)
+    expect(cta).toBeGreaterThan(gate)
+    expect(source).toContain("正在读取本章分镜")
+  })
+
   test("已删除分段工作台顶部总览条幅与剪映草稿及成片导出按钮", () => {
     const source = panelSource()
-    expect(source).not.toContain("第 {currentEp} 集 · 导演分段视听与提示词工作台")
+    expect(source).not.toContain("· 导演分段视听与提示词工作台")
     expect(source).not.toContain("直出剪映草稿")
     expect(source).not.toContain("const handleExportJianying =")
     expect(source).not.toContain("const handleOpenDeliverFolder =")

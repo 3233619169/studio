@@ -1,0 +1,486 @@
+{
+  "catalog_sha": "sha256:de131d913ebf942fcfe3d88fc93939f72ce0ece8f9531879eb8da52753b005f6",
+  "fragments": {
+    "action.beat": {
+      "doc": "references/action-craft.md",
+      "id": "action.beat",
+      "priority": "P1",
+      "section": "镜头预算 / 一招分段 / 蓄力发力收势",
+      "source_sha": "sha256:dcf94482a89eb77dd212673911aba3864e472a4517f069e90c99c718b31902b0",
+      "target": "storyboard_card_director",
+      "text": "动作段按短段预算拆镜，一招最多两镜；每招写全蓄力、发力、收势三个可见节点，\n打击点给反应镜，不用形容词代替动作。",
+      "trigger": "combat"
+    },
+    "asset.prompt.spec": {
+      "doc": "references/asset-prompts.md",
+      "id": "asset.prompt.spec",
+      "priority": "P0",
+      "section": "资产六条 / 年龄锚 / 原文依据",
+      "source_sha": "sha256:7325b8cd335a3891a264ee4a08c90a4d9eb03168db7a03c261c573e390d41654",
+      "target": "asset_prompt",
+      "text": "资产提示词必须自包含：画风句、画幅规格、深景深、明亮均匀曝光、纯白底、无文字、不拼版。\n年龄锚与原文依据只能来自资产卡或原著；缺失就返回待补字段，不许凭空生成。",
+      "trigger": "always"
+    },
+    "blocking.group": {
+      "doc": "references/blocking.md",
+      "id": "blocking.group",
+      "priority": "P1",
+      "section": "权力几何 / 节拍闭环 / 群戏三级",
+      "source_sha": "sha256:3044407bc2e34d627095806d88778e0893aff36985b213a867ab66b91ae2075c",
+      "target": "storyboard_card_director",
+      "text": "群戏先写权力几何：谁站高处、谁被挡住、谁在后退；每个节拍要有攻守交换并闭环。\n名主体达到三人时，用前中后景分层，不让所有人同排站。",
+      "trigger": "group"
+    },
+    "chapter.hook": {
+      "doc": "references/episode-architecture.md",
+      "id": "chapter.hook",
+      "priority": "P0",
+      "section": "七种钩子 / 前三集强度",
+      "source_sha": "sha256:f7d61e7785dd4e9696197ded1f93290260dae805765c78fa67ad8dc7a97244df",
+      "target": "script_draft",
+      "text": "每章只留一个主钩子，钩子落在章末最后一个动作或一句反转台词；前三章强度逐章递增，\n但不得靠旁白解释钩子。",
+      "trigger": "always"
+    },
+    "dialogue.prescription": {
+      "doc": "references/dialogue-prescription.md",
+      "id": "dialogue.prescription",
+      "priority": "P1",
+      "section": "A/B/C/D 处方",
+      "source_sha": "sha256:27f7b53e354a02e598c6cc0428e50339e3958df699de708fe6a2256704b02123",
+      "target": "repair",
+      "text": "按机检命中的类型给处方：信息重复就删解释、动作缺失就补动作、语气单一就换称呼与停顿、\n节奏拖沓就提前冲突；只改命中句，不重写整场。",
+      "trigger": "dialogue_flags"
+    },
+    "dialogue.speed": {
+      "doc": "references/dialogue-doctor.md",
+      "id": "dialogue.speed",
+      "priority": "P0",
+      "section": "语速预算 / 单句上限 / 拆分",
+      "source_sha": "sha256:4b6739cbf87bb241776440fd30adab9288bc2f6faa2f3327cbf9471e272460b0",
+      "target": "script_draft",
+      "text": "台词按 {{speech_rate}} 字/秒折算整章容量；单句超过 {{chars_max}} 字/秒能念完的上限就拆成两句，\n拆句只加停顿与反应，不删原意。",
+      "trigger": "always"
+    },
+    "emotion.shots": {
+      "doc": "references/emotion-shots.md",
+      "id": "emotion.shots",
+      "priority": "P1",
+      "section": "脸颈特写 / 六情绪 / 配额",
+      "source_sha": "sha256:51b7be5b0e28af69636364e199844314bce4f4f000e926d110538de56b2d387d",
+      "target": "storyboard_card_director",
+      "text": "情绪转折才给脸颈特写；六种基本情绪用可见信号写，不写“他很悲伤”。\n特写占全段比例要克制，连续特写之间插一个环境或手部反应镜。",
+      "trigger": "emotion"
+    },
+    "props.single_instance": {
+      "doc": "references/props-and-crowd.md",
+      "id": "props.single_instance",
+      "priority": "P1",
+      "section": "道具单实例锁 / 群演两层",
+      "source_sha": "sha256:f9ed4db222b0546e49de71400e734e249b8a1949bf6176109b06460f0dc8daf9",
+      "target": "storyboard_card_director",
+      "text": "同一道具全段只锁一个实例：写清在谁手里、哪一侧、是否换手；换手必须给可见动作。\n群演只分两层：有台词或特写的升角色卡，其余保持统一制式，不写个体五官。",
+      "trigger": "prop_chain"
+    },
+    "scene.intent": {
+      "doc": "references/scene-direction.md",
+      "id": "scene.intent",
+      "priority": "P1",
+      "section": "场次意图 / 反应镜",
+      "source_sha": "sha256:c260ff3386dc4c64d7cc02788e5b911c1751127611c7ee30f41e91d2d9d40765",
+      "target": "script_draft",
+      "text": "每场先写两句场次意图：这场谁要得到什么、谁在阻止。对白密集时，用反应镜演信息变化，\n不让两个人物站着把话说完。",
+      "trigger": "dialogue_heavy"
+    },
+    "script.format": {
+      "doc": "references/script-format.md",
+      "id": "script.format",
+      "priority": "P0",
+      "section": "镜数 / 时长 / 字数 / 台词占比",
+      "source_sha": "sha256:8e89404e4d4369f06783280919d9238040ef3ccc0cefb8d89179fa34e6be6947",
+      "target": "script_draft",
+      "text": "镜数按 {{shot_total_range}}，单镜时长与字数按结构区间；整章台词容量按 {{speech_rate}} 字/秒折算，\n单镜念得完的上限按 {{chars_max}} 字/秒。不要写具体秒数。",
+      "trigger": "always"
+    },
+    "style.lock.sentence": {
+      "doc": "references/style-lock.md",
+      "id": "style.lock.sentence",
+      "priority": "P0",
+      "section": "资产图画风句 / 禁用词",
+      "source_sha": "sha256:68e30799faab6064d99bd19c729d609d2a79cfd814a29d3f31318e18d6739ff4",
+      "target": "asset_prompt",
+      "text": "资产图逐字复制画风锁里的资产图画风句；不得用 STYLE 块或占位符代替。\n生图兜底禁止写超分平台滤镜词，避免白底图起灰雾。",
+      "trigger": "always"
+    },
+    "vo.weaving": {
+      "doc": "references/voiceover-weaving.md",
+      "id": "vo.weaving",
+      "priority": "P1",
+      "section": "配额 / 四种正当用途",
+      "source_sha": "sha256:d4a5dfb554acae375da11cbe912a99b6f0327f79c6633241cd0db7d0360be79b",
+      "target": "storyboard_card_director",
+      "text": "画外音只用于补时间跳跃、补不可见前史、压缩重复信息、给反差反讽；不用来解释画面正在发生的事。\n每段画外音配额从紧，宁可留白。",
+      "trigger": "vo"
+    }
+  },
+  "gate_rules": {
+    "asset.prompt.anchor": {
+      "code_any": [],
+      "dedupe": "",
+      "depends_on": [
+        "assets/人物提示词.md"
+      ],
+      "fix_action": "sync_asset_card",
+      "gates": [
+        "consistency",
+        "delivery"
+      ],
+      "id": "asset.prompt.anchor",
+      "legacy_code": [
+        "delivery.anchor",
+        "consistency.anchor"
+      ],
+      "match_any": [
+        "缺 年龄锚",
+        "缺 性别锚",
+        "缺 体型锚",
+        "锚定三件套",
+        "缺发型锚"
+      ],
+      "namespace": "asset",
+      "only_level": "",
+      "severity": "advisory",
+      "waivable": true,
+      "why": "年龄/性别/体型/发型锚缺失，模型会跨章自我发挥。"
+    },
+    "asset.prompt.source_basis": {
+      "code_any": [],
+      "dedupe": "",
+      "depends_on": [
+        "assets/人物提示词.md",
+        "assets/场景提示词.md"
+      ],
+      "fix_action": "sync_asset_card",
+      "gates": [
+        "consistency",
+        "delivery"
+      ],
+      "id": "asset.prompt.source_basis",
+      "legacy_code": [
+        "delivery.evidence",
+        "consistency.evidence"
+      ],
+      "match_any": [
+        "缺「原文依据」行"
+      ],
+      "namespace": "asset",
+      "only_level": "",
+      "severity": "advisory",
+      "waivable": true,
+      "why": "没有原文依据就看不出哪些项来自原著、哪些是模板补的。"
+    },
+    "asset.prompt.style_elements": {
+      "code_any": [],
+      "dedupe": "",
+      "depends_on": [
+        "assets/人物提示词.md",
+        "assets/场景提示词.md",
+        "assets/道具提示词.md",
+        "03-画风锁.md"
+      ],
+      "fix_action": "sync_asset_card",
+      "gates": [
+        "consistency",
+        "delivery"
+      ],
+      "id": "asset.prompt.style_elements",
+      "legacy_code": [
+        "consistency.style"
+      ],
+      "match_any": [
+        "缺画风句要素",
+        "资产图画风句",
+        "画风句要素"
+      ],
+      "namespace": "asset",
+      "only_level": "",
+      "severity": "advisory",
+      "waivable": true,
+      "why": "资产卡缺画风句要素会让同一角色的白底图跨章漂移。"
+    },
+    "contract.compile_lock": {
+      "code_any": [],
+      "dedupe": "chapter",
+      "depends_on": [
+        "scripts/*.md",
+        "assets/.asset_list.json",
+        "drama_meta.json",
+        "prompts/*.md",
+        "03-画风锁.md"
+      ],
+      "fix_action": "recompile_chapter",
+      "gates": [
+        "delivery",
+        "h3"
+      ],
+      "id": "contract.compile_lock",
+      "legacy_code": [
+        "delivery.lock",
+        "h3.lock",
+        "h3.stale"
+      ],
+      "match_any": [
+        "编译锁："
+      ],
+      "namespace": "contract",
+      "only_level": "FAIL",
+      "severity": "blocker",
+      "waivable": true,
+      "why": "产物不是当前源的编译结果；带着旧产物交付等于交付了另一版故事。"
+    },
+    "contract.wiring_unregistered": {
+      "code_any": [
+        "asset.identity.cardinality",
+        "asset.look.valid",
+        "asset.casting.resolved",
+        "asset.casting.segment_change",
+        "asset.look_uid.unknown",
+        "asset.name.evidence",
+        "asset.feed.budget",
+        "asset.feed.route_conflict",
+        "asset.feed.frame_missing",
+        "asset.feed.lineage_budget",
+        "asset.feed.model_unknown",
+        "asset.media.ready",
+        "asset.media.missing",
+        "asset.media.look_unknown",
+        "asset.media.role_kind",
+        "asset.continuity.marks",
+        "asset.lineage.verified",
+        "asset.provider.policy",
+        "asset.registry.corrupt"
+      ],
+      "dedupe": "",
+      "depends_on": [
+        "prompts/*.md",
+        "assets/.asset_list.json",
+        "assets/ref_manifest.json",
+        "drama_meta.json"
+      ],
+      "fix_action": "register_ref",
+      "gates": [
+        "delivery",
+        "preflight",
+        "consistency"
+      ],
+      "id": "contract.wiring_unregistered",
+      "legacy_code": [
+        "delivery.wiring"
+      ],
+      "match_any": [
+        "分镜引用了接线单里没登记的图号"
+      ],
+      "namespace": "contract",
+      "only_level": "FAIL",
+      "selector_mode": "any",
+      "severity": "blocker",
+      "waivable": true,
+      "why": "身份/造型/投喂/媒体契约不闭环或图号未登记，出片必然串脸错景。"
+    },
+    "dialogue.long_line": {
+      "code_any": [],
+      "dedupe": "",
+      "depends_on": [
+        "scripts/*.md"
+      ],
+      "fix_action": "",
+      "gates": [
+        "script",
+        "delivery"
+      ],
+      "id": "dialogue.long_line",
+      "legacy_code": [
+        "script.dialogue",
+        "delivery.dialogue"
+      ],
+      "match_any": [
+        "单句",
+        "长句无停顿",
+        "台词过长"
+      ],
+      "namespace": "dialogue",
+      "only_level": "",
+      "severity": "advisory",
+      "waivable": true,
+      "why": "单句念不完，配音端会被迫加速或截断。"
+    },
+    "dialogue.loss": {
+      "code_any": [],
+      "dedupe": "",
+      "depends_on": [
+        "scripts/*.md",
+        "prompts/*.md",
+        "fidelity/*.json"
+      ],
+      "fix_action": "recompile_chapter",
+      "gates": [
+        "delivery"
+      ],
+      "id": "dialogue.loss",
+      "legacy_code": [],
+      "match_any": [
+        "句剧本台词没进分镜"
+      ],
+      "namespace": "dialogue",
+      "only_level": "FAIL",
+      "severity": "blocker",
+      "waivable": true,
+      "why": "台词漏投就是改戏；忠实改编铁律要求一字不差。"
+    },
+    "platform.spec": {
+      "code_any": [
+        "platform.spec"
+      ],
+      "dedupe": "",
+      "depends_on": [
+        "drama_meta.json",
+        "studio_config.json",
+        "deliver/*/draft_content.json"
+      ],
+      "fix_action": "",
+      "gates": [
+        "delivery"
+      ],
+      "id": "platform.spec",
+      "legacy_code": [],
+      "match_any": [
+        "平台规格"
+      ],
+      "namespace": "platform",
+      "only_level": "FAIL",
+      "severity": "blocker",
+      "waivable": true,
+      "why": "画幅/时长/字幕/AI 标识不达标，平台侧直接拒审；G4 规格检查上线后生效。"
+    },
+    "prompt.h3.subject_image": {
+      "code_any": [],
+      "dedupe": "",
+      "depends_on": [
+        "prompts/*.md",
+        "assets/.asset_list.json"
+      ],
+      "fix_action": "",
+      "gates": [
+        "h3"
+      ],
+      "id": "prompt.h3.subject_image",
+      "legacy_code": [
+        "h3.subject",
+        "h3.image"
+      ],
+      "match_any": [
+        "Subject",
+        "Image 行",
+        "图号"
+      ],
+      "namespace": "prompt",
+      "only_level": "",
+      "severity": "advisory",
+      "waivable": true,
+      "why": "H3 的 Subject/Image 对账错位会导致参考图挂错主体。"
+    },
+    "prompt.missing": {
+      "code_any": [],
+      "dedupe": "",
+      "depends_on": [
+        "prompts/*.md",
+        "scripts/*.md",
+        "assets/*.md"
+      ],
+      "fix_action": "recompile_chapter",
+      "gates": [
+        "delivery",
+        "h3"
+      ],
+      "id": "prompt.missing",
+      "legacy_code": [],
+      "match_any": [
+        "没有镜头提示词（缺 prompts/",
+        "里找不到 [Shot 1]",
+        "章提示词不存在："
+      ],
+      "namespace": "prompt",
+      "only_level": "FAIL",
+      "severity": "blocker",
+      "waivable": true,
+      "why": "分镜没真正写出来，交付物是空的。"
+    },
+    "script.missing_chapter": {
+      "code_any": [],
+      "dedupe": "",
+      "depends_on": [
+        "scripts/*.md"
+      ],
+      "fix_action": "",
+      "gates": [
+        "delivery",
+        "preflight",
+        "script"
+      ],
+      "id": "script.missing_chapter",
+      "legacy_code": [],
+      "match_any": [
+        "章剧本不存在：",
+        "剧本文件不存在：",
+        "本章剧本还没落盘",
+        "里找不到第",
+        "里找不到任何「## 第"
+      ],
+      "namespace": "script",
+      "only_level": "FAIL",
+      "severity": "blocker",
+      "waivable": true,
+      "why": "没有剧本就没有可交付的章；这是结构性缺口，不能靠豁免绕过。"
+    },
+    "style.lock_missing": {
+      "code_any": [],
+      "dedupe": "",
+      "depends_on": [
+        "03-画风锁.md",
+        "assets/*.md"
+      ],
+      "fix_action": "",
+      "gates": [
+        "delivery"
+      ],
+      "id": "style.lock_missing",
+      "legacy_code": [
+        "delivery.style"
+      ],
+      "match_any": [
+        "缺 03-画风锁.md",
+        "03-画风锁.md 没写「影像基底",
+        "影像基底」还是「待定",
+        "没写「画风卡",
+        "画风卡」还是「待定",
+        "没有「资产图画风句」",
+        "资产图画风句还是「待填」",
+        "STYLE 块还是「待填」"
+      ],
+      "namespace": "style",
+      "only_level": "FAIL",
+      "severity": "blocker",
+      "waivable": true,
+      "why": "画风没锁，资产与镜头的参数全是临场发挥，同项目会出几种风格。"
+    }
+  },
+  "lint": {
+    "literal_allow": [],
+    "overlap_reject": 0.8
+  },
+  "meta": {
+    "owner": "unified-delivery-preflight",
+    "updated": "2026-11-23",
+    "version": 1
+  },
+  "schema_version": 1
+}

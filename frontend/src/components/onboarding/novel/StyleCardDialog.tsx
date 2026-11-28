@@ -50,7 +50,7 @@ export function StyleCardDialog({
           {hasLock ? (
             <DialogDescription>
               <span className="text-ui-label">
-                {`当前锁定「${lockedLabel}」。换卡要先确认，之后的每一集都会按新画风走，已写好的集不受影响。`}
+                {`当前锁定「${lockedLabel}」。换卡要先确认，之后的每一章都会按新画风走，已写好的章不受影响。`}
               </span>
             </DialogDescription>
           ) : null}

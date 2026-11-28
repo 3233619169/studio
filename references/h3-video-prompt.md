@@ -1,6 +1,6 @@
 # MiniMax H3 每集视频提示词
 
-> 依据官方两份指南整理：官方开源仓库 `MiniMax-AI/MiniMax-H3` 的 base-en.txt（T2VA/I2VA/FL2VA/L2VA 三字段基础格式）与 ref-en.txt（Full-Reference 六段式输出格式）——**两份的逐字副本在 `references/official/`**，出处、提交号、sha256 见 `official/README.md`，数值上限的 README 节选见 `official/readme-specs.md`；本文凡说「官方」都可在副本里逐词查到，`check_consistency.py` 会重算哈希。完整的 Prompting Guidance 官方原文明说没随仓库分发，只在 HuggingFace 发布页（`official/README.md` §四 引了那句）。
+> 依据官方两份指南整理：官方开源仓库 `MiniMax-AI/MiniMax-H3` 的 base-en.txt（T2VA/I2VA/FL2VA/L2VA 三字段基础格式）与 ref-en.txt（Full-Reference 六段式输出格式）——**两份的逐字副本在 `references/official/`**，出处、提交号、sha256 见 `official/README.md`，数值上限的 README 节选见 `official/readme-specs.md`；本文凡说「官方」都可在副本里逐词查到，交付前重算一次 sha256。完整的 Prompting Guidance 官方原文明说没随仓库分发，只在 HuggingFace 发布页（`official/README.md` §四 引了那句）。
 > **六段正文一律英文**，只有台词与画内文字保留原语言。Full-Reference 模式的 `detailed_description` 常规 350-500 英文词（对白密集集优先铺满对白时间线，不硬凑词数）。
 > 规则来源分三层：**官方明文** / **实测**（社区踩坑，官方未写）/ **本项目约定**（如 `Image N = 图号`）。标「实测」的不要当官方规范引。
 > **何时读**：写/查 H3 六段式依据、段间衔接、素材槽分配时；同一会话读一次就够。日常由 `drama.py scaffold` 生成 `model/ep-NNN.json`、填完 `apply` 一次编译，本文件只在查依据/例外/素材槽时读。
@@ -384,9 +384,9 @@ Role: Image 1 locks the appearance of <Subject 1>; Image 2 locks the location of
  两套指代别混：`Image N` = 平台槽位（投喂的第几张图），用来定义 Subject 的来源；`<Picture N>` = 帧锚（首帧/关键帧/尾帧），只在段间帧衔接时出现。**图源写 `in Image 1`，不要写成 `in <Picture 1>`**，否则模型会当成帧锚去对齐构图。
 2. **每段独立重编，按该段投喂顺序排**。同一张 CHR-001 在段 5 是 Image 1、在段 6 也可能是 Image 2——取决于这段先投谁。**不要照搬上一段的顺序。**
  两套编号互不决定：Subject 号跟投喂顺序，`(Sx)` 跟本段实际发声顺序，谁先开口不影响谁是 Subject 1。
-3. **`conditions` 数组顺序必须等于提示词里的 Image 顺序**。机检覆盖不到——连同框人数、母图是否真出、同性别多说话人拆没拆，一并回 `SKILL.md` ⑤「机检看不到、必须人核的四条」逐条过（那一段是唯一真源，本文件不再抄一遍条目）。
+3. **`conditions` 数组顺序必须等于提示词里的 Image 顺序**。机检覆盖不到——连同框人数、母图是否真出、同性别多说话人拆没拆，一并回 `docs/production-rules.md` ⑤「机检看不到、必须人核的四条」逐条过（那一段是唯一真源，本文件不再抄一遍条目）。
 
-图号前缀（角色/场景/道具/群像/音色锚）的唯一真源是 `asset-prompts.md` §六「图号约定」那一行，本文件不复制——`check_consistency.py` 拿那一行跟各检查器的图号正则对账，抄第二份就是给自己造分叉。
+图号前缀（角色/场景/道具/群像/音色锚）的唯一真源是 `asset-prompts.md` §六「图号约定」那一行，本文件不复制——pytest 契约测试拿那一行跟各检查器的图号正则对账，抄第二份就是给自己造分叉。
 
 **整集还要有一张给用户看的投喂总表**（放提示词文件顶部，不进任何段的 H3 正文；`build_h3.py` 装配时自动生成，手写提示词也要补上）。`check_h3.py` 会拿这张表与各段 `Image N = 图号` 行对账——缺表、缺段、顺序或图号对不上都报 WARN：
 
@@ -472,7 +472,7 @@ Role: Image 1 locks the appearance of <Subject 1>; Image 2 locks the location of
 写完每集跑：
 
 ```bash
-python <技能目录>/scripts/check_h3.py --project <项目目录>
+分镜工作台的分镜诊断
 ```
 
 `--project` 指到项目目录即可（自动取其中的 `prompts/`）。**段时长不用再手传**：每段段头写了秒数（`## 段 1 · 13s`）就以它为准；只在临时查单个文件时才用 `--duration 12` 兜底。写了 `--duration` 也只当段头没标秒数时生效。
@@ -481,9 +481,9 @@ FAIL 清零。重点看：时间码递增、切镜动词、正文中文残留、
 
 **机检口径的三条解释**（免得对着报错信息猜）：
 
-- **素材槽按「整段里出现过的标签」数，不按 `<Subject>` 数**。`check_h3.py` 把 `Image N`、`<Video N>`、末帧回流锚图的 `<Picture N>` 和 `<Audio N>` 各自去重后对 ≤9/≤3/≤3/≤12 这四条官方限——**统计范围是整段正文，不只看 `[subject_definitions]`**：在 `[Shot 3]` 里写一句 `cut to <Video 2>`，那路视频就真的占一个官方视频槽，只按定义块计数会漏报。纯文字定义的 `<Subject>`（超限时降级成文字的那几个，§七）不占图槽，所以主体数 >9 只报 WARN，不 FAIL。槽位松了不等于画面能塞——一帧里站几个人机检看不见，那条上限归 `SKILL.md` ⑤ 的人工核验。
+- **素材槽按「整段里出现过的标签」数，不按 `<Subject>` 数**。`check_h3.py` 把 `Image N`、`<Video N>`、末帧回流锚图的 `<Picture N>` 和 `<Audio N>` 各自去重后对 ≤9/≤3/≤3/≤12 这四条官方限——**统计范围是整段正文，不只看 `[subject_definitions]`**：在 `[Shot 3]` 里写一句 `cut to <Video 2>`，那路视频就真的占一个官方视频槽，只按定义块计数会漏报。纯文字定义的 `<Subject>`（超限时降级成文字的那几个，§七）不占图槽，所以主体数 >9 只报 WARN，不 FAIL。槽位松了不等于画面能塞——一帧里站几个人机检看不见，那条上限归 `docs/production-rules.md` ⑤ 的人工核验。
 - **`(S1,S2)` 这种复合发声算两个说话人**，两个编号都得能落到主体上（官方内联写法 `<Subject 1> and <Subject 2> (S1,S2)`，或旧声明 `speaks as (Sx)`）。齐唱/重叠喊话写成一个标签不等于绑定了一个人。
-- **叠化/淡入淡出默认 FAIL，但不是死路**。剧本确实写了「【转场】叠化」时，跑 `check_h3.py --allow-dissolve` 放行（降级成 WARN，仍要抽查成片）。⛔ 不许为了让门闭嘴把剧本的叠化改成硬切——那是改导演意图，不是修提示词。
+- **叠化/淡入淡出默认 FAIL，但不是死路**。剧本确实写了「【转场】叠化」时，交付核对用 `verify_all.py --allow-dissolve` 放行（降级成 WARN，仍要抽查成片）。⛔ 不许为了让门闭嘴把剧本的叠化改成硬切——那是改导演意图，不是修提示词。
 ## 十、故事板（独立产物，不进投喂）
 
 > 形态来源：`.laoli-ref/sd-storyboard-engine_references/storyboard-sheet-template.md`（七态动作相位 / 每段一张 / 出口帧＝下段入口帧 / 面板边界≠剪辑点）。
@@ -505,7 +505,7 @@ FAIL 清零。重点看：时间码递增、切镜动词、正文中文残留、
 | 类型 | 格数 | 版式 | 判据（真源） |
 |---|---|---|---|
 | 文戏 | 4 | 2×2 四宫格 | 集标题无「（打戏）」 |
-| 打戏 | 6 | 2×3 六宫格 | 集标题带「（打戏）」（`check_script.FIGHT_MARKER_RE`，全/半角括号都认），或契约 `is_combat=true`（`drama_core` 按同一标记写入） |
+| 打戏 | 6 | 2×3 六宫格 | 集标题带「（打戏）」（`check_script.FIGHT_MARKER_RE`，全/半角括号都认），或镜头卡 `is_combat=true`（`shot_contract` 按同一标记判定） |
 | 群战 | 8~9 | 2×4 / 3×3 | **打戏集 + 本段 ≥3 名角色主体**（3 人→8 格，≥4 人→9 格）；阈值与 `blocking.md`「≥3 人同框＝群戏」同源 |
 
 非打戏的多人同框**不升格**：对话戏按动作相位拆 8 格，等于把文戏当打戏拍。
@@ -522,9 +522,9 @@ FAIL 清零。重点看：时间码递增、切镜动词、正文中文残留、
 
 ```bash
 # 出故事板（只读；落 <项目>/previs/ep-NNN.md）
-python <技能目录>/scripts/build_h3.py --project <项目目录> --episode 7 --board
+python scripts/build_h3.py --project <项目目录> --episode 7 --board
 # 或走资产工具的只读入口（不写 prompts/、不发资产号）
-python <技能目录>/scripts/build_assets.py --storyboard --project <项目目录> --episode 7
+python scripts/build_assets.py --storyboard --project <项目目录> --episode 7
 # 指定段边界/落点
 python .../build_h3.py --project <项目目录> --episode 7 --board --segments 3,3,2 --out <路径>
 ```

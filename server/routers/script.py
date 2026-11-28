@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
-"""server/routers/script.py — 剧本工作台、分集编导与流式生成路由。"""
+"""server/routers/script.py — 剧本工作台、分章编导与流式生成路由。"""
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import shutil
 import sys
 import time
 from typing import Any, AsyncGenerator, Dict, List, Optional
@@ -14,33 +16,49 @@ from server.api_contract import contract_router
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if os.path.join(_ROOT, "scripts") not in sys.path:
-    sys.path.insert(0, os.path.join(_ROOT, "scripts"))
+from studio_core import (
+    action_repeat,  # 动作拍重复/语料单一判据（C-ACTION-REPORT@1）
+    chapter_budget,  # 单章时长真源（target_seconds_for 唯一实现）
+    continuity_ledger,  # 跨章三本账
+    draft_to_text,  # 整稿 JSON → 剧本正文转换器
+    llm_trace,  # 留痕内核
+    script_draft_schema,  # 剧本整稿 schema
+    script_source_map,  # 剧本场景 ↔ 原文段落映射（确定性、零模型调用）
+)
 
+from server.config import StudioConfig
 from server.core.prompt_registry import prompt_registry
 from server.core.provider_router import ProviderRouter
-from server.core.style_lock import EMPTY_LOCK_TEXT, LOCK_FILE
+from server.core.script_state import run_gate as run_script_gate, status as script_status
+from studio_core.style_lock import EMPTY_LOCK_TEXT, LOCK_FILE
+from server.core.job_submit import project_key, submit_job
 from server.core.task_manager import task_manager
+from server.schemas import (
+    JobSubmitResponse,
+    ScriptGateRequest,
+    ScriptGateResult,
+    ScriptSaveResponse,
+    ScriptSourceMapResponse,
+    ScriptStatusResponse,
+)
 from server.state import get_active_project_dir
 
 router = contract_router(tags=["Script"])
+logger = logging.getLogger("studio.script")
+
+# 剧本生成/精修单次 SSE 总时长兜底（C-TOTAL-BUDGET@1）：含思考、校验重试、提档轮在内的
+# 整次流式总耗时超过该秒数即停止模型迭代，走既有显式失败路径（不落盘、SSE error、
+# 终态 failed）；环境变量 STUDIO_SCRIPT_TOTAL_TIMEOUT 可覆盖
+SCRIPT_STREAM_TOTAL_TIMEOUT: float = float(os.environ.get("STUDIO_SCRIPT_TOTAL_TIMEOUT", "1800"))
 
 
 class SaveScriptRequest(BaseModel):
     project: Optional[str] = None
     drama: Optional[str] = None
-    ep: int = Field(default=1, description="集号")
+    ep: int = Field(default=1, description="章号")
     content: Optional[str] = Field(default=None, description="剧本正文 Markdown")
     raw: Optional[str] = Field(default=None, description="导入剧本正文")
-
-
-class ScriptPipelineRequest(BaseModel):
-    project: Optional[str] = None
-    drama: Optional[str] = None
-    ep: int = 1
-    action: str = Field(default="draft", description="管线动作 (draft, breakdown, refine, status)")
-    instruction: Optional[str] = None
+    gate: bool = Field(default=True, description="保存后是否同步跑剧本门；大项目可关掉")
 
 
 class InitializeDramaRequest(BaseModel):
@@ -48,54 +66,148 @@ class InitializeDramaRequest(BaseModel):
     drama: Optional[str] = None
     novel_text: Optional[str] = None
     ep: Optional[int] = 1
+    client_request_id: Optional[str] = None
 
 
-def find_script_path(project_dir: str, ep: int) -> Optional[str]:
-    cands = [
-        os.path.join(project_dir, "scripts", f"ep-{ep:03d}.md"),
-        os.path.join(project_dir, "scripts", f"ep-{ep}.md"),
-        os.path.join(project_dir, ".studio", "script-drafts", f"ep-{ep:03d}.md"),
-    ]
-    for c in cands:
-        if os.path.isfile(c):
-            return c
-    return None
+class RepeatCheckRequest(BaseModel):
+    drama: Optional[str] = None
+    analysis: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="script_draft 的 analysis JSON（scenes[].beats[]）",
+    )
 
 
-def make_fallback_script(ep: int, title: str, source_text: str) -> str:
-    cleaned = (source_text or "").strip()[:500]
-    return f"""## 第 {ep} 集 · {title or '开篇惊变'}
+def _backup_script_before_write(project_dir: str, chapter: int) -> None:
+    """重转落盘前备份旧稿到 deliver/.versions/ch-XXX/（C-BACKUP@1）。
 
-【场景】 议事大厅 · 日 · 内
-【镜 1】远景 ｜ 缓推 ｜ 3.5s
-【动作】阳光自高处斜射而下，厅堂内肃穆安静，众人屏息凝神，气氛剑拔弩张。
-侍从：（低声快步走入）报——前方的急信到了！
+    仅当 scripts/ch-XXX.md 已存在时备份为 ch-XXX.md.scriptgen.<YYYYmmdd-HHMMSS>；
+    任何异常只告警不阻断（旧稿已在手，生成继续）；不动 deliver/.versions 既有
+    recompile 等备份的命名与清理逻辑。
+    """
+    out_file = os.path.join(project_dir, "scripts", f"ch-{chapter:03d}.md")
+    if not os.path.isfile(out_file):
+        return
+    try:
+        versions_dir = os.path.join(project_dir, "deliver", ".versions", f"ch-{chapter:03d}")
+        os.makedirs(versions_dir, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        shutil.copy2(out_file, os.path.join(versions_dir, f"ch-{chapter:03d}.md.scriptgen.{stamp}"))
+    except Exception as exc:
+        logger.warning("第 %d 章旧稿备份失败（不阻断生成）: %s", chapter, exc)
 
-【镜 2】全景 ｜ 摇镜 ｜ 4.0s
-【动作】主角神情冷峻端坐于上方，指尖轻叩檀木桌案，目光深邃如刀。
-主角：无论何人阻拦，今日这局，我破定了。
 
-【镜 3】特写 ｜ 升镜 ｜ 3.5s
-【动作】主角豁然起身，披风随劲风扬起，腰间长剑隐隐发出龙吟轻响。
-主角：传令下去，即刻行动，不得有误！
-"""
+def _load_chapter_plan_item(project_dir: str, chapter: int) -> Dict[str, Any]:
+    """chapter_plan.json chapters 中 "chapter": chapter 的章节卡；缺失返回空 dict。"""
+    plan_path = os.path.join(project_dir, "chapter_plan.json")
+    if not os.path.isfile(plan_path):
+        return {}
+    try:
+        with open(plan_path, "r", encoding="utf-8") as f:
+            plan = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    for row in ((plan or {}).get("chapters") or []):
+        if not isinstance(row, dict):
+            continue
+        try:
+            if int(row.get("chapter") or 0) == int(chapter):
+                return row
+        except (TypeError, ValueError):
+            continue
+    return {}
 
 
-@router.get("/api/script/episodes")
-async def get_script_episodes(
+def _chapter_target_seconds(project_dir: str, chapter: int, source_chars: int = 0) -> float:
+    """单章目标时长真源（C-CHAPTER-BUDGET@1）：chapter_plan.json 该章 target_seconds。
+
+    target_seconds_for 唯一实现在 chapter_budget（章缺失退按该章字数折算，
+    无字数退 fallback）；计划文件缺失/坏 JSON 时按章节原文以 SPEECH_RATE
+    字/秒折算（R6 剧本内部自洽口径），不再引用 90 秒默认值。
+    """
+    plan_path = os.path.join(project_dir, "chapter_plan.json")
+    if os.path.isfile(plan_path):
+        try:
+            with open(plan_path, "r", encoding="utf-8") as f:
+                plan = json.load(f)
+        except (OSError, ValueError):
+            plan = {}
+        if isinstance(plan, dict) and plan.get("chapters"):
+            return float(chapter_budget.target_seconds_for(plan, chapter))
+    return float(chapter_budget.seconds_for_chars(source_chars))
+
+
+def _script_output_mode(cfg: StudioConfig) -> str:
+    """script_output_mode 归一（C-OUTMODE@1）：值域 tool/text。
+
+    未知值按 text 处理（既有逐字流是安全的应急回退），非空未知值 log.warning；
+    空串静默按 text（与 script_protocol 未知值的既有处理口径一致）。
+    """
+    raw = (cfg.script_output_mode or "").strip()
+    if raw in ("tool", "text"):
+        return raw
+    if raw:
+        logger.warning("未知 script_output_mode=%r，按 text 模式处理（既有逐字流回退）", raw)
+    return "text"
+
+
+def _record_chapter_ledger(project_dir: str, chapter: int) -> None:
+    """剧本定稿落盘成功后的跨章入账（C-BIBLE-INJECT@1）。
+
+    账本入账是尽力而为的增强：章节卡缺失跳过、任何失败仅 log warning，
+    绝不阻断剧本主链路；record 自身按章号/钩子 id 幂等合并。
+    """
+    try:
+        plan_item = _load_chapter_plan_item(project_dir, chapter)
+        if not plan_item:
+            return
+        continuity_ledger.record_episode(project_dir, chapter, plan_item)
+    except Exception as exc:
+        logger.warning("continuity_ledger 入账失败（不阻断剧本主链路）: %s", exc)
+
+
+def _story_prompt_context(project_dir: str, chapter: int) -> str:
+    """写剧本 user prompt 的跨章上下文段（C-BIBLE-INJECT@1）。
+
+    continuity_ledger.context_text 是唯一来源；为空返回空串——模板
+    {{story_context}} 槽位于原文块之前，空值渲染零附加（不改变无前情项目的
+    既有提示词）。注入失败 log warning 回退空，绝不阻断剧本生成。
+    """
+    if not project_dir:
+        return ""
+    parts: List[str] = []
+    try:
+        context_text = continuity_ledger.context_text(project_dir, chapter)
+        if context_text.strip():
+            parts.append("【前情账】\n" + context_text)
+    except Exception as exc:
+        logger.warning("story_context 前情账读取失败（回退空，不阻断）: %s", exc)
+    if not parts:
+        return ""
+    return "\n\n".join(parts) + "\n\n"
+
+
+@router.get("/api/script/chapters")
+async def get_script_chapters(
     project: Optional[str] = Query(None),
     drama: Optional[str] = Query(None),
 ):
     target_dir = get_active_project_dir(project or drama)
+    try:
+        from server.core.plan_migration import ensure_migrated
+
+        ensure_migrated(target_dir)
+    except Exception as exc:
+        logger.warning("旧数据迁移失败（不阻断剧本列表读取）: %s", exc)
+
     scripts_dir = os.path.join(target_dir, "scripts")
-    episodes: List[Dict[str, Any]] = []
+    chapters: List[Dict[str, Any]] = []
 
     if os.path.isdir(scripts_dir):
         for fn in sorted(os.listdir(scripts_dir)):
-            m = re.match(r"^ep-(\d+)\.md$", fn)
+            m = re.match(r"^ch-(\d+)\.md$", fn)
             if not m:
                 continue
-            ep_num = int(m.group(1))
+            chapter_num = int(m.group(1))
             full_p = os.path.join(scripts_dir, fn)
             try:
                 with open(full_p, "r", encoding="utf-8") as f:
@@ -104,15 +216,27 @@ async def get_script_episodes(
                 content = ""
 
             shot_count = len(re.findall(r"【镜\s*\d+】", content))
-            episodes.append({
-                "ep": ep_num,
-                "title": f"第 {ep_num} 集",
+            chapters.append({
+                "chapter": chapter_num,
+                "title": f"第 {chapter_num} 章",
                 "text": content,
                 "chars": len(content),
                 "shots": shot_count or 1,
             })
 
-    return {"ok": True, "episodes": episodes}
+    return {"ok": True, "chapters": chapters}
+
+
+def find_script_path(project_dir: str, chapter: int) -> Optional[str]:
+    cands = [
+        os.path.join(project_dir, "scripts", f"ch-{chapter:03d}.md"),
+        os.path.join(project_dir, "scripts", f"ch-{chapter}.md"),
+        os.path.join(project_dir, ".studio", "script-drafts", f"ch-{chapter:03d}.md"),
+    ]
+    for c in cands:
+        if os.path.isfile(c):
+            return c
+    return None
 
 
 @router.get("/api/script/get")
@@ -156,24 +280,153 @@ async def get_script_content(
     }
 
 
-@router.post("/api/script/draft/save")
-@router.post("/api/script/draft/import")
+def _read_chapter_source(project_dir: str, chapter: int) -> str:
+    """章节正文：候选序与 novel.get_novel_source 保持一致——映射的段落序号
+    必须对着对照栏渲染的同一份正文（GET /api/novel/source 也是这一候选序）。"""
+    for name in (f"ch-{chapter:03d}.txt", f"ch-{chapter}.txt",
+                 f"ch-{chapter:02d}.txt", f"ch-{chapter:04d}.txt"):
+        path = os.path.join(project_dir, "chapters", name)
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as f:
+                return f.read()
+    return ""
+
+
+def _load_fidelity_manifest(project_dir: str, chapter: int) -> Optional[Dict[str, Any]]:
+    """保真清单（fidelity/ch-NNN.json，编号口径与 check_fidelity/gate_engine 一致）。"""
+    for name in (f"ch-{chapter:03d}.json", f"ch-{chapter}.json"):
+        path = os.path.join(project_dir, "fidelity", name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else None
+        except Exception as exc:
+            logger.warning("fidelity 清单读取失败（映射降级为台词逐字锚点）: %s", exc)
+            return None
+    return None
+
+
+@router.get("/api/script/source-map", response_model=ScriptSourceMapResponse)
+async def get_script_source_map(
+    ep: int = Query(1),
+    project: Optional[str] = Query(None),
+    drama: Optional[str] = Query(None),
+):
+    """剧本场景 ↔ 原文段落映射：只读、确定性、零模型调用。
+
+    锚点 = 保真清单里逐字核验过的 source_quote + 台词行逐字回原文命中；
+    转述/改写的场景如实 mapped=false（判据在 studio_core.script_source_map）。
+    """
+    target_dir = get_active_project_dir(project or drama)
+    source_text = _read_chapter_source(target_dir, ep)
+    script_path = find_script_path(target_dir, ep)
+    script_text = ""
+    if script_path and os.path.isfile(script_path):
+        with open(script_path, "r", encoding="utf-8") as f:
+            script_text = f.read()
+    manifest = _load_fidelity_manifest(target_dir, ep)
+
+    result = script_source_map.build_source_map(source_text, script_text, manifest)
+    if not source_text.strip():
+        message = "章节正文不存在，无法建立段落映射"
+    elif not script_text.strip():
+        message = "剧本正稿不存在，无法建立场景映射"
+    else:
+        message = ""
+    return ScriptSourceMapResponse(
+        ok=True,
+        ep=ep,
+        chapter=ep,
+        has_source=bool(source_text.strip()),
+        has_script=bool(script_text.strip()),
+        message=message,
+        **result,
+    )
+
+
+@router.post("/api/script/draft/save", response_model=ScriptSaveResponse)
+@router.post("/api/script/draft/import", response_model=ScriptSaveResponse)
 async def save_script_draft(req: SaveScriptRequest):
     target_dir = get_active_project_dir(req.project or req.drama)
     scripts_dir = os.path.join(target_dir, "scripts")
     os.makedirs(scripts_dir, exist_ok=True)
 
     text_to_save = req.content if req.content is not None else (req.raw or "")
-    target_file = os.path.join(scripts_dir, f"ep-{req.ep:03d}.md")
+    target_file = os.path.join(scripts_dir, f"ch-{req.ep:03d}.md")
     with open(target_file, "w", encoding="utf-8") as f:
         f.write(text_to_save)
 
+    # 保存的是草稿，不是可开工稿；默认同步跑一次 gate，把状态一起返回。
+    # `gate=false` 只落盘，状态保持 draft，后续由 /draft/gate 显式触发。
+    if req.gate:
+        gate = run_script_gate(target_dir, req.ep, use_cache=False)
+        gate_status = gate["status"]
+        issues = gate["issues"]
+        source_hash = gate["source_hash"]
+        gate_at = gate["gate_at"]
+        # 门禁结果补笔（C-TRACE-GATE-HOOK@1 接入点 2）：trace_id 取当前上下文最近
+        # 一次 begin（仅流式生成路径非空；/draft/gate 手动触发端点无上下文不补笔）。
+        # attach_gate 自身绝不抛错，补笔失败不影响门禁结果与流程。
+        gate_trace_id = llm_trace.current_trace_id()
+        if gate_trace_id:
+            llm_trace.attach_gate(
+                gate_trace_id, "script_gate",
+                str(gate.get("status")) in ("pass", "ok"),
+                [str(x) for x in (gate.get("issues") or [])],
+            )
+    else:
+        from server.core.script_state import source_hash as _source_hash
+        gate_status, issues, source_hash, gate_at = "not_run", [], _source_hash(target_dir, req.ep), ""
     return {
         "ok": True,
         "ep": req.ep,
         "chars": len(text_to_save),
         "file": os.path.relpath(target_file, target_dir).replace("\\", "/"),
-        "message": f"第 {req.ep} 集剧本保存成功",
+        "gate_status": gate_status,
+        "issues": issues,
+        "source_hash": source_hash,
+        "gate_at": gate_at,
+        "message": f"第 {req.ep} 章剧本已保存（草稿）；交付门状态 {gate_status}",
+    }
+
+
+@router.post("/api/script/draft/gate", response_model=ScriptGateResult)
+async def gate_script_draft(req: ScriptGateRequest):
+    target_dir = get_active_project_dir(req.project or req.drama)
+    record = run_script_gate(target_dir, req.ep, use_cache=req.use_cache)
+    return {
+        "ok": True,
+        "status": record["status"],
+        "counts": record["counts"],
+        "issues": record["issues"],
+        "source_hash": record["source_hash"],
+        "gate_at": record["gate_at"],
+        "stale": False,
+        "enforcement": record.get("enforcement", {}),
+    }
+
+
+@router.get("/api/script/draft/status", response_model=ScriptStatusResponse)
+async def get_script_draft_status(
+    ep: int = Query(1),
+    project: Optional[str] = Query(None),
+    drama: Optional[str] = Query(None),
+):
+    target_dir = get_active_project_dir(project or drama)
+    state = script_status(target_dir, ep)
+    record = state.get("counts") or {}
+    return {
+        "ok": True,
+        "status": state["status"],
+        "counts": record,
+        "issues": [],
+        "source_hash": state["source_hash"],
+        "gate_at": state["gate_at"],
+        "stale": state["stale"],
+        "previous_status": state["previous_status"],
+        "enforcement": state["enforcement"],
     }
 
 
@@ -193,12 +446,13 @@ async def export_script_draft_messages(
     try:
         sys_p, user_p = prompt_registry.render_prompt(
             "script_draft",
-            {"ep": ep, "source_text": source_text, "target_seconds": 90},
+            {"ep": ep, "source_text": source_text, "target_seconds": 90,
+             "story_context": _story_prompt_context(target_dir, ep)},
             project_dir=target_dir,
         )
     except Exception:
         sys_p = "你是一位短剧总编剧，将小说改写为竖屏分镜剧本。"
-        user_p = f"请改写第 {ep} 集。\n原文：\n{source_text}"
+        user_p = f"请改写第 {ep} 章。\n原文：\n{source_text}"
     return {
         "ok": True,
         "stage": "script_draft",
@@ -238,244 +492,52 @@ async def get_script_refine_log(
     return {"ok": True, "ep": ep, "refinements": [], "stale": False}
 
 
-@router.get("/api/script/pipeline")
-async def get_script_pipeline(
-    ep: int = Query(1),
-    project: Optional[str] = Query(None),
-    drama: Optional[str] = Query(None),
-):
-    return {
-        "ok": True,
-        "ep": ep,
-        "current_stage": "script_draft",
-        "stages": ["script_draft", "breakdown", "refine"],
-    }
+@router.post("/api/drama/initialize/jobs", response_model=JobSubmitResponse)
+async def submit_drama_initialize_jobs(req: InitializeDramaRequest):
+    """投递「第 ep 章剧本生成」任务：立即返回 job_id + SSE 端点。
+
+    同一剧目同一章并发提交只会有一次真实付费调用（active_dedupe_key 去重），
+    页面刷新 / 换标签页只会重新订阅同一条任务。
+    """
+    project = req.project or req.drama
+    ep = int(req.ep or 1)
+    return submit_job(
+        job_type="script_generation",
+        handler="script_generation",
+        project=project,
+        ep=ep,
+        client_request_id=req.client_request_id,
+        dedupe_key=f"script_gen:{project_key(project)}:{ep}",
+        kind="llm",
+        message=f"第 {ep} 章剧本生成任务已入队",
+        # meta.stage 是前端 F5 重附着（useActiveJobAttach）的唯一判据，必须显式落进载荷
+        payload={"output_mode": "stream", "stage": "script_draft"},
+    )
 
 
-@router.post("/api/script/pipeline")
-async def post_script_pipeline(req: ScriptPipelineRequest):
-    return {"ok": True, "ep": req.ep, "action": req.action}
-
-
-@router.post("/api/drama/initialize/stream", response_class=StreamingResponse)
-async def initialize_drama_stream(req: Dict[str, Any]):
-    """核心：流式生成短剧剧本 (SSE 协议对齐前端 contract)。"""
-    drama_name = req.get("dramaPath") or req.get("project") or req.get("name") or req.get("drama")
-    target_dir = get_active_project_dir(drama_name)
+@router.post("/api/script/refine/jobs", response_model=JobSubmitResponse)
+async def submit_script_refine_jobs(req: Dict[str, Any]):
+    """投递「按修改意见精修」任务（付费模型调用，max_attempts=1）。"""
+    project = req.get("dramaPath") or req.get("project") or req.get("drama")
     ep = int(req.get("ep") or 1)
-    req_id = req.get("request_id") or f"req-{int(time.time()*1000)}"
-
-    # 1. 确保核心底册就绪
-    os.makedirs(os.path.join(target_dir, "scripts"), exist_ok=True)
-    base_file = os.path.join(target_dir, "01-影像基底.md")
-    if not os.path.isfile(base_file):
-        with open(base_file, "w", encoding="utf-8") as f:
-            f.write("# 影像基底\n\n- 画幅比例: 9:16 (竖屏)\n- 影调基调: 冷峻克制，高对比度，电影级质感\n- 交付规格: 1080x1920 @ 24fps\n")
-
-    # 画风锁骨架：只兜「待填」空壳（锁的成立只能走 /api/style/set 唯一落笔入口），
-    # 让 check_delivery 既有的「STYLE 块待填 → FAIL」门自然拦住未锁状态
-    style_file = os.path.join(target_dir, LOCK_FILE)
-    if not os.path.isfile(style_file):
-        with open(style_file, "w", encoding="utf-8", newline="\n") as f:
-            f.write(EMPTY_LOCK_TEXT)
-
-    # 2. 读取对应原文片段
-    source_part = ""
-    ch_file = os.path.join(target_dir, "chapters", f"ch-{ep:03d}.txt")
-    if os.path.isfile(ch_file):
-        with open(ch_file, "r", encoding="utf-8") as f:
-            source_part = f.read()
-    else:
-        full_source = os.path.join(target_dir, "00-原著全文.txt")
-        if os.path.isfile(full_source):
-            with open(full_source, "r", encoding="utf-8") as f:
-                source_part = f.read()[:3500]
-
-    system_prompt, user_prompt = prompt_registry.render_prompt(
-        "script_draft",
-        {
-            "ep": ep,
-            "source_text": source_part,
-            "target_seconds": 90,
-        },
-        project_dir=target_dir,
-    )
-
-    async def sse_generator() -> AsyncGenerator[str, None]:
-        t0 = time.time()
-        # 事件 1: request_started
-        yield f"event: request_started\ndata: {json.dumps({'status': 'started', 'request_id': req_id}, ensure_ascii=False)}\n\n"
-        # 事件 2: progress
-        yield f"event: progress\ndata: {json.dumps({'stage': 'script_draft', 'message': f'正在撰写第 {ep} 集剧本...'}, ensure_ascii=False)}\n\n"
-
-        full_content: List[str] = []
-        router_inst = ProviderRouter(project_dir=target_dir)
-        target_model = router_inst.cfg.models.script or router_inst.cfg.models.text or router_inst.cfg.model or "spark-x2.6"
-        drama_key = os.path.basename(target_dir)
-
-        async with task_manager.track_context(
-            job_type="script_generation",
-            title=f"第 {ep} 集剧本创作",
-            detail=f"剧目: {drama_key} | 模型: {target_model}",
-            project=drama_name or drama_key,
-            ep=ep,
-            kind="llm",
-            model=target_model,
-            payload={
-                "stage": "script",
-                "project": drama_name or drama_key,
-                "ep": ep,
-            },
-        ) as task_ctx:
-            await task_ctx.report_progress(0.2, f"大模型正在创作第 {ep} 集对白与冲突情节...")
-            try:
-                async for chunk in router_inst.stream_text(prompt=user_prompt, system_prompt=system_prompt, max_tokens=4000):
-                    full_content.append(chunk)
-                    yield f"event: log\ndata: {json.dumps({'stage': 'script_draft', 'kind': 'llm_output', 'text': chunk}, ensure_ascii=False)}\n\n"
-                    yield f"event: text\ndata: {json.dumps({'text': chunk}, ensure_ascii=False)}\n\n"
-            except Exception:
-                pass
-
-            generated = "".join(full_content).strip()
-            if not generated:
-                generated = make_fallback_script(ep, f"第{ep}集", source_part)
-                # 补发一段兜底内容
-                yield f"event: log\ndata: {json.dumps({'stage': 'script_draft', 'kind': 'llm_output', 'text': generated}, ensure_ascii=False)}\n\n"
-                yield f"event: text\ndata: {json.dumps({'text': generated}, ensure_ascii=False)}\n\n"
-
-            # 持久化落盘到 scripts/ep-XXX.md
-            out_file = os.path.join(target_dir, "scripts", f"ep-{ep:03d}.md")
-            with open(out_file, "w", encoding="utf-8") as f:
-                f.write(generated)
-
-            await task_ctx.report_progress(1.0, f"第 {ep} 集剧本完成，字数: {len(generated)}")
-            task_ctx.set_result({"ep": ep, "chars": len(generated)})
-
-        elapsed = time.time() - t0
-        # 事件 3: request_finished
-        yield f"event: request_finished\ndata: {json.dumps({'ok': True, 'elapsed_ms': int(elapsed * 1000)}, ensure_ascii=False)}\n\n"
-        # 事件 4: done
-        done_payload = {
-            "ok": True,
-            "stage": "script_draft",
-            "script_content": generated,
-            "summary": f"第 {ep} 集剧本写好了",
-            "ep": ep,
-        }
-        yield f"event: done\ndata: {json.dumps(done_payload, ensure_ascii=False)}\n\n"
-
-    return StreamingResponse(
-        sse_generator(),
-        media_type="text/event-stream; charset=utf-8",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
+    notes = str(req.get("notes") or "")
+    request_id = req.get("client_request_id") or req.get("request_id")
+    return submit_job(
+        job_type="script_refine",
+        handler="script_refine",
+        project=project,
+        ep=ep,
+        client_request_id=request_id,
+        dedupe_key=f"script_refine:{project_key(project)}:{ep}",
+        kind="llm",
+        message=f"第 {ep} 章剧本精修任务已入队",
+        # 与 script_generation 同口径：精修也是 script_draft 阶段，缺了它 F5 后无法重附着
+        payload={"notes": notes, "stage": "script_draft"},
     )
 
 
-@router.post("/api/script/refine/stream", response_class=StreamingResponse)
-async def refine_script_stream(req: Dict[str, Any]):
-    """流式精修剧本。"""
-    drama_name = req.get("project") or req.get("drama") or req.get("name")
-    target_dir = get_active_project_dir(drama_name)
-    ep = int(req.get("ep") or 1)
-    notes = req.get("notes") or "请润色对白，强化视听节奏与戏剧张力。"
-    req_id = req.get("request_id") or f"req-{int(time.time()*1000)}"
 
-    existing_script_path = find_script_path(target_dir, ep)
-    old_script = ""
-    if existing_script_path and os.path.isfile(existing_script_path):
-        with open(existing_script_path, "r", encoding="utf-8") as f:
-            old_script = f.read()
 
-    system_prompt, user_prompt = prompt_registry.render_prompt(
-        "script_refine",
-        {
-            "old_script": old_script,
-            "notes": notes,
-        },
-        project_dir=target_dir,
-    )
-
-    async def sse_generator() -> AsyncGenerator[str, None]:
-        t0 = time.time()
-        yield f"event: request_started\ndata: {json.dumps({'status': 'started', 'request_id': req_id}, ensure_ascii=False)}\n\n"
-        yield f"event: progress\ndata: {json.dumps({'stage': 'script_draft', 'message': f'正在按意见精修第 {ep} 集剧本...'}, ensure_ascii=False)}\n\n"
-
-        full_content: List[str] = []
-        router_inst = ProviderRouter(project_dir=target_dir)
-        target_model = router_inst.cfg.models.script or router_inst.cfg.models.text or router_inst.cfg.model or "spark-x2.6"
-        drama_key = os.path.basename(target_dir)
-
-        async with task_manager.track_context(
-            job_type="script_refine",
-            title=f"第 {ep} 集剧本精修",
-            detail=f"剧目: {drama_key} | 模型: {target_model}",
-            project=drama_name or drama_key,
-            ep=ep,
-            kind="llm",
-            model=target_model,
-            payload={
-                "stage": "script",
-                "project": drama_name or drama_key,
-                "ep": ep,
-            },
-        ) as task_ctx:
-            await task_ctx.report_progress(0.2, f"大模型正在根据修改意见精修第 {ep} 集剧本...")
-            try:
-                async for chunk in router_inst.stream_text(prompt=user_prompt, system_prompt=system_prompt, max_tokens=4000):
-                    full_content.append(chunk)
-                    yield f"event: log\ndata: {json.dumps({'stage': 'script_draft', 'kind': 'llm_output', 'text': chunk}, ensure_ascii=False)}\n\n"
-                    yield f"event: text\ndata: {json.dumps({'text': chunk}, ensure_ascii=False)}\n\n"
-            except Exception:
-                pass
-
-            refined = "".join(full_content).strip()
-            if not refined:
-                refined = old_script or make_fallback_script(ep, f"第{ep}集精修", "")
-
-            out_file = os.path.join(target_dir, "scripts", f"ep-{ep:03d}.md")
-            with open(out_file, "w", encoding="utf-8") as f:
-                f.write(refined)
-
-            # 记录精修日志
-            studio_dir = os.path.join(target_dir, ".studio")
-            os.makedirs(studio_dir, exist_ok=True)
-            log_file = os.path.join(studio_dir, "refine-log.json")
-            log_data: Dict[str, Any] = {}
-            if os.path.isfile(log_file):
-                try:
-                    with open(log_file, "r", encoding="utf-8") as f:
-                        log_data = json.load(f)
-                except Exception:
-                    pass
-            ep_logs = log_data.setdefault(str(ep), [])
-            ep_logs.append({
-                "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "notes": notes,
-                "chars": len(refined),
-            })
-            with open(log_file, "w", encoding="utf-8") as f:
-                json.dump(log_data, f, ensure_ascii=False, indent=2)
-
-            await task_ctx.report_progress(1.0, f"第 {ep} 集剧本精修完成，字数: {len(refined)}")
-            task_ctx.set_result({"ep": ep, "chars": len(refined)})
-
-        elapsed = time.time() - t0
-        yield f"event: request_finished\ndata: {json.dumps({'ok': True, 'elapsed_ms': int(elapsed * 1000)}, ensure_ascii=False)}\n\n"
-        yield f"event: done\ndata: {json.dumps({'ok': True, 'stage': 'script_draft', 'script_content': refined, 'ep': ep, 'issues': [], 'summary': '剧本精修完成'}, ensure_ascii=False)}\n\n"
-
-    return StreamingResponse(
-        sse_generator(),
-        media_type="text/event-stream; charset=utf-8",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
 
 
 @router.post("/api/drama/initialize")
@@ -508,3 +570,15 @@ async def initialize_drama(req: InitializeDramaRequest):
         "ok": True,
         "message": "剧目核心底册初始化完成",
     }
+
+@router.post("/api/script/repeat-check")
+async def repeat_check_script(req: RepeatCheckRequest):
+    """动作拍重复与语料单一检测（C-BIBLE-INJECT@1；无状态、非流式）。
+
+    analysis 字段契约（action_repeat._scene_entries 的消费面，固化）：
+    {"scenes": [{"beats": [{"type": "action", "text": "动作文本"}]}]}。
+    只统计 type=="action" 的节拍，text 为动作描述原文；scenes/beats 缺失
+    或结构非法时 action_repeat_report 返回空报告（window_repeats/
+    verb_share/flat_runs/budget 四键），不抛错。
+    """
+    return {"ok": True, "report": action_repeat.action_repeat_report(req.analysis)}

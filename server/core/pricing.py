@@ -65,7 +65,7 @@ def quote(action: str, params: dict[str, Any]) -> tuple[dict[str, Any], dict[str
         problems.append(
             {
                 "code": "cost-cap",
-                "message": f"预估 ¥{estimated:.2f} 超过单集上限 ¥{settings.episode_cost_cap_cny:.2f}",
+                "message": f"预估 ¥{estimated:.2f} 超过单章上限 ¥{settings.episode_cost_cap_cny:.2f}",
                 "fix": "减少数量/秒数，或调整 STUDIO_EPISODE_COST_CAP_CNY",
             }
         )

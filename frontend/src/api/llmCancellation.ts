@@ -105,6 +105,8 @@ export async function notifyCancellationAfterIdleTimeout(options: {
     const response = await fetchImpl(options.url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      // 与 studioClient.ts 同口径：开启登录态时不丢 session cookie
+      credentials: "include",
       body: JSON.stringify({
         project: options.project ?? "",
         request_id: requestId,

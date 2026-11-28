@@ -10,9 +10,8 @@ import sys
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
-import check_seedance as cs  # noqa: E402
+from studio_core import check_seedance as cs  # noqa: E402
 
 
 # ---------- 干净稿：零 FAIL 零 WARN ----------
@@ -170,7 +169,7 @@ def test_format_duration_mismatch_warns():
 # ---------- 检查 3 多段口径：每段各自核对参考图声明 ----------
 
 def test_multi_segment_image_scope_is_per_segment():
-    text = cs.GOOD + "\n## 段 2 · 6s\n\n### 参考图\n@图片3 = 群演\n\n### 提示词\n格式：6 秒｜16:9 横构图｜720p\n画风：风格化CG。\n镜头1：@图片3 入画。\n<脚步>\n\n【约束】\n1. 全程无字幕\n\n---\n"
+    text = cs.GOOD + "\n## 段 2 · 15s\n\n### 参考图\n@图片3 = 群演\n\n### 提示词\n格式：15 秒｜16:9 横构图｜720p\n画风：风格化CG。\n镜头1：@图片3 入画。\n镜头2：@图片3 停住。\n镜头3：@图片3 转身。\n<脚步>\n\n【约束】\n1. 全程无字幕\n\n---\n"
     assert cs.seedance_issues(text, cs.DIALOGUES) == []
 
 
@@ -208,7 +207,7 @@ def test_self_test_passes(capsys):
 
 
 def test_main_exit_codes(tmp_path, capsys):
-    good = tmp_path / "ep-001.seedance.md"
+    good = tmp_path / "ch-001.seedance.md"
     good.write_text(cs.GOOD, encoding="utf-8")
     assert cs.main([str(good)]) == 0
 
@@ -223,7 +222,7 @@ def test_main_exit_codes(tmp_path, capsys):
 
 
 def test_main_clean_draft_prints_ok(tmp_path, capsys):
-    f = tmp_path / "ep-002.seedance.md"
+    f = tmp_path / "ch-002.seedance.md"
     f.write_text(cs.GOOD, encoding="utf-8")
     assert cs.main([str(f), "--video-model", "seedance20"]) == 0
     assert "OK" in capsys.readouterr().out

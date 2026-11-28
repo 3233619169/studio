@@ -1,0 +1,353 @@
+# 交付规则主表（唯一真源）
+#
+# 为什么是一张表：门禁级别、交付物归属、豁免依赖、修复动作如果分散在
+# check_*.py 的消息里，同一件事会被两道门各判一次，用户看到两条互相矛盾的结论。
+# 这里只描述「这条判据算什么级别、属于谁、怎么修」，判据本身仍在 check_*.py。
+#
+# 修改流程：改本文件 → 跑 `scripts/compile_studio_rules.py` → 跑
+# `scripts/studio_rules_lint.py` → 跑 tests/test_rule_blockers.py。
+# 生成物 references/_studio_rules.generated.json 不许手改。
+
+[meta]
+version = 1
+updated = "2026-11-23"
+owner = "unified-delivery-preflight"
+
+# ───────────────────────── blocker 白名单（固定 7 条） ─────────────────────────
+# 只有 severity="blocker" 参与阻断，且只有两个阻断点：导出、进分镜。
+# 新增 blocker 必须同时改本文件 + 加一条能复现它的 fixture 测试，缺一不可。
+
+[[gate_rule]]
+id = "script.missing_chapter"
+gates = ["delivery", "preflight", "script"]
+namespace = "script"
+legacy_code = []
+match_any = ["章剧本不存在：", "剧本文件不存在：", "本章剧本还没落盘", "里找不到第", "里找不到任何「## 第"]
+only_level = "FAIL"
+severity = "blocker"
+depends_on = ["scripts/*.md"]
+fix_action = ""
+waivable = true
+why = "没有剧本就没有可交付的章；这是结构性缺口，不能靠豁免绕过。"
+
+[[gate_rule]]
+id = "prompt.missing"
+gates = ["delivery", "h3"]
+namespace = "prompt"
+legacy_code = []
+match_any = ["没有镜头提示词（缺 prompts/", "里找不到 [Shot 1]", "章提示词不存在："]
+only_level = "FAIL"
+severity = "blocker"
+depends_on = ["prompts/*.md", "scripts/*.md", "assets/*.md"]
+fix_action = "recompile_chapter"
+waivable = true
+why = "分镜没真正写出来，交付物是空的。"
+
+[[gate_rule]]
+id = "dialogue.loss"
+gates = ["delivery"]
+namespace = "dialogue"
+legacy_code = []
+match_any = ["句剧本台词没进分镜"]
+only_level = "FAIL"
+severity = "blocker"
+depends_on = ["scripts/*.md", "prompts/*.md", "fidelity/*.json"]
+fix_action = "recompile_chapter"
+waivable = true
+why = "台词漏投就是改戏；忠实改编铁律要求一字不差。"
+
+[[gate_rule]]
+id = "contract.compile_lock"
+gates = ["delivery", "h3"]
+namespace = "contract"
+legacy_code = ["delivery.lock", "h3.lock", "h3.stale"]
+match_any = ["编译锁："]
+only_level = "FAIL"
+severity = "blocker"
+depends_on = ["scripts/*.md", "assets/.asset_list.json", "drama_meta.json", "prompts/*.md", "03-画风锁.md"]
+fix_action = "recompile_chapter"
+waivable = true
+dedupe = "chapter"
+why = "产物不是当前源的编译结果；带着旧产物交付等于交付了另一版故事。"
+
+[[gate_rule]]
+id = "contract.wiring_unregistered"
+gates = ["delivery", "preflight", "consistency"]
+namespace = "contract"
+legacy_code = ["delivery.wiring"]
+selector_mode = "any"
+code_any = [
+  "asset.identity.cardinality",
+  "asset.look.valid",
+  "asset.casting.resolved",
+  "asset.casting.segment_change",
+  "asset.look_uid.unknown",
+  "asset.name.evidence",
+  "asset.feed.budget",
+  "asset.feed.route_conflict",
+  "asset.feed.frame_missing",
+  "asset.feed.lineage_budget",
+  "asset.feed.model_unknown",
+  "asset.media.ready",
+  "asset.media.missing",
+  "asset.media.look_unknown",
+  "asset.media.role_kind",
+  "asset.continuity.marks",
+  "asset.lineage.verified",
+  "asset.provider.policy",
+  "asset.registry.corrupt",
+]
+match_any = ["分镜引用了接线单里没登记的图号"]
+only_level = "FAIL"
+severity = "blocker"
+depends_on = ["prompts/*.md", "assets/.asset_list.json", "assets/ref_manifest.json", "drama_meta.json"]
+fix_action = "register_ref"
+waivable = true
+why = "身份/造型/投喂/媒体契约不闭环或图号未登记，出片必然串脸错景。"
+
+[[gate_rule]]
+id = "style.lock_missing"
+gates = ["delivery"]
+namespace = "style"
+legacy_code = ["delivery.style"]
+match_any = ["缺 03-画风锁.md", "03-画风锁.md 没写「影像基底",
+            "影像基底」还是「待定", "没写「画风卡", "画风卡」还是「待定",
+            "没有「资产图画风句」", "资产图画风句还是「待填」", "STYLE 块还是「待填」"]
+only_level = "FAIL"
+severity = "blocker"
+depends_on = ["03-画风锁.md", "assets/*.md"]
+fix_action = ""
+waivable = true
+why = "画风没锁，资产与镜头的参数全是临场发挥，同项目会出几种风格。"
+
+[[gate_rule]]
+id = "platform.spec"
+gates = ["delivery"]
+namespace = "platform"
+legacy_code = []
+code_any = ["platform.spec"]
+match_any = ["平台规格"]
+only_level = "FAIL"
+severity = "blocker"
+depends_on = ["drama_meta.json", "studio_config.json", "deliver/*/draft_content.json"]
+fix_action = ""
+waivable = true
+why = "画幅/时长/字幕/AI 标识不达标，平台侧直接拒审；G4 规格检查上线后生效。"
+
+# ───────────────────────── 已知 advisory（只做归属与提示，不阻断） ─────────────────────────
+# 其余诊断走 rule_registry 的 gate→namespace 兜底，默认 advisory。
+# 列在这里的是「需要固定 fix_action / 依赖集」的几条，便于前端直接给修复按钮。
+
+[[gate_rule]]
+id = "asset.prompt.style_elements"
+gates = ["consistency", "delivery"]
+namespace = "asset"
+legacy_code = ["consistency.style"]
+match_any = ["缺画风句要素", "资产图画风句", "画风句要素"]
+severity = "advisory"
+depends_on = ["assets/人物提示词.md", "assets/场景提示词.md", "assets/道具提示词.md",
+              "03-画风锁.md"]
+fix_action = "sync_asset_card"
+waivable = true
+why = "资产卡缺画风句要素会让同一角色的白底图跨章漂移。"
+
+[[gate_rule]]
+id = "asset.prompt.anchor"
+gates = ["consistency", "delivery"]
+namespace = "asset"
+legacy_code = ["delivery.anchor", "consistency.anchor"]
+match_any = ["缺 年龄锚", "缺 性别锚", "缺 体型锚", "锚定三件套", "缺发型锚"]
+severity = "advisory"
+depends_on = ["assets/人物提示词.md"]
+fix_action = "sync_asset_card"
+waivable = true
+why = "年龄/性别/体型/发型锚缺失，模型会跨章自我发挥。"
+
+[[gate_rule]]
+id = "asset.prompt.source_basis"
+gates = ["consistency", "delivery"]
+namespace = "asset"
+legacy_code = ["delivery.evidence", "consistency.evidence"]
+match_any = ["缺「原文依据」行"]
+severity = "advisory"
+depends_on = ["assets/人物提示词.md", "assets/场景提示词.md"]
+fix_action = "sync_asset_card"
+waivable = true
+why = "没有原文依据就看不出哪些项来自原著、哪些是模板补的。"
+
+[[gate_rule]]
+id = "dialogue.long_line"
+gates = ["script", "delivery"]
+namespace = "dialogue"
+legacy_code = ["script.dialogue", "delivery.dialogue"]
+match_any = ["单句", "长句无停顿", "台词过长"]
+severity = "advisory"
+depends_on = ["scripts/*.md"]
+fix_action = ""
+waivable = true
+why = "单句念不完，配音端会被迫加速或截断。"
+
+[[gate_rule]]
+id = "prompt.h3.subject_image"
+gates = ["h3"]
+namespace = "prompt"
+legacy_code = ["h3.subject", "h3.image"]
+match_any = ["Subject", "Image 行", "图号"]
+severity = "advisory"
+depends_on = ["prompts/*.md", "assets/.asset_list.json"]
+fix_action = ""
+waivable = true
+why = "H3 的 Subject/Image 对账错位会导致参考图挂错主体。"
+
+[lint]
+# 片段正文里 {{}} 之外允许出现的数字（附理由）。空表示一律不许裸数字。
+literal_allow = []
+# 与目标 prompt 的 8-gram 重叠阈值；≥ 该值拒绝编译。
+overlap_reject = 0.8
+
+# ───────────────────────── 提示词片段（T1 十份 + T2 两份） ─────────────────────────
+# 片段只追加、不替换；判不准默认不挂。正文中的数字只能用 {{}} 占位符。
+
+[[fragment]]
+id = "script.format"
+doc = "references/script-format.md"
+section = "镜数 / 时长 / 字数 / 台词占比"
+target = "script_draft"
+trigger = "always"
+priority = "P0"
+text = """
+镜数按 {{shot_total_range}}，单镜时长与字数按结构区间；整章台词容量按 {{speech_rate}} 字/秒折算，
+单镜念得完的上限按 {{chars_max}} 字/秒。不要写具体秒数。
+"""
+
+[[fragment]]
+id = "chapter.hook"
+doc = "references/episode-architecture.md"
+section = "七种钩子 / 前三集强度"
+target = "script_draft"
+trigger = "always"
+priority = "P0"
+text = """
+每章只留一个主钩子，钩子落在章末最后一个动作或一句反转台词；前三章强度逐章递增，
+但不得靠旁白解释钩子。
+"""
+
+[[fragment]]
+id = "dialogue.speed"
+doc = "references/dialogue-doctor.md"
+section = "语速预算 / 单句上限 / 拆分"
+target = "script_draft"
+trigger = "always"
+priority = "P0"
+text = """
+台词按 {{speech_rate}} 字/秒折算整章容量；单句超过 {{chars_max}} 字/秒能念完的上限就拆成两句，
+拆句只加停顿与反应，不删原意。
+"""
+
+[[fragment]]
+id = "blocking.group"
+doc = "references/blocking.md"
+section = "权力几何 / 节拍闭环 / 群戏三级"
+target = "storyboard_card_director"
+trigger = "group"
+priority = "P1"
+text = """
+群戏先写权力几何：谁站高处、谁被挡住、谁在后退；每个节拍要有攻守交换并闭环。
+名主体达到三人时，用前中后景分层，不让所有人同排站。
+"""
+
+[[fragment]]
+id = "props.single_instance"
+doc = "references/props-and-crowd.md"
+section = "道具单实例锁 / 群演两层"
+target = "storyboard_card_director"
+trigger = "prop_chain"
+priority = "P1"
+text = """
+同一道具全段只锁一个实例：写清在谁手里、哪一侧、是否换手；换手必须给可见动作。
+群演只分两层：有台词或特写的升角色卡，其余保持统一制式，不写个体五官。
+"""
+
+[[fragment]]
+id = "action.beat"
+doc = "references/action-craft.md"
+section = "镜头预算 / 一招分段 / 蓄力发力收势"
+target = "storyboard_card_director"
+trigger = "combat"
+priority = "P1"
+text = """
+动作段按短段预算拆镜，一招最多两镜；每招写全蓄力、发力、收势三个可见节点，
+打击点给反应镜，不用形容词代替动作。
+"""
+
+[[fragment]]
+id = "emotion.shots"
+doc = "references/emotion-shots.md"
+section = "脸颈特写 / 六情绪 / 配额"
+target = "storyboard_card_director"
+trigger = "emotion"
+priority = "P1"
+text = """
+情绪转折才给脸颈特写；六种基本情绪用可见信号写，不写“他很悲伤”。
+特写占全段比例要克制，连续特写之间插一个环境或手部反应镜。
+"""
+
+[[fragment]]
+id = "scene.intent"
+doc = "references/scene-direction.md"
+section = "场次意图 / 反应镜"
+target = "script_draft"
+trigger = "dialogue_heavy"
+priority = "P1"
+text = """
+每场先写两句场次意图：这场谁要得到什么、谁在阻止。对白密集时，用反应镜演信息变化，
+不让两个人物站着把话说完。
+"""
+
+[[fragment]]
+id = "vo.weaving"
+doc = "references/voiceover-weaving.md"
+section = "配额 / 四种正当用途"
+target = "storyboard_card_director"
+trigger = "vo"
+priority = "P1"
+text = """
+画外音只用于补时间跳跃、补不可见前史、压缩重复信息、给反差反讽；不用来解释画面正在发生的事。
+每段画外音配额从紧，宁可留白。
+"""
+
+[[fragment]]
+id = "dialogue.prescription"
+doc = "references/dialogue-prescription.md"
+section = "A/B/C/D 处方"
+target = "repair"
+trigger = "dialogue_flags"
+priority = "P1"
+text = """
+按机检命中的类型给处方：信息重复就删解释、动作缺失就补动作、语气单一就换称呼与停顿、
+节奏拖沓就提前冲突；只改命中句，不重写整场。
+"""
+
+[[fragment]]
+id = "asset.prompt.spec"
+doc = "references/asset-prompts.md"
+section = "资产六条 / 年龄锚 / 原文依据"
+target = "asset_prompt"
+trigger = "always"
+priority = "P0"
+text = """
+资产提示词必须自包含：画风句、画幅规格、深景深、明亮均匀曝光、纯白底、无文字、不拼版。
+年龄锚与原文依据只能来自资产卡或原著；缺失就返回待补字段，不许凭空生成。
+"""
+
+[[fragment]]
+id = "style.lock.sentence"
+doc = "references/style-lock.md"
+section = "资产图画风句 / 禁用词"
+target = "asset_prompt"
+trigger = "always"
+priority = "P0"
+text = """
+资产图逐字复制画风锁里的资产图画风句；不得用 STYLE 块或占位符代替。
+生图兜底禁止写超分平台滤镜词，避免白底图起灰雾。
+"""

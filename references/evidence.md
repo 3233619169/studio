@@ -48,7 +48,7 @@
 > 内容安全同样零字：`safety` / `moderation` / `nsfw` / `copyright` / `celebrity` / `public figure` / `likeness` / `watermark` / `gore` 在两份指南里 0 命中。
 > `background` 合计 7 处：5 处是 "background music"（base-en §2.2 与 §4.7、ref-en §1 表行 / §2.4 / §6），2 处指画面环境本身（ref-en §2.1 把 "Scenes, backgrounds, or environments" 列为 `<Subject N>` 可用内容，§4.2 说目标视频新增的动作/背景/情节不算失真）。`white` 只在 ref-en §7 完整示例出现 4 次，全是那只白萨摩耶。
 
-2026-10-25 按本地副本重跑确认，出处/提交号/sha256 见 `references/official/README.md`；`check_consistency.py` 的「官方副本 ↔ 逐字校验」门每次都会重算哈希并重搜这些词，所以这条结论不会再靠记忆存活。
+2026-10-25 按本地副本重跑确认，出处/提交号/sha256 见 `references/official/README.md`；交付前重算一次哈希即可，这条结论不能再靠记忆存活。
 
 即：**官方对参考图的画布、背景、构图、分辨率、图片来源零规定，也没有 negative prompt 机制。** 任何声称"官方要求白底/单构图"的说法都是错的。
 但**别读成「H3 不设内容门槛」**：官方 README 有 **Safety Guardrails** 一节，明文「用户提交的文本、图片、视频以及增强后的提示词都会过自动审核，疑似违法/色情/侵犯第三方权利的内容可能被拦截」，且官方承认有误报误放。指南零字 ≠ 产品零审，`platform-safety.md` 那套转译服务于 H3 侧与下游平台两道关。
@@ -202,7 +202,7 @@
 |---|---|---|
 | **Save the Cat 15 节拍** | **惯例层（成熟行业方法论）** | Blake Snyder, *Save the Cat!* 2005；小说版 Jessica Brody 2018 改用百分比定位：Catalyst ≈10%、Midpoint ≈50%、All Is Lost ≈75%。官方立场明确「节拍是诊断工具不是填空模板」。支撑 emotion-beat 全剧节拍与 episode-architecture 的结构诊断用法 |
 | **短剧行业量化指标**（前 3 秒划走率最高、前 5 秒无强钩子完播率显著下滑——漫森短剧总编讲座转述；爽点间隔 30-50 秒、每分钟转折 2.0-3.0 次、动作密度 ≥2 次/分钟——ArcLight 2025 微短剧报告，自述为参考框架；台词需可切片传播：句短、情绪极端） | **行业转述——只可用于方向性判断，禁止当精确阈值写进机检口径** | 未溯源一手数据。支撑黄金 3 秒、爆点间隔 9 集、钩子四类型等规则的合理性 |
-| **Agent skill 编写规范**（reference 按需加载、超 300 行加目录、SKILL.md 中写明阅读时机、解释为什么、祈使句、保持通用） | **官方指南** | Anthropic skill-creator（github.com/anthropics/skills）。支撑本 skill references 的结构约定 |
+| **Agent skill 编写规范**（reference 按需加载、超 300 行加目录、docs/production-rules.md 中写明阅读时机、解释为什么、祈使句、保持通用） | **官方指南** | Anthropic skill-creator（github.com/anthropics/skills）。支撑本 skill references 的结构约定 |
 | **换装/亲缘/群体角色管理**（同一人物多套造型：第一套为基准、后续套以垫图/同 seed 派生（同行原话；本项目移植时只保留垫图那条——出图接口没有 seed 参数）、脸型五官逐字复用仅换服装、服装 8 字段含**鞋袜必填**、每套独立图号；亲缘 T1→T2 梯队推导 + 家族服装共享点缀色「色彩呼应」） | **惯例层（开源套件，有实测修正记录）** | 适配移植进 asset-prompts「换装」节与亲缘「色彩呼应」。另佐证：火山引擎开发者社区（角色 DNA 文字档案 + 单一变量原则——换装时只改服装描述、其余锚点不动） |
 | **改编保真不是逐字照搬**（fidelity 只是评价改编的标准之一；媒介转换必然改变部分内容） | **学术（专著）** | Linda Hutcheon, *A Theory of Adaptation*（2006，2012 二版）。支撑 `fidelity.md` 的 A0–A4 分级、五把锁与「可压缩、不可新增信息」的边界；不支撑任何具体百分比 |
 | **场景价值翻转**（每场把某个价值从正极推到负极或反之；没有翻转的场是说明性场） | **惯例层（编剧方法论）** | Robert McKee, *Story*（1997）场景/节拍/价值 charge 章节。支撑 `scene-direction.md` 的 `value_start → value_end` 与 `static: true` 例外；H3 官方无此字段，属本项目内部证据表 |

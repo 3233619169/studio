@@ -21,7 +21,7 @@ import type { StyleCard } from "@/types"
  * 2) 真实渲染（`renderToString`）：`StyleCardGrid` 与 `variant="list"` 仍可用
  *    （R5.1：组件本体不得被删）；
  * 3) 源码结构：画风入口挂在 ChapterTablePanel 的资产库面板（`C-CARD-HEADER-STYLE-BUTTON@1`
- *    经资产弹窗页头再演进为章节视图画风行）、拆分集不设画风门禁（`C-SPLIT-GATE@1`）、
+ *    经资产弹窗页头再演进为章节视图画风行）、章节规划不设画风门禁（`C-SPLIT-GATE@1`）、
  *    `C-STOP-ENTRY@1` / `C-STYLE-BLOCK-REMOVAL@1` / `C-STYLE-DIALOG-LOCK-TEXT@1`。
  *
  * 能力边界：node 无法挂载 Radix Dialog / 触发事件，故「点按钮 → 弹窗打开 → 选卡回显」
@@ -31,7 +31,7 @@ import type { StyleCard } from "@/types"
 const PAGE_SOURCE = readFileSync(
   path.resolve(import.meta.dirname, "../components/onboarding/NovelFlowPage.tsx"),
   "utf8",
-)
+).replace(/\r\n/g, "\n")
 
 /** 章节视图面板：画风入口与沉浸页停止入口的宿主（C-CARD-HEADER-STYLE-BUTTON@1 / C-STOP-ENTRY@1） */
 const PANEL_SOURCE = readFileSync(
@@ -40,7 +40,7 @@ const PANEL_SOURCE = readFileSync(
     "../components/onboarding/novel/ChapterTablePanel.tsx",
   ),
   "utf8",
-)
+).replace(/\r\n/g, "\n")
 
 const DIALOG_SOURCE = readFileSync(
   path.resolve(
@@ -111,13 +111,13 @@ describe("stylePickerLabel：标题行按钮的标签逐级回退（C-STYLE-PICK
   })
 })
 
-describe("拆分集不设画风门禁（写剧本不拦画风的同口径）", () => {
+describe("章节规划不设画风门禁（写剧本不拦画风的同口径）", () => {
   test("splitButtonDisabled 已随门禁移除：模块不再导出禁用口径", async () => {
     const stylePicker = await import("@/lib/stylePicker")
     expect("splitButtonDisabled" in stylePicker).toBe(false)
   })
 
-  test("页面不再按画风禁用拆分集：门禁锚点零残留", () => {
+  test("页面不再按画风禁用章节规划：门禁锚点零残留", () => {
     expect(PAGE_SOURCE).not.toContain("splitButtonDisabled")
     expect(PAGE_SOURCE).not.toContain("disabled={splitDisabled}")
     // 写剧本的「先选一张画风卡」硬拦也一并移除
@@ -156,10 +156,10 @@ describe("StyleCardGrid 与 list 形态仍可用（R5.1）", () => {
 describe("页面源码结构：画风入口挂在章节视图的资产库面板（C-CARD-HEADER-STYLE-BUTTON@1 演进）", () => {
   /** ChapterTablePanel 的 props 块：起点是标签，终点是任务卡三元链的下一分支 */
   const panelStart = PAGE_SOURCE.indexOf("<ChapterTablePanel")
-  const panelEnd = PAGE_SOURCE.indexOf(
-    ") : displayedEpisodes.length > 0 ? (",
-    panelStart,
-  )
+  // 面板块终点：ChapterTablePanel 的收尾 prop
+  // （旧的「章节列表 SectionCard」三元分支已下线，不能再做锚点）
+  const panelEndAnchor = "onStopBackgroundStoryboard={stopBackgroundStoryboard}"
+  const panelEnd = PAGE_SOURCE.indexOf(panelEndAnchor, panelStart) + panelEndAnchor.length
   const panelBlock =
     panelStart >= 0 && panelEnd > panelStart
       ? PAGE_SOURCE.slice(panelStart, panelEnd)
@@ -187,79 +187,51 @@ describe("页面源码结构：画风入口挂在章节视图的资产库面板�
     expect(PAGE_SOURCE).toContain("open={styleDialogOpen}")
   })
 
-  test("剧本管理卡标题行不再挂画风按钮（画风选择只服务资产提示词起的链路）", () => {
-    // 旧标题行按钮的悬停说明必须从页面消失（按钮本体在 StylePickerRow 里）
+  test("重复剧本管理头栏已移除，画风入口不再占用全书操作条", () => {
     expect(PAGE_SOURCE).not.toContain("选择画风卡")
-    const titleActionIndex = PAGE_SOURCE.indexOf("titleAction={")
-    expect(titleActionIndex).toBeGreaterThan(-1)
-    // 标题行动作区里不再有画风按钮
-    const descriptionIndex = PAGE_SOURCE.indexOf("description={", titleActionIndex)
-    const titleActionBlock = PAGE_SOURCE.slice(titleActionIndex, descriptionIndex)
-    expect(titleActionBlock).not.toContain("stylePickerButtonLabel")
+    expect(PAGE_SOURCE).not.toContain("FlowWorkspaceFrame")
+    expect(PAGE_SOURCE).not.toContain('title="剧本管理"')
   })
 
-  test("画风卡行组件承担按钮本体（悬停说明在组件里，走 TooltipHint）", () => {
-    const rowSource = readFileSync(
-      path.resolve(
-        import.meta.dirname,
-        "../components/onboarding/novel/StylePickerRow.tsx",
-      ),
-      "utf8",
-    )
-    expect(rowSource).toContain("TooltipHint")
-    expect(rowSource).toContain('hint="选择画风卡"')
-    expect(rowSource).toContain("onOpenPicker")
-    // 提取资产与资产管理两个弹窗仍复用同一行组件
-    for (const dialogFile of ["AssetExtractDialog.tsx", "AssetManageDialog.tsx"]) {
-      const dialogSource = readFileSync(
-        path.resolve(
-          import.meta.dirname,
-          `../components/onboarding/novel/${dialogFile}`,
-        ),
-        "utf8",
-      )
-      expect(dialogSource).toContain("StylePickerRow")
-    }
-  })
 })
 
-describe("页面源码结构：拆分集门槛与重入保护（C-SPLIT-GATE@1）", () => {
-  test("拆分集不设画风禁用口径（门禁已整体移除）", () => {
+describe("页面源码结构：章节规划门槛与重入保护（C-SPLIT-GATE@1）", () => {
+  test("章节规划不设画风禁用口径（门禁已整体移除）", () => {
     expect(PAGE_SOURCE).not.toContain("splitButtonDisabled")
     expect(PAGE_SOURCE).not.toContain("disabled={splitDisabled}")
   })
 
-  test("点击走 startSplit 守卫（运行中不另起一轮整链），且只有一处绑定", () => {
-    expect(PAGE_SOURCE).toContain("const startSplit = () => {")
-    expect(PAGE_SOURCE.split("onClick={startSplit}")).toHaveLength(2)
+  test("点击走 startPlan 守卫（运行中不另起一轮整链），且只有一处绑定", () => {
+    expect(PAGE_SOURCE).toContain("const startPlan = () => {")
+    expect(PAGE_SOURCE.split("onPlan={startPlan}")).toHaveLength(2)
   })
 
-  test("startSplit 仍只开一次 start 门，被拦时走提示（不静默 return）", () => {
-    // 复用说明：上面用例已锁 `const startSplit = () => {` 与 `onClick={startSplit}`
+  test("startPlan 仍只开一次 start 门，被拦时走提示（不静默 return）", () => {
+    // 复用说明：上面用例已锁 `const startPlan = () => {` 与 `onClick={startPlan}`
     // 的唯一性；scriptTaskCard.test.tsx 的 C-SPLIT-GATE@2 用例已锁「无裸 return」。
     // 这里只补本契约文件缺的一面：start 门的唯一性 + 拦截分支的先后顺序。
-    // 入口收敛后 openSplitGate 不再带参数：全文件只有 startSplit 这一处调用。
-    expect(PAGE_SOURCE.split("openSplitGate()")).toHaveLength(2)
+    // 入口收敛后 openPlanGate 不再带参数：全文件只有 startPlan 这一处调用。
+    expect(PAGE_SOURCE.split("openPlanGate()")).toHaveLength(2)
 
-    const startSplitIndex = PAGE_SOURCE.indexOf("const startSplit = () => {")
-    const startSplitEnd = PAGE_SOURCE.indexOf("\n  }\n", startSplitIndex)
-    expect(startSplitIndex).toBeGreaterThan(-1)
-    expect(startSplitEnd).toBeGreaterThan(startSplitIndex)
-    const startSplitBody = PAGE_SOURCE.slice(startSplitIndex, startSplitEnd)
+    const startPlanIndex = PAGE_SOURCE.indexOf("const startPlan = () => {")
+    const startPlanEnd = PAGE_SOURCE.indexOf("\n  }\n", startPlanIndex)
+    expect(startPlanIndex).toBeGreaterThan(-1)
+    expect(startPlanEnd).toBeGreaterThan(startPlanIndex)
+    const startPlanBody = PAGE_SOURCE.slice(startPlanIndex, startPlanEnd)
 
-    // 被整链拦住 → 先给可见提示，再 return；提示排在开拆集门之前
-    expect(startSplitBody).toContain("setNotice(splitBusyNoticeOf(flow.step))")
-    const noticeAt = startSplitBody.indexOf(
-      "setNotice(splitBusyNoticeOf(flow.step))",
+    // 被整链拦住 → 先给可见提示，再 return；提示排在开章节规划门之前
+    expect(startPlanBody).toContain("setNotice(planBusyNoticeOf(flow.step))")
+    const noticeAt = startPlanBody.indexOf(
+      "setNotice(planBusyNoticeOf(flow.step))",
     )
-    const gateAt = startSplitBody.indexOf("openSplitGate()")
+    const gateAt = startPlanBody.indexOf("openPlanGate()")
     expect(noticeAt).toBeGreaterThan(-1)
     expect(gateAt).toBeGreaterThan(noticeAt)
 
-    // 「拆集方式入口只走 start 门」的加固（不是简单把计数从 2 改成 1）：
-    // 唯一的 start 门调用确实落在 startSplit 体内；「重新做」走自己的弹窗，
-    // 不得绕过 startSplit 复用 start 门（旧 openSplitGate("replan") 必须为零）。
-    expect(startSplitBody).toContain("openSplitGate()")
+    // 「章节规划方式入口只走 start 门」的加固（不是简单把计数从 2 改成 1）：
+    // 唯一的 start 门调用确实落在 startPlan 体内；「重新做」走自己的弹窗，
+    // 不得绕过 startPlan 复用 start 门（旧 openPlanGate("replan") 必须为零）。
+    expect(startPlanBody).toContain("openPlanGate()")
     const openReplanIndex = PAGE_SOURCE.indexOf(
       "const openReplan = React.useCallback(",
     )
@@ -268,8 +240,8 @@ describe("页面源码结构：拆分集门槛与重入保护（C-SPLIT-GATE@1�
     expect(openReplanEnd).toBeGreaterThan(openReplanIndex)
     const openReplanBlock = PAGE_SOURCE.slice(openReplanIndex, openReplanEnd)
     expect(openReplanBlock).toContain("setReplanOpen(true)")
-    expect(openReplanBlock).not.toContain("openSplitGate")
-    expect((PAGE_SOURCE.match(/openSplitGate\("replan"\)/g) ?? []).length).toBe(0)
+    expect(openReplanBlock).not.toContain("openPlanGate")
+    expect((PAGE_SOURCE.match(/openPlanGate\("replan"\)/g) ?? []).length).toBe(0)
   })
 })
 
@@ -287,28 +259,17 @@ describe("页面源码结构：运行期停止入口（C-STOP-ENTRY@1 / R3）", 
     expect(PANEL_SOURCE).toContain("onStop?.()")
   })
 
-  test("取消态与停止文案：isCancelling 传入章节视图，资产提取停止按钮保留禁用判定与两种文案（R3.2）", () => {
-    // 取消态经 isCancelling 传入章节视图：沉浸页停止按钮据此切「正在停…」并禁点
+  test("取消态与统一停止入口：章节视图保留禁用判定与停止文案", () => {
     const panelStart = PAGE_SOURCE.indexOf("<ChapterTablePanel")
     const panelEnd = PAGE_SOURCE.indexOf(
-      ") : displayedEpisodes.length > 0 ? (",
+      ") : displayedChapters.length > 0 ? (",
       panelStart,
     )
     const panelBlock = PAGE_SOURCE.slice(panelStart, panelEnd)
     expect(panelBlock).toMatch(/isCancelling=\{llm\.status ===/)
-
-    // 资产提取的停止按钮仍保留禁用判定与「正在停…」/「停止提取」两种文案
-    const extractStopAt = PAGE_SOURCE.indexOf(
-      'llm.status === ("cancel" + "ling") ? "正在停…" : "停止提取"',
-    )
-    expect(extractStopAt).toBeGreaterThan(-1)
-    const stopWindow = PAGE_SOURCE.slice(
-      Math.max(0, extractStopAt - 400),
-      extractStopAt + 200,
-    )
-    expect(stopWindow).toMatch(/disabled=\{llm\.status ===/)
-    expect(stopWindow).toContain("正在停…")
-    expect(stopWindow).toContain("停止提取")
+    expect(panelBlock).toContain("onStop={() => void stopSingleChapter()}")
+    expect(PANEL_SOURCE).toContain('isCancelling ? "正在停止…" : "停止生成"')
+    expect(PANEL_SOURCE).toMatch(/disabled=\{isCancelling/)
   })
 })
 
@@ -350,7 +311,7 @@ describe("弹窗源码结构：未锁形态不渲染锁定文案（C-STYLE-DIALO
 
     // 有锁时的说明句与改造前逐字一致（R4.2）
     expect(DIALOG_SOURCE).toContain(
-      "当前锁定「${lockedLabel}」。换卡要先确认，之后的每一集都会按新画风走，已写好的集不受影响。",
+      "当前锁定「${lockedLabel}」。换卡要先确认，之后的每一章都会按新画风走，已写好的章不受影响。",
     )
   })
 })

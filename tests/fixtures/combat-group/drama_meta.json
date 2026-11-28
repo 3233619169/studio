@@ -1,8 +1,0 @@
-{
-  "name": "群战样例",
-  "style": "K01_3D_CG",
-  "seam_strategy": "末帧回流",
-  "video_model": "seedance25",
-  "description": "故事板群战端到端夹具：打戏集 + 段 1（3 人）/ 段 2（4 人）同框 + 出口帧→下段入口帧",
-  "created_at": 1762387200
-}

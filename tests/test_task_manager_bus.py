@@ -3,14 +3,14 @@ import asyncio
 import pytest
 from server.core.task_manager import task_manager
 from server.routers.tasks import get_tasks_list_legacy
-from server.core.db import create_job, get_job, set_job_running
+from server.core.db import create_job, get_job, list_job_events, set_job_running
 
 @pytest.mark.anyio
 async def test_track_context_normal_flow():
     proj = "test_track_proj"
     async with task_manager.track_context(
         job_type="storyboard_segment",
-        title="第 1 集第 2 段分镜重出",
+        title="第 1 章第 2 段分镜重出",
         detail="测试剧目 | 模型: test-model",
         project=proj,
         ep=1,
@@ -31,6 +31,8 @@ async def test_track_context_normal_flow():
     assert t["kind_label"] == "大模型"
     assert t["meta"]["segment_id"] == 2
     assert t["meta"]["stage"] == "storyboard"
+    events = list_job_events(ctx.job_id)
+    assert any(e["event_type"] == "stage" for e in events)
 
 @pytest.mark.anyio
 async def test_task_context_heartbeat_throttles(monkeypatch):
@@ -111,6 +113,30 @@ async def test_track_context_exception_flow():
     assert job is not None
     assert job["status"] == "failed"
     assert "大模型生成异常" in (job["error"] or "")
+
+@pytest.mark.anyio
+async def test_track_context_client_disconnect_leaves_terminal_state():
+    """SSE 被客户端断开时，台账必须落 cancelled，不能永远显示进行中。"""
+    proj = "test_disconnect_proj"
+
+    async def stream():
+        async with task_manager.track_context(
+            job_type="asset_extract",
+            title="断开测试任务",
+            project=proj,
+            kind="llm",
+        ) as ctx:
+            yield ctx.job_id
+            await asyncio.sleep(5.0)
+
+    agen = stream()
+    job_id = await anext(agen)
+    await agen.aclose()
+
+    job = get_job(job_id)
+    assert job is not None
+    assert job["status"] == "cancelled"
+
 
 @pytest.mark.anyio
 async def test_track_context_cancellation_flow():

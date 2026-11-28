@@ -44,6 +44,18 @@ class Job(Base):
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
+    # Durable-submit metadata (additive, backward compatible).
+    # - client_request_id: browser-generated UUID used for submit idempotency and
+    #   precise cancellation (``POST /api/llm/cancel`` before the job exists).
+    # - active_dedupe_key: mutual-exclusion key so two tabs / double clicks on the
+    #   same project+stage reuse one running job instead of paying twice.
+    # - max_attempts: paid AI jobs pass 1, so an expired lease is never re-run.
+    # - kind: worker scheduling pool (llm / image / video / default).
+    client_request_id: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    active_dedupe_key: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    kind: Mapped[str] = mapped_column(String, nullable=False, default="default")
+
     events: Mapped[list["JobEvent"]] = relationship(
         back_populates="job",
         cascade="all, delete-orphan",
@@ -56,6 +68,7 @@ class Job(Base):
         Index("idx_jobs_ep", "project", "ep"),
         Index("idx_jobs_created_at", "created_at"),
         Index("idx_jobs_lease", "status", "lease_expires_at"),
+        Index("idx_jobs_kind_status", "kind", "status"),
     )
 
 
@@ -74,3 +87,38 @@ class JobEvent(Base):
     job: Mapped[Job] = relationship(back_populates="events")
 
     __table_args__ = (Index("idx_job_events_job_id", "job_id", "id"),)
+
+
+class PendingCancel(Base):
+    """Cancellation that arrived before the job row existed (cancel-before-register).
+
+    A stop click can race the submit POST: the browser sends ``/api/llm/cancel``
+    with a ``client_request_id`` while the job is still being validated.  Instead
+    of pretending the cancel succeeded, we park the intent here and consume it
+    when the matching job is inserted.
+    """
+
+    __tablename__ = "pending_cancels"
+
+    request_id: Mapped[str] = mapped_column(String, primary_key=True)
+    reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[float] = mapped_column(Float, nullable=False)
+    expires_at: Mapped[float] = mapped_column(Float, nullable=False, index=True)
+
+
+class WorkerHeartbeat(Base):
+    """Liveness row for an out-of-process worker.
+
+    The API cannot answer "is a worker actually consuming the queue?" otherwise,
+    which is exactly the silent-dead-queue failure mode users hit when the
+    ``start_worker`` process was never started.
+    """
+
+    __tablename__ = "worker_heartbeats"
+
+    worker_id: Mapped[str] = mapped_column(String, primary_key=True)
+    pid: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    hostname: Mapped[str] = mapped_column(String, nullable=False, default="")
+    concurrency: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    active_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_seen_at: Mapped[float] = mapped_column(Float, nullable=False, index=True)

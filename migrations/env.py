@@ -6,16 +6,17 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import create_engine, pool
 
-from server.core.db import get_default_db_path
 from server.db.models import Base
 from server.db.session import sqlite_url
+from server.settings import get_settings
 
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# The database lives inside the active workspace, not next to alembic.ini.
-DATABASE_URL = os.environ.get("STUDIO_DB_URL") or sqlite_url(get_default_db_path())
+# ``STUDIO_DB_URL`` is the explicit override used by tests. Otherwise honor the
+# same ``STUDIO_DATABASE_URL`` setting the application uses (sync engine here).
+DATABASE_URL = os.environ.get("STUDIO_DB_URL") or sqlite_url(str(get_settings().db_path))
 
 target_metadata = Base.metadata
 

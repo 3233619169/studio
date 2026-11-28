@@ -1,0 +1,5 @@
+dbs:
+  - path: /app/.studio/studio.db
+    replicas:
+      - type: file
+        path: /backup/studio

@@ -1,13 +1,12 @@
 # 提示词最佳实践 · 内容门 C1-C16 的说明书
 
 > 这份文档是**内容门判据的唯一说明书**，不是可选的阅读材料：
-> `scripts/quality_score.py` 的阈值常量、`scripts/shot_contract.py` 的级别纪律、
-> `scripts/judge_prompt.py` 的盲测流程都以本文件为准。
-> `scripts/check_consistency.py` 会逐条核对本文件 §4.3 / §5 的表格与代码常量，
-> 文档少一条、阈值写错一个数字，都会判 FAIL——**文档与代码必须同源**。
+> `studio_core/quality_score.py` 的阈值常量、`studio_core/shot_contract.py` 的级别纪律
+> 都以本文件为准。旧的盲测台与一致性脚本已随 `scripts/` 退役，判据仍由
+> `scripts/studio_rules_lint.py` 与全量测试守护——**文档与代码必须同源**。
 >
 > 本文档只回答两件事：**这一条为什么存在**、**怎么写才能过**。
-> 具体到某集某镜的报错定位，跑 `python scripts/quality_score.py --project <项目> --episode <集号>`。
+> 具体到某集某镜的报错定位，在分镜工作台或交付页查看对应门的诊断卡。
 
 ---
 
@@ -52,9 +51,9 @@
 原则：**能由契约确定性派生的，绝不手写**。手写层越薄，C1/C4/C6/C8/C12/C13/C15/C16 越不可能红。
 
 **H3 编译稿的协议语言固定，不随出片模型变**：正文使用 H3/ComfyUI 英文协议。
-`video_model`（Seedance 2.5 / 2.0 / H3，真源 `scripts/video_model.py`）决定段长、镜数与
+`video_model`（Seedance 2.5 / 2.0 / H3，真源 `studio_core/video_model.py`）决定段长、镜数与
 排段教学，不改变 H3 编译稿的语言与协议；切换后若锁里记过旧模型，产物按新口径判
-`stale`（`scripts/drama_core.lock_status`）。Seedance 2.0 交付时另生成确定性协议适配稿，
+`stale`（`studio_core/source_manifest.py` 的源哈希 + `check_delivery.check_compile_lock`）。Seedance 2.0 交付时另生成确定性协议适配稿，
 镜头内容保留 H3 原文语言，不翻译、不改写；映射规则见 `docs/seedance-protocol.md`。
 
 ---
@@ -86,7 +85,7 @@
 
 ## 4. 阈值
 
-### 4.1 剧本级（真源 `scripts/check_script.py`）
+### 4.1 剧本级（真源 `studio_core/check_script.py`）
 
 | 项 | 值 | 说明 |
 |---|---|---|
@@ -97,7 +96,7 @@
 | 台词时长占比（文戏） | 30%-75% | 打戏集下限 18% |
 | 单镜台词语速上限 | 5.6 字/秒 | 容差 0.5 秒（见 4.3） |
 
-### 4.2 镜头级（真源 `scripts/shot_contract.py` / `scripts/check_h3.py`）
+### 4.2 镜头级（真源 `studio_core/shot_contract.py` / `studio_core/check_h3.py`）
 
 | 项 | 值 |
 |---|---|
@@ -106,7 +105,7 @@
 | 切镜动词 | 只许白名单动词（见 `gate_criteria.py --json`） |
 | 素材上限 | 图 / 视频 / 音频 / 总数按官方口径（`check_h3.py` 顶部常量） |
 
-### 4.3 内容门判据参数（真源 `scripts/quality_score.py`）
+### 4.3 内容门判据参数（真源 `studio_core/quality_score.py`）
 
 > `check_consistency.py` 逐行核对下表与代码赋值，**名字和数字都必须一致**。
 > 改代码不改这里 = FAIL；改这里不改代码 = FAIL。
@@ -178,7 +177,7 @@
 | 是否阻断 | FAIL 阻断 | **永不阻断**，只出报告 |
 | 防作弊 | — | 盲包（X/Y）+ 强制行号引用 |
 
-### 6.2 盲测台（`scripts/judge_prompt.py`）
+### 6.2 盲测台（工具已退役，判据保留）
 
 四个维度（`DIMS`）：
 
@@ -197,22 +196,16 @@
 - **门槛**：胜率 ≥ 0.70 才算新方案更好，否则不改（`WIN_RATE`）；
 - **低分**：低于 4 分必须给一句可直接替换的英文 diff（`SCORE_MIN`）。
 
-两步用法（本机无网络，不自动调模型）：
-
-```bash
-python scripts/judge_prompt.py packet --a 旧prompts/ --b prompts/ --out judge/ --seed 7
-python scripts/judge_prompt.py score  --packets judge/ --scores judge/scores.json
-python scripts/judge_prompt.py --self-test
-```
+旧 `scripts/judge_prompt.py` 已随 `scripts/` 收口删除；需要盲测时按上述盲包 / 行号引用 / 胜率门槛规则离线执行，不再提供仓库内命令。
 
 ---
 
 ## 7. 维护契约
 
 1. **加一条判据**：先在本文件 §5 加行，再在 `quality_score.py` 的 `CODES` 加键、
-   写 `_issue("C17", …)`，最后跑 `python scripts/check_consistency.py`；
+   写 `_issue("C17", …)`，最后跑 `python scripts/studio_rules_lint.py`；
 2. **调一个阈值**：§4.3 与 `quality_score.py` 同时改，数字必须一致；
 3. **台词语速**：只在 `check_script.CHARS_PER_SECOND_MAX` / `DIALOGUE_TOLERANCE_SEC` 改，
    `preflight`、剧本机检、C7 都引用它，不要在别处写第二份字面量；
-4. **本文件缺失或与代码不同源**：`check_consistency.py` 判 FAIL，
-   `package_skill.py` 也会拒绝打包（这份文档必须随包发布）。
+4. **本文件缺失或与代码不同源**：`scripts/studio_rules_lint.py` 与全量测试会判 FAIL，
+   这份文档必须随仓库一起维护。

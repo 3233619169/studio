@@ -1,7 +1,7 @@
 import * as React from "react"
 import { AlertTriangle, CheckCircle2, FileText, Upload, XCircle } from "lucide-react"
 
-import { api } from "@/api/client"
+import { api } from "@/api/actions"
 import { describeRequestError } from "@/api/http"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -31,7 +31,7 @@ export interface ImportNovelPanelProps {
   dramaName: string
   /** 剧目目录（后端 project 参数） */
   project: string
-  /** 剧目已有原文 / 分集 / 剧本任一内容：选「替换」时必须二次确认 */
+  /** 剧目已有原文 / 章节计划 / 剧本任一内容：选「替换」时必须二次确认 */
   hasExistingContent: boolean
   /** 全部结束后回调：imported > 0 时调用，页面据此刷新章节数 */
   onImported: (summary: ImportSummary) => void
@@ -54,11 +54,11 @@ interface RowState {
 const MODE_COPY: Record<ImportMode, { label: string; hint: string }> = {
   append: {
     label: "追加（推荐）",
-    hint: "把新章节接在原文最后。已经拆好的集和写好的剧本都不会动。",
+    hint: "把新章节接在原文最后。已经生成好的章节计划和写好的剧本都不会动。",
   },
   replace: {
     label: "替换",
-    hint: "只保留这次选的文件。原来的章节、分集和写好的剧本都会失效。",
+    hint: "只保留这次选的文件。原来的章节计划、章节和写好的剧本都会失效。",
   },
 }
 
@@ -332,7 +332,7 @@ export function ImportNovelPanel({
           <AlertTriangle />
           <AlertTitle>替换会把已有内容换掉</AlertTitle>
           <AlertDescription className="text-ui-label">
-            这个剧目已经有内容了。选「替换」后，原来的章节、分集和写好的剧本都会失效。
+            这个剧目已经有内容了。选「替换」后，原来的章节计划、章节和写好的剧本都会失效。
             <span className="mt-2 flex flex-nowrap gap-2">
               <Button size="sm" variant="outline" onClick={handleConfirmReplace}>
                 确定替换

@@ -46,29 +46,48 @@ export function StageEmpty({
   className,
 }: StageEmptyProps) {
   return (
-    <Empty className={cn("min-h-0 flex-1", className)}>
+    <Empty
+      className={cn(
+        "flex min-h-0 flex-1 flex-col items-center justify-center p-8 text-center",
+        className,
+      )}
+    >
       {Icon ? (
-        <EmptyMedia variant="icon">
-          <Icon aria-hidden="true" />
+        <EmptyMedia
+          variant="icon"
+          className="mb-4 flex size-14 items-center justify-center rounded-2xl border border-border-strong bg-card text-foreground shadow-sm"
+        >
+          <Icon aria-hidden="true" className="size-6" />
         </EmptyMedia>
       ) : null}
 
       <EmptyHeader>
-        <EmptyTitle className="text-ui-body font-semibold">{title}</EmptyTitle>
-        <EmptyDescription className="max-w-md text-ui-body leading-relaxed">
+        <EmptyTitle className="text-ui-display font-semibold tracking-tight text-foreground">
+          {title}
+        </EmptyTitle>
+        <EmptyDescription className="mt-2 max-w-md text-ui-body leading-relaxed text-muted-foreground">
           {description}
         </EmptyDescription>
       </EmptyHeader>
 
       <EmptyContent>
-        <Button onClick={action.onClick} disabled={action.disabled}>
+        <Button
+          onClick={action.onClick}
+          disabled={action.disabled}
+          className="h-10 rounded-lg bg-cta px-5 text-ui-body font-semibold text-cta-foreground hover:bg-cta-hover shadow-sm"
+        >
           {action.label}
         </Button>
         {action.disabled && action.disabledReason ? (
           <p className="text-ui-label text-muted-foreground">{action.disabledReason}</p>
         ) : null}
         {secondary ? (
-          <Button variant="ghost" size="sm" onClick={secondary.onClick}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={secondary.onClick}
+            className="h-9 border-border-strong bg-secondary text-foreground"
+          >
             {secondary.label}
           </Button>
         ) : null}

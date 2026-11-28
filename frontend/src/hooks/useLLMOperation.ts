@@ -1,7 +1,8 @@
 import * as React from "react"
-import { api, type LLMRequestOptions } from "@/api/client"
+import type { LLMRequestOptions } from "@/api/streaming"
 import { isAbortError } from "@/api/http"
 import { LLMRequestCancelledError, type IdleAbandonPhase } from "@/api/llmCancellation"
+import { studioApi, studioData } from "@/api/studioClient"
 
 export type LLMOperationStatus = "idle" | "running" | "cancelling" | "cancelled" | "unconfirmed"
 
@@ -12,6 +13,12 @@ type ActiveOperation = {
   cancelRequested: boolean
   cancelConfirmed: boolean
   cancelUnconfirmed: boolean
+  /**
+   * durable 提交回传的真实 job_id（去重复用附着到旧任务时就是旧任务的 id）。
+   * 「停止」优先直调 /api/tasks/{job_id}/cancel——/llm/cancel 按 request_id 反查，
+   * 对 reused 附着的任务找不到原始请求，取消会落空。
+   */
+  jobId: string
   /** 空闲超时放弃等待时，服务端取消通知走到了哪一步（只影响文案，不改变已放弃的事实） */
   idleAbandon: IdleAbandonPhase
   /** 本次请求的起点（毫秒时间戳）：用于判定这把锁是不是已经卡死失效 */
@@ -133,6 +140,7 @@ export function useLLMOperation(
       cancelRequested: false,
       cancelConfirmed: false,
       cancelUnconfirmed: false,
+      jobId: "",
       idleAbandon: "none",
       startedAt: Date.now(),
     }
@@ -148,6 +156,10 @@ export function useLLMOperation(
         onIdleAbandon: (phase) => {
           operation.idleAbandon = phase
           setIdleAbandon(phase)
+        },
+        // durable 提交拿到 job_id（可能是 reused 附着的旧任务）立即记下，取消据此直调台账
+        onJobId: (jobId) => {
+          operation.jobId = jobId
         },
       })
     } catch (error) {
@@ -175,8 +187,42 @@ export function useLLMOperation(
     if (!operation || operation.cancelRequested) return
     operation.cancelRequested = true
     setStatus("cancelling")
+    // 优先按台账 job id 取消：durable 任务（尤其 reused 附着的旧任务）只有
+    // job_id 是稳定入口，/llm/cancel 按 request_id 反查可能找不到原始请求。
+    if (operation.jobId) {
+      try {
+        const res = await studioData<{ status?: string }>(
+          studioApi.POST("/api/tasks/{job_id}/cancel", {
+            params: { path: { job_id: operation.jobId } },
+          }),
+          "取消任务失败",
+        )
+        if (activeRef.current !== operation) return
+        const status = String(res.status || "")
+        // 任务已经到终态：没有可取消的对象，保持运行态让结果自然收尾
+        if (["done", "failed", "cancelled"].includes(status)) {
+          operation.cancelRequested = false
+          setStatus("running")
+          return
+        }
+        operation.cancelConfirmed = true
+        operation.controller.abort()
+        return
+      } catch {
+        // 台账取消没送达：落到 /llm/cancel 兜底（请求内任务仍走这条路）
+      }
+    }
     try {
-      const response = await api.cancelLLMRequest(operation.requestId, operation.project)
+      const response = await studioData<{ status: string }>(
+        studioApi.POST("/api/llm/cancel", {
+          body: {
+            request_id: operation.requestId,
+            project: operation.project,
+            reason: "用户取消大模型请求",
+          },
+        }),
+        "取消大模型请求失败"
+      )
       if (activeRef.current !== operation) return
       if (["completed", "committing", "failed"].includes(response.status)) {
         operation.cancelRequested = false

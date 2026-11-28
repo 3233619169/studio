@@ -88,7 +88,7 @@ def test_api_prompt_test_run(tmp_path):
         json={
             "prompt_id": "script_draft",
             "system_prompt": "测试系统人设",
-            "user_template": "测试集号 {{ep}} 文本 {{source_text}}",
+            "user_template": "测试章号 {{chapter}} 文本 {{source_text}}",
             "variables": {"ep": "1", "source_text": "片段内容"},
             "project_dir": project_dir,
         },
@@ -96,7 +96,7 @@ def test_api_prompt_test_run(tmp_path):
     assert res.status_code == 200
     data = res.json()
     assert data["rendered_system_prompt"] == "测试系统人设"
-    assert data["rendered_user_prompt"] == "测试集号 1 文本 片段内容"
+    assert data["rendered_user_prompt"] == "测试章号 1 文本 片段内容"
     assert "tokens_est" in data
     assert "duration_ms" in data
 
@@ -104,10 +104,14 @@ def test_api_prompt_test_run(tmp_path):
 def test_api_preview_compiled_prompt(tmp_path):
     project_dir = str(tmp_path / "test_drama")
     os.makedirs(project_dir, exist_ok=True)
+    import shutil
+    os.makedirs(os.path.join(project_dir, "prompts"), exist_ok=True)
+    shutil.copy(os.path.join(os.path.dirname(__file__), "..", "projects", "2", "prompts", "ch-001.md"),
+                os.path.join(project_dir, "prompts", "ch-001.md"))
     client = TestClient(create_app())
 
     # 验证 preview-compiled 不会被 /api/prompts/{prompt_id} 劫持导致 HTTP 422
-    for target in ["seedance", "h3"]:
+    for target in ["seedance25", "seedance20", "h3"]:
         for scene in ["combat", "dialogue"]:
             res = client.post(
                 "/api/prompts/preview-compiled",
@@ -131,7 +135,8 @@ def test_api_preview_compiled_prompt(tmp_path):
             assert len(data["final_prompt"]) > 50
             assert "audit_logs" in data
             assert data["stats"]["target_model"] == target
-            assert "sections" in data and len(data["sections"]) == 1
+            assert "sections" in data and len(data["sections"]) >= 2
+            assert "ref_plan" in [s["id"] for s in data["sections"]]
 
     # 测试转剧本真实链路
     res_script = client.post(
@@ -166,6 +171,9 @@ def test_api_preview_compiled_prompt(tmp_path):
     assert data_assets["ok"] is True
     assert data_assets["stage"] == "assets"
     assert len(data_assets["layers"]) == 5
-    assert len(data_assets["sections"]) == 3
-    assert "角色主视觉设定生图提示词" in data_assets["final_prompt"]
+    assert len(data_assets["sections"]) >= 3
+    assert "母图提示词" in data_assets["final_prompt"]
+    assert "{{" not in data_assets["final_prompt"]
+    assert "四视图" not in data_assets["final_prompt"]
+    assert any("asset_only" in s.get("title", "") for s in data_assets["sections"])
 

@@ -113,24 +113,26 @@ def list_projects() -> List[Dict[str, Any]]:
 
         real_p = os.path.realpath(p_path)
         source_txt = os.path.join(real_p, "00-原著全文.txt")
-        plan_json = os.path.join(real_p, "episode_plan.json")
+        plan_json = os.path.join(real_p, "chapter_plan.json")
         has_source = os.path.isfile(source_txt) and os.path.getsize(source_txt) > 0
-        
-        ep_count = 0
+
+        chapter_count = 0
         if os.path.isfile(plan_json):
             try:
                 with open(plan_json, "r", encoding="utf-8") as pf:
                     p_data = json.load(pf)
-                ep_count = len(p_data.get("episodes") or [])
+                chapter_count = len(p_data.get("chapters") or [])
             except Exception:
                 pass
 
         results.append({
+            "id": d,
             "name": d,
             "path": real_p,
             "has_source": has_source,
-            "episodes": ep_count,
-            "is_active": (real_p.lower() == active_dir.lower())
+            "chapters": chapter_count,
+            "chapter_count": chapter_count,
+            "is_active": (real_p.lower() == active_dir.lower()),
         })
 
     return results

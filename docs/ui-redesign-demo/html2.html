@@ -1,0 +1,1860 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>html2 · 指令与词典中心重构演示（Prompt Studio）</title>
+<style>
+/* ==========================================================
+   设计令牌 —— 与 frontend/src/index.css 暗色主题逐值对齐
+   ========================================================== */
+:root{
+  --canvas:#040406;            /* L0 最深凹槽 */
+  --stage-muted:#0b0b0e;       /* L0.5 轨道槽 */
+  --background:#121215;        /* L1 面板壳体 */
+  --sidebar:#121215;
+  --card:#1b1b20;              /* L2 内容卡片 */
+  --card-elevated:#24242b;     /* L3 实体控件 */
+  --secondary:#24242b;
+  --accent:#2e2e37;            /* L4 悬浮高亮 */
+  --primary:#fafafa;
+  --primary-foreground:#09090b;
+  --foreground:#ffffff;
+  --body-ink:#e4e4e7;
+  --muted-foreground:#b0b0ba;
+  --subtle-foreground:#7c7c88;
+  --info:#6366f1;   --info-strong:#a5b4fc;
+  --success:#22c55e;--success-strong:#4ade80;
+  --warning:#f59e0b;--warning-strong:#fbbf24;
+  --destructive:#ef4444;--destructive-strong:#f87171;
+  --border:rgba(255,255,255,.11);
+  --border-strong:rgba(255,255,255,.18);
+  --ring:#fafafa;
+  --cta:#2563eb; --cta-hover:#3b82f6; --cta-foreground:#ffffff;
+  /* 语义透明底（对应 tailwind /10 /15 /40 透明度） */
+  --info-a10:rgba(99,102,241,.10);   --info-a30:rgba(99,102,241,.30);
+  --success-a10:rgba(34,197,94,.10); --success-a15:rgba(34,197,94,.15); --success-a40:rgba(34,197,94,.40); --success-a50:rgba(34,197,94,.50);
+  --warning-a10:rgba(245,158,11,.10);--warning-a15:rgba(245,158,11,.15);--warning-a40:rgba(245,158,11,.40);--warning-a60:rgba(245,158,11,.60);
+  --destructive-a10:rgba(239,68,68,.10);--destructive-a40:rgba(239,68,68,.40);--destructive-a50:rgba(239,68,68,.50);
+  --font-sans:"PingFang SC","Microsoft YaHei",-apple-system,"Segoe UI",system-ui,-apple-system,sans-serif;
+  --font-mono:ui-monospace,"SF Mono","JetBrains Mono","Cascadia Code",Consolas,Menlo,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  background:var(--canvas);color:var(--foreground);
+  font-family:var(--font-sans);font-size:14px;line-height:1.65;
+  min-width:1320px;overflow:hidden;
+  -webkit-font-smoothing:antialiased;
+}
+button{font-family:inherit;cursor:pointer;border:0;background:none;color:inherit}
+input,textarea{font-family:inherit;color:var(--foreground)}
+input::placeholder,textarea::placeholder{color:var(--subtle-foreground)}
+mark{background:none;color:inherit}
+.hidden{display:none!important}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:#2e2e37;border-radius:8px;border:3px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background:#3d3d48;border:3px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ==========================================================
+   六档字号层级（T1–T6）
+   ========================================================== */
+.t-display{font-size:24px;line-height:1.25;font-weight:600;letter-spacing:-.01em;color:var(--foreground)}
+.t-heading{font-size:18px;line-height:1.35;font-weight:600;letter-spacing:-.01em;color:var(--foreground)}
+.t-title{font-size:15px;line-height:1.4;font-weight:600;color:var(--foreground)}
+.t-body{font-size:14px;line-height:1.65;color:var(--body-ink)}
+.t-label{font-size:13px;line-height:1.45;font-weight:500;color:var(--foreground)}
+.t-micro{font-size:12px;line-height:1.35;font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+
+/* ==========================================================
+   宏观骨架：外壳 p-10 / gap-10 / 三栏收敛 max-w 1480
+   ========================================================== */
+.shell{height:100vh;display:flex;flex-direction:column;gap:10px;padding:10px;background:var(--canvas)}
+.workrow{flex:1;min-height:0;display:flex;gap:10px}
+.stage{flex:1;min-width:0;display:flex;justify-content:center}
+.stage-inner{display:flex;gap:10px;width:100%;max-width:1480px;min-height:0}
+.stage.diff .stage-inner{max-width:1792px}
+
+/* —— 外壳顶栏 h-14 (56px) —— */
+.topbar{
+  height:56px;flex:none;border-radius:16px;background:var(--background);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.03),0 1px 2px rgba(0,0,0,.45);
+  display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 16px;
+}
+.brand{display:flex;align-items:center;gap:10px}
+.brand-mark{width:30px;height:30px;border-radius:9px;display:flex;align-items:center;justify-content:center;
+  background:linear-gradient(135deg,#2563eb,#6366f1);color:#fff;flex:none}
+.brand-name{font-size:15px;font-weight:600;color:var(--foreground)}
+.brand-sub{font-size:13px;color:var(--muted-foreground);font-weight:500}
+.vdiv{width:1px;height:16px;background:var(--border);display:inline-block;flex:none}
+.topbar-right{display:flex;align-items:center;gap:10px}
+
+/* —— 左侧工作台导航 w-16 (64px) —— */
+.rail{
+  width:64px;flex:none;border-radius:16px;background:var(--background);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.03),0 1px 2px rgba(0,0,0,.45);
+  display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 0;
+}
+.rail-btn{width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;
+  color:var(--muted-foreground);transition:background .15s,color .15s}
+.rail-btn:hover{background:var(--accent);color:var(--foreground)}
+.rail-btn.on{background:var(--card-elevated);color:var(--foreground);box-shadow:inset 0 0 0 1px var(--border-strong)}
+
+/* —— 三栏面板通用浮岛 —— */
+.panel{
+  background:var(--background);border-radius:16px;overflow:hidden;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.03),0 1px 2px rgba(0,0,0,.45);
+  display:flex;flex-direction:column;min-height:0;
+}
+.panel-topbar{height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;
+  gap:8px;padding:0 12px;border-bottom:1px solid var(--border)}
+
+/* ==========================================================
+   左栏 · 指令与词典库 (252px)
+   ========================================================== */
+.catalog{width:252px;flex:none}
+.catalog-filters{padding:10px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:10px}
+.search-wrap{position:relative}
+.search-wrap .s-icon{position:absolute;left:8px;top:50%;transform:translateY(-50%);color:var(--subtle-foreground);pointer-events:none;display:flex}
+.search-wrap .s-kbd{position:absolute;right:6px;top:50%;transform:translateY(-50%)}
+.search-wrap .s-clear{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:20px;height:20px;border-radius:6px;
+  display:flex;align-items:center;justify-content:center;color:var(--muted-foreground)}
+.search-wrap .s-clear:hover{background:var(--accent);color:var(--foreground)}
+.search-ipt{
+  height:32px;width:100%;border-radius:8px;border:1px solid var(--border-strong);background:var(--secondary);
+  padding:0 26px;font-size:13px;color:var(--foreground);outline:none;
+}
+.search-ipt:focus-visible{border-color:var(--primary);box-shadow:0 0 0 2px rgba(250,250,250,.3)}
+kbd.kbd{font-family:var(--font-mono);font-size:12px;color:var(--subtle-foreground);
+  border:1px solid var(--border);border-radius:4px;padding:0 5px;line-height:18px;display:inline-block}
+/* 分段开关轨道：bg-stage-muted + border-strong + p-1，激活 bg-primary */
+.seg{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;padding:4px;border-radius:12px;
+  border:1px solid var(--border-strong);background:var(--stage-muted)}
+.seg button{height:28px;border-radius:8px;font-size:12px;display:flex;align-items:center;justify-content:center;
+  gap:4px;white-space:nowrap;color:var(--muted-foreground);transition:background .12s,color .12s}
+.seg button:hover{color:var(--foreground)}
+.seg button.on{background:var(--primary);color:var(--primary-foreground);font-weight:600}
+/* 二级业务段标签 */
+.subchips{display:flex;flex-wrap:wrap;gap:4px}
+.fchip{height:24px;padding:0 9px;border-radius:999px;border:1px solid var(--border);font-size:12px;
+  color:var(--muted-foreground);display:inline-flex;align-items:center}
+.fchip:hover{color:var(--foreground)}
+.fchip.on{background:var(--secondary);border-color:var(--border-strong);color:var(--foreground);font-weight:500}
+/* 分组列表 */
+.cat-list{flex:1;min-height:0;overflow-y:auto;padding:2px 8px 12px}
+.ghead{display:flex;align-items:center;justify-content:space-between;padding:14px 10px 6px;
+  font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted-foreground)}
+.ghead .gcount{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-weight:400}
+.shead{padding:8px 10px 2px;font-size:12px;font-weight:500;color:var(--muted-foreground)}
+.crow{position:relative;width:100%;text-align:left;min-height:44px;padding:8px 10px;border-radius:8px;
+  display:block;margin-top:1px;transition:background .12s}
+.crow:hover{background:var(--accent)}
+.crow.on{background:var(--card-elevated);box-shadow:inset 0 0 0 1px var(--border-strong)}
+.crow.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:2px;border-radius:2px;background:var(--primary)}
+.crow-t{display:flex;align-items:center;justify-content:space-between;gap:6px;
+  font-size:13px;font-weight:500;color:var(--foreground);line-height:1.4}
+.crow-s{display:block;margin-top:2px;font-family:var(--font-mono);font-size:12px;line-height:1.35;color:var(--muted-foreground)}
+.dot{width:6px;height:6px;border-radius:999px;flex:none;display:inline-block}
+.dot-warn{background:var(--warning)}
+.dot-info{background:var(--info)}
+
+/* ==========================================================
+   中栏画布（常规 ≤860 / Diff ≤1160，滚动区 bg-canvas）
+   ========================================================== */
+.canvas{flex:1;min-width:0;max-width:860px}
+.canvas.diff{max-width:1160px}
+.canvas-topbar{height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:0 20px;border-bottom:1px solid var(--border)}
+.crumb{display:flex;align-items:center;gap:8px;min-width:0}
+.crumb-cat{font-size:13px;color:var(--muted-foreground);white-space:nowrap}
+.crumb-sep{color:var(--subtle-foreground);font-size:12px}
+.crumb-id{font-family:var(--font-mono);font-size:12px;color:var(--foreground);background:var(--secondary);
+  border:1px solid var(--border);border-radius:6px;padding:2px 6px}
+.actions{display:flex;align-items:center;gap:6px;flex:none}
+.scroll-region{flex:1;min-height:0;overflow-y:auto;background:var(--canvas);padding:24px}
+.cw{width:100%;max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+.canvas.diff .cw{max-width:1120px}
+
+/* —— Document Hero —— */
+.hero{border-bottom:1px solid var(--border);padding-bottom:20px;display:flex;flex-direction:column}
+.hero-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hero-line .mono-id{font-family:var(--font-mono);font-size:12px;color:var(--muted-foreground)}
+.hero h1{margin-top:8px}
+.hero-desc{margin-top:8px;font-size:14px;line-height:1.65;color:var(--body-ink)}
+.hero-desc.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.hero-desc-toggle{margin-top:2px;align-self:flex-start;font-size:13px;color:var(--muted-foreground);
+  padding:2px 0;border-bottom:1px dashed transparent}
+.hero-desc-toggle:hover{color:var(--foreground)}
+.hero-meta{margin-top:12px;display:flex;flex-wrap:wrap;align-items:center;column-gap:20px;row-gap:8px}
+.hero-meta .mi{display:inline-flex;align-items:baseline;gap:6px;font-size:13px}
+.hero-meta .mi i{font-style:normal;color:var(--muted-foreground)}
+.hero-meta .mi b{font-weight:500;color:var(--foreground)}
+.hero-meta .mi b.warn{color:var(--warning-strong)}
+
+/* —— 徽章 / 圆点 —— */
+.badge{display:inline-flex;align-items:center;gap:4px;border-radius:6px;padding:1px 6px;
+  font-size:12px;line-height:1.5;font-weight:500;border:1px solid transparent;white-space:nowrap}
+.badge-muted{background:var(--secondary);border-color:var(--border);color:var(--muted-foreground)}
+.badge-outline{border-color:var(--border);color:var(--muted-foreground)}
+.badge-info{background:var(--info-a10);border-color:var(--info-a30);color:var(--info-strong)}
+.badge-success{background:var(--success-a10);border-color:var(--success-a40);color:var(--success-strong)}
+.badge-warn{background:var(--warning-a10);border-color:var(--warning-a40);color:var(--warning-strong)}
+.badge-danger{background:var(--destructive-a10);border-color:var(--destructive-a40);color:var(--destructive-strong)}
+.badge .dot{width:6px;height:6px}
+
+/* —— 按钮 —— */
+.btn{height:32px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border-radius:8px;
+  font-size:13px;font-weight:500;white-space:nowrap;transition:background .12s,border-color .12s,color .12s}
+.btn svg{flex:none}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn-outline{border:1px solid var(--border);color:var(--muted-foreground);background:transparent}
+.btn-outline:hover:not(:disabled){background:var(--accent);color:var(--foreground)}
+.btn-ghost{color:var(--muted-foreground)}
+.btn-ghost:hover:not(:disabled){background:var(--accent);color:var(--foreground)}
+.btn-active{border:1px solid var(--border-strong);background:var(--card-elevated);color:var(--foreground)}
+.btn-danger-o{border:1px solid var(--destructive-a40);color:var(--destructive-strong)}
+.btn-danger-o:hover:not(:disabled){background:var(--destructive-a10)}
+.btn-cta{background:var(--cta);color:var(--cta-foreground);font-weight:600}
+.btn-cta:hover:not(:disabled){background:var(--cta-hover)}
+.btn-icon{width:32px;padding:0;justify-content:center}
+.ibtn{width:26px;height:26px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;
+  color:var(--muted-foreground);transition:background .12s,color .12s}
+.ibtn:hover{background:var(--accent);color:var(--foreground)}
+.mini{height:24px;padding:0 8px;border-radius:6px;font-size:12px;color:var(--muted-foreground);
+  border:1px solid var(--border);display:inline-flex;align-items:center;gap:4px}
+.mini:hover{background:var(--accent);color:var(--foreground)}
+.dockbtn{height:40px;width:100%;border-radius:8px;justify-content:center;font-size:13px}
+.wfull{width:100%;justify-content:center}
+
+/* —— 输入井 Well / 原生输入 —— */
+.well{border:1px solid var(--border-strong);background:var(--secondary);border-radius:12px;
+  transition:border-color .15s,box-shadow .15s}
+.well:focus-within{border-color:var(--primary);box-shadow:0 0 0 2px rgba(250,250,250,.3)}
+.well-ta{display:block;width:100%;min-height:260px;max-height:520px;resize:vertical;border:0;background:transparent;
+  outline:none;padding:12px 14px;font-family:var(--font-mono);font-size:14px;line-height:1.7;color:var(--body-ink)}
+.ipt{height:32px;border-radius:8px;border:1px solid var(--border-strong);background:var(--secondary);
+  padding:0 10px;font-size:13px;color:var(--foreground);outline:none;width:100%;
+  transition:border-color .15s,box-shadow .15s}
+.ipt:focus{border-color:var(--primary);box-shadow:0 0 0 2px rgba(250,250,250,.3)}
+textarea.ipt-ta{height:auto;min-height:64px;padding:8px 10px;resize:vertical;font-size:14px;line-height:1.6;
+  border-radius:10px;border:1px solid var(--border-strong);background:var(--secondary);outline:none;width:100%;color:var(--body-ink)}
+textarea.ipt-ta:focus{border-color:var(--primary);box-shadow:0 0 0 2px rgba(250,250,250,.3)}
+.f-label{font-size:12px;font-weight:500;color:var(--muted-foreground);display:block;margin-bottom:6px}
+
+/* —— 内容卡片 —— */
+.pcard{background:var(--card);border:1px solid var(--border);border-radius:12px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.02)}
+.pcard-hd{padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.hd-main{min-width:0;flex:1}
+.hd-row{display:flex;align-items:center;gap:8px}
+.hd-row .t-title{margin-right:2px}
+.hd-actions{display:inline-flex;align-items:center;gap:2px;margin-left:2px}
+.hd-sub{margin-top:2px;font-size:13px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hd-stats{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:12px;color:var(--muted-foreground);white-space:nowrap}
+.pcard-bd{padding:16px}
+
+/* —— 插槽变量条 —— */
+.vbar-hint{font-size:12px;color:var(--subtle-foreground)}
+.vchips{display:flex;flex-wrap:wrap;gap:8px}
+.vchip{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:4px 10px;
+  font-family:var(--font-mono);font-size:12px;cursor:pointer;transition:border-color .12s,color .12s,background .12s}
+.vchip-ok{border:1px solid var(--success-a40);background:var(--success-a10);color:var(--success-strong)}
+.vchip-warn{border:1px solid var(--warning-a60);background:var(--warning-a10);color:var(--warning-strong)}
+.vchip-dash{border:1px dashed var(--border-strong);background:var(--secondary);color:var(--muted-foreground)}
+.vchip-dash:hover{border-color:var(--primary);color:var(--foreground)}
+
+/* —— 契约表 —— */
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{text-align:left;padding:6px 10px;color:var(--muted-foreground);font-weight:500;font-size:13px;
+  border-bottom:1px solid var(--border);white-space:nowrap}
+.tbl td{padding:9px 10px;border-bottom:1px solid rgba(255,255,255,.06);vertical-align:middle}
+.tbl tr:last-child td{border-bottom:0}
+.tbl .vkey{font-family:var(--font-mono);font-size:12px;color:var(--info-strong)}
+.tbl .vname{color:var(--foreground);font-weight:500;margin-left:6px}
+.tbl .sample{font-family:var(--font-mono);font-size:12px;color:var(--body-ink)}
+.tbl tr.reqmiss{background:rgba(245,158,11,.06)}
+.covwarn{margin-top:10px;font-size:13px;color:var(--warning-strong);display:flex;align-items:center;gap:6px}
+
+/* —— 行级 Diff（对比出厂） —— */
+.diffwrap{display:flex;flex-direction:column;gap:10px}
+.diffstats{display:flex;align-items:center;gap:8px}
+.dstext{font-size:12px;color:var(--muted-foreground)}
+.diffgrid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.dpane{background:var(--canvas);border:1px solid var(--border);border-radius:12px;
+  max-height:520px;overflow:auto;padding:10px}
+.dpane-hd{font-size:12px;font-weight:500;color:var(--muted-foreground);padding:2px 8px 8px;letter-spacing:.05em}
+.dline{font-family:var(--font-mono);font-size:14px;line-height:1.7;color:var(--body-ink);
+  padding:0 8px;border-radius:4px;white-space:pre-wrap;word-break:break-all}
+.dline.del{background:var(--destructive-a10);border-left:2px solid var(--destructive-strong);color:var(--body-ink)}
+
+/* ==========================================================
+   右栏 · 沙箱调试 (360px)
+   ========================================================== */
+.sandbox{width:360px;flex:none}
+.sandbox-title{font-size:15px;font-weight:600;color:var(--foreground)}
+.sandbox-body{flex:1;min-height:0;overflow-y:auto}
+.sect{padding:14px 16px;border-bottom:1px solid var(--border)}
+.sect:last-child{border-bottom:0}
+.sect-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.sect-title{font-size:13px;font-weight:600;color:var(--foreground)}
+.sect.folded .sect-bd{display:none}
+.sect.folded .fold-chev{transform:rotate(-90deg)}
+.fold-chev{transition:transform .15s;color:var(--subtle-foreground)}
+.foldrow{width:100%;display:flex;align-items:center;justify-content:space-between;height:28px;
+  font-size:12px;color:var(--muted-foreground);border:1px solid var(--border);border-radius:8px;padding:0 8px;
+  margin-bottom:10px}
+.foldrow:hover{background:var(--accent);color:var(--foreground)}
+.legend{display:flex;align-items:center;gap:8px}
+.legend .lg{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--muted-foreground)}
+.legend .sw{width:10px;height:10px;border-radius:3px}
+.vfield{margin-bottom:10px}
+.vfield:last-child{margin-bottom:0}
+.vlab{display:flex;align-items:center;gap:6px;margin-bottom:5px}
+.vname{font-size:13px;font-weight:500;color:var(--foreground)}
+.vkey{font-family:var(--font-mono);font-size:12px;color:var(--info-strong)}
+.req-tag{font-size:12px;color:var(--warning-strong);border:1px solid var(--warning-a40);border-radius:4px;padding:0 4px}
+.tempchips{display:flex;align-items:center;gap:6px}
+.tempchips .tchip{height:24px;padding:0 9px;border-radius:999px;border:1px solid var(--border);
+  font-family:var(--font-mono);font-size:12px;color:var(--muted-foreground)}
+.tempchips .tchip.on{background:var(--secondary);border-color:var(--border-strong);color:var(--foreground);font-weight:600}
+.tempchips .tnum{width:64px;height:28px}
+.asm{background:var(--canvas);border:1px solid var(--border);border-radius:12px;padding:12px;
+  font-family:var(--font-mono);font-size:14px;line-height:1.65;color:var(--body-ink);
+  max-height:224px;overflow-y:auto;white-space:pre-wrap;word-break:break-word}
+.asm-tag{display:inline-block;font-family:var(--font-mono);font-size:12px;color:var(--muted-foreground);
+  background:var(--secondary);border:1px solid var(--border);border-radius:4px;padding:0 5px;margin:2px 0 6px}
+.hl-ok{background:var(--success-a15);color:var(--success-strong);border-bottom:1px solid var(--success-a50);
+  border-radius:3px;padding:0 2px}
+.hl-warn{background:var(--warning-a15);color:var(--warning-strong);border:1px solid var(--warning-a40);
+  border-radius:3px;padding:0 2px}
+.hl-bad{background:var(--destructive-a10);color:var(--destructive-strong);border:1px solid var(--destructive-a40);
+  border-radius:3px;padding:0 2px}
+.run-idle{font-size:13px;color:var(--muted-foreground);text-align:center;padding:18px 6px;line-height:1.7}
+.run-idle kbd{margin:0 2px}
+.run-hd{display:flex;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap}
+.runout{background:var(--canvas);border:1px solid var(--border);border-radius:12px;padding:12px;
+  font-family:var(--font-mono);font-size:14px;line-height:1.65;color:var(--body-ink);white-space:pre-wrap;word-break:break-word}
+.runout.err{background:var(--destructive-a10);border-color:var(--destructive-a50);color:var(--destructive-strong)}
+.spinner{width:14px;height:14px;border-radius:999px;border:2px solid var(--border-strong);
+  border-top-color:var(--foreground);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.sandbox-dock{flex:none;border-top:1px solid var(--border);background:var(--sidebar);padding:14px}
+.kv{display:flex;flex-direction:column;gap:8px}
+.kv .kvrow{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
+.kv .k{color:var(--muted-foreground)}
+.kv .v{color:var(--foreground);font-weight:500;display:inline-flex;align-items:center;gap:6px}
+.dryta{min-height:72px}
+.dryout{background:var(--canvas);border:1px solid var(--border);border-radius:12px;padding:12px;
+  font-size:14px;line-height:1.7;color:var(--body-ink);margin-top:10px;white-space:pre-wrap;word-break:break-word}
+.hintline{font-size:13px;color:var(--subtle-foreground)}
+.sfield{margin-bottom:10px}
+.sfield:last-child{margin-bottom:0}
+
+/* —— 画风编译输出 —— */
+.pal{display:flex;gap:6px;margin-bottom:12px}
+.psw{flex:1;min-width:0}
+.psw i{display:block;height:34px;border-radius:8px;border:1px solid var(--border)}
+.psw b{display:block;margin-top:4px;font-size:12px;font-weight:400;color:var(--muted-foreground);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+.inkchip{display:inline-flex;align-items:center;gap:4px;background:var(--secondary);
+  border:1px solid var(--border);border-radius:999px;padding:1px 8px;margin:0 2px;vertical-align:1px}
+.inkchip i{width:10px;height:10px;border-radius:3px;display:inline-block;border:1px solid var(--border)}
+
+/* ==========================================================
+   弹窗 / 对话框 / Toast
+   ========================================================== */
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.62);backdrop-filter:blur(2px);
+  z-index:60;display:flex;align-items:center;justify-content:center}
+.dlg{background:var(--background);border:1px solid var(--border);border-radius:16px;
+  box-shadow:0 24px 64px rgba(0,0,0,.55);display:flex;flex-direction:column;min-height:0}
+.dlg.alert{width:420px;padding:20px}
+.dlg.alert .dlg-bd{margin:10px 0 18px;font-size:14px;color:var(--body-ink);line-height:1.65}
+.dlg.alert .dlg-ft{display:flex;justify-content:flex-end;gap:8px}
+.dlg.expand{width:min(896px,calc(100vw - 64px));height:88vh;padding:16px 20px}
+.dlg.expand .well{flex:1;min-height:0;display:flex}
+.dlg.expand .well-ta{min-height:calc(88vh - 150px);max-height:none;flex:1}
+.dlg.expand .dlg-ft{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding-top:12px}
+.inspector{width:calc(100vw - 40px);max-width:1440px;height:90vh;padding:0}
+.insp-hd{height:52px;flex:none;display:flex;align-items:center;justify-content:space-between;
+  gap:12px;padding:0 20px;border-bottom:1px solid var(--border)}
+.insp-title{display:flex;align-items:center;gap:10px;min-width:0}
+.insp-title .eyewrap{width:32px;height:32px;border-radius:9px;background:var(--secondary);
+  border:1px solid var(--border-strong);display:flex;align-items:center;justify-content:center;color:var(--info-strong);flex:none}
+.insp-sub{font-size:12px;color:var(--muted-foreground);margin-top:1px}
+.insp-body{flex:1;min-height:0;display:flex;gap:0;overflow:hidden}
+.insp-left{width:300px;flex:none;border-right:1px solid var(--border);background:var(--background);
+  overflow-y:auto;padding:16px;display:flex;flex-direction:column}
+.stagecard{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.02)}
+.stagecard.cur{background:var(--secondary);border-color:var(--border-strong)}
+.sc-hd{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sc-hd b{font-size:13px;font-weight:600;color:var(--foreground)}
+.sc-sub{margin-top:5px;font-size:12px;color:var(--muted-foreground);font-family:var(--font-mono)}
+.sc-arrow{height:18px;display:flex;justify-content:center;color:var(--subtle-foreground);margin:2px 0}
+.rulesbox{margin-top:16px;border-top:1px solid var(--border);padding-top:12px}
+.rulesbox .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.insp-right{flex:1;min-width:0;background:var(--canvas);overflow-y:auto;padding:20px 24px;
+  display:flex;flex-direction:column;gap:16px}
+.proto-chips{display:flex;flex-wrap:wrap;gap:8px}
+.proto-chips .pchip{font-family:var(--font-mono);font-size:12px;color:var(--info-strong);
+  background:var(--info-a10);border:1px solid var(--info-a30);border-radius:999px;padding:3px 10px}
+.pipe{list-style:none;display:flex;flex-direction:column}
+.pipe li{display:flex;align-items:center;gap:10px;padding:9px 12px;background:var(--card);
+  border:1px solid var(--border);border-radius:10px}
+.pipe li + li{margin-top:6px}
+.pipe .pidx{width:22px;height:22px;border-radius:999px;background:var(--secondary);border:1px solid var(--border-strong);
+  display:flex;align-items:center;justify-content:center;font-family:var(--font-mono);font-size:12px;color:var(--muted-foreground);flex:none}
+.pipe .pname{font-size:13px;font-weight:500;color:var(--foreground)}
+.pipe .pdet{font-size:12px;color:var(--muted-foreground);margin-left:auto;font-family:var(--font-mono)}
+.audit{padding:12px 16px;font-family:var(--font-mono);font-size:12px;color:var(--body-ink);
+  display:grid;grid-template-columns:1fr 1fr;gap:6px 24px}
+.audit .arow{display:flex;justify-content:space-between;gap:12px}
+.audit .ak{color:var(--muted-foreground)}
+.codeblock{background:var(--canvas);border:1px solid var(--border);border-radius:12px;padding:16px;
+  font-family:var(--font-mono);font-size:14px;line-height:1.7;color:var(--body-ink);white-space:pre-wrap;word-break:break-word}
+
+/* —— Toast —— */
+#toasts{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:90;
+  display:flex;flex-direction:column;align-items:center;gap:8px}
+.toast{background:var(--card);border:1px solid var(--border-strong);border-radius:10px;
+  padding:8px 14px;font-size:13px;color:var(--foreground);box-shadow:0 10px 28px rgba(0,0,0,.5);
+  display:flex;align-items:center;gap:8px;animation:tin .18s ease-out}
+.toast.ok svg{color:var(--success-strong)}
+.toast.info svg{color:var(--info-strong)}
+.toast.warn svg{color:var(--warning-strong)}
+@keyframes tin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* —— 映射表 —— */
+.mtable{display:flex;flex-direction:column;gap:8px}
+.mrow{display:grid;grid-template-columns:1fr 22px 1fr 1.15fr 30px;gap:8px;align-items:center}
+.mrow .arr{color:var(--subtle-foreground);text-align:center;font-size:13px}
+.mrow .delb{width:30px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;
+  color:var(--subtle-foreground)}
+.mrow .delb:hover{background:var(--destructive-a10);color:var(--destructive-strong)}
+.wordgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.witem{position:relative;background:var(--secondary);border:1px solid var(--border-strong);border-radius:10px;padding:9px 10px}
+.witem input{width:100%;background:transparent;border:0;outline:none;font-size:14px;color:var(--body-ink)}
+.witem .delb{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:6px;display:none;
+  align-items:center;justify-content:center;color:var(--subtle-foreground)}
+.witem:hover .delb{display:flex}
+.witem .delb:hover{color:var(--destructive-strong)}
+
+/* —— 分组槽位矩阵 —— */
+.slotgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.slot{background:var(--secondary);border:1px solid var(--border-strong);border-radius:10px;padding:10px 12px}
+.slot .slab{display:flex;align-items:baseline;gap:6px;margin-bottom:6px}
+.slot .sidx{font-family:var(--font-mono);font-size:12px;color:var(--subtle-foreground)}
+.slot .sname{font-size:13px;font-weight:500;color:var(--foreground)}
+.slot textarea{width:100%;background:transparent;border:0;outline:none;resize:vertical;
+  font-size:14px;line-height:1.6;color:var(--body-ink);min-height:44px;font-family:var(--font-sans)}
+.slot:focus-within{border-color:var(--primary);box-shadow:0 0 0 2px rgba(250,250,250,.3)}
+.slot.slot-ban{border-left:3px solid var(--destructive-strong)}
+.t2{margin:-4px 0 -8px}
+.gsec-hd{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:2px 2px 0}
+.gsec-hd .gsub{font-size:13px;color:var(--muted-foreground)}
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <!-- 外壳顶栏 h-14 全宽浮岛 -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" data-ic="wand"></span>
+      <span class="brand-name">短剧工坊</span>
+      <span class="vdiv"></span>
+      <span data-ic="book" style="color:var(--muted-foreground);display:flex"></span>
+      <span class="brand-sub">指令与词典中心</span>
+    </div>
+    <div class="topbar-right">
+      <span class="badge badge-outline">重构演示 · html2</span>
+      <span class="vdiv"></span>
+      <button class="btn btn-outline" title="返回剧目工作台">返回《雾都谜案》</button>
+      <span style="width:26px;height:26px;border-radius:999px;background:var(--accent);border:1px solid var(--border-strong);display:inline-flex;align-items:center;justify-content:center;font-size:12px;color:var(--muted-foreground)">雾</span>
+    </div>
+  </header>
+
+  <div class="workrow">
+    <!-- 工作台侧导航 w-16 -->
+    <nav class="rail">
+      <button class="rail-btn" title="剧目工作台" data-ic="film"></button>
+      <button class="rail-btn" title="资产库" data-ic="palette"></button>
+      <button class="rail-btn" title="分镜台" data-ic="clapper"></button>
+      <button class="rail-btn" title="出片队列" data-ic="layers"></button>
+      <button class="rail-btn on" title="指令与词典中心" data-ic="book"></button>
+      <button class="rail-btn" title="设置" data-ic="sliders"></button>
+    </nav>
+
+    <div class="stage" id="stage">
+      <div class="stage-inner">
+
+        <!-- 左栏 · 指令与词典库 252px -->
+        <aside class="catalog panel">
+          <div class="panel-topbar">
+            <span class="sandbox-title">指令与词典库</span>
+            <span style="display:flex;align-items:center;gap:2px">
+              <button class="ibtn" data-act="refresh" title="刷新目录" data-ic="refresh"></button>
+            </span>
+          </div>
+          <div class="catalog-filters">
+            <div class="search-wrap">
+              <span class="s-icon" data-ic="search"></span>
+              <input id="searchIpt" class="search-ipt" placeholder="搜索指令、降敏规则、词典..." autocomplete="off"/>
+              <kbd class="s-kbd kbd" id="searchKbd">/</kbd>
+              <button class="s-clear hidden" id="searchClear" data-act="searchClear" data-ic="x" title="清空"></button>
+            </div>
+            <div class="seg" id="segTabs">
+              <button data-act="tab" data-tab="all" class="on">全部</button>
+              <button data-act="tab" data-tab="prompt">指令</button>
+              <button data-act="tab" data-tab="dict">词典</button>
+              <button data-act="tab" data-tab="style">画风</button>
+            </div>
+            <div class="subchips hidden" id="subChips"></div>
+          </div>
+          <div class="cat-list" id="catList"></div>
+        </aside>
+
+        <!-- 中栏画布 -->
+        <main class="canvas panel" id="canvasMain">
+          <div class="canvas-topbar">
+            <div class="crumb" id="crumb"></div>
+            <div class="actions" id="actions"></div>
+          </div>
+          <div class="scroll-region">
+            <div class="cw" id="canvasBody"></div>
+          </div>
+        </main>
+
+        <!-- 右栏 · 沙箱调试 360px -->
+        <aside class="sandbox panel" id="sandboxPanel">
+          <div class="panel-topbar">
+            <span class="sandbox-title">沙箱调试</span>
+            <span style="display:flex;align-items:center;gap:6px">
+              <span class="badge badge-muted t-micro" id="tokBadge">~0 tok</span>
+              <button class="ibtn" data-act="sbToggle" id="sbToggleBtn" data-ic="prClose" title="收起沙箱"></button>
+            </span>
+          </div>
+          <div class="sandbox-body" id="sandboxBody"></div>
+          <div class="sandbox-dock" id="sandboxDock"></div>
+        </aside>
+
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 未保存切换拦截 AlertDialog -->
+<div class="overlay hidden" id="alertDlg">
+  <div class="dlg alert" role="alertdialog">
+    <div style="display:flex;align-items:center;gap:8px">
+      <span data-ic="warn" style="color:var(--warning-strong);display:flex"></span>
+      <span class="t-title">未保存的修改</span>
+    </div>
+    <div class="dlg-bd">当前有未保存修改，切换将丢失草稿。</div>
+    <div class="dlg-ft">
+      <button class="btn btn-ghost" data-act="alertStay">留在当前</button>
+      <button class="btn btn-danger-o" data-act="alertDiscard">放弃修改</button>
+      <button class="btn btn-cta" data-act="alertSave">保存并切换</button>
+    </div>
+  </div>
+</div>
+
+<!-- 全屏专注编辑弹窗 -->
+<div class="overlay hidden" id="expandDlg">
+  <div class="dlg expand">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:12px">
+      <div>
+        <span class="t-title" id="expTitle">全屏专注编辑 · System Prompt</span>
+        <p class="insp-sub">Esc 关闭不写回 · 「写入并关闭」保存草稿</p>
+      </div>
+      <button class="ibtn" data-act="expClose" data-ic="x" title="关闭"></button>
+    </div>
+    <div class="well" style="flex:1;min-height:0;display:flex">
+      <textarea id="expTa" class="well-ta" style="min-height:calc(88vh - 150px);max-height:none;flex:1" spellcheck="false"></textarea>
+    </div>
+    <div class="dlg-ft">
+      <span class="hd-stats" id="expStats"></span>
+      <button class="btn btn-cta" data-act="expConfirm">写入并关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 透视镜装配全屏弹窗（锁定文案 1:1） -->
+<div class="overlay hidden" id="inspectorDlg">
+  <div class="dlg inspector">
+    <div class="insp-hd">
+      <div class="insp-title">
+        <span class="eyewrap" data-ic="eye"></span>
+        <div>
+          <div class="t-title" style="font-size:18px;font-weight:600">分镜提示词装配透视镜</div>
+          <div class="insp-sub">剧目《雾都谜案》 · 第 07 集 · 只读装配全景</div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <span class="badge badge-success">装配校验通过</span>
+        <button class="ibtn" data-act="inspectorClose" data-ic="x" title="关闭"></button>
+      </div>
+    </div>
+    <div class="insp-body">
+      <aside class="insp-left">
+        <div class="stagecard">
+          <div class="sc-hd"><b>转剧本链路</b><span class="badge badge-success">已装配</span></div>
+          <div class="sc-sub">script_draft · 4 场 · 12 拍 · 1860 字</div>
+        </div>
+        <div class="sc-arrow" data-ic="chevD"></div>
+        <div class="stagecard">
+          <div class="sc-hd"><b>资产提取与设定</b><span class="badge badge-success">已装配</span></div>
+          <div class="sc-sub">角色 ×3 · 场景 ×4 · 道具 ×2 · 一致性通过</div>
+        </div>
+        <div class="sc-arrow" data-ic="chevD"></div>
+        <div class="stagecard cur">
+          <div class="sc-hd"><b>分镜与双轨出片</b><span class="badge badge-info">当前层</span></div>
+          <div class="sc-sub">storyboard_shot · 逐镜稿 S01–S08 · 双轨编译</div>
+        </div>
+        <div class="rulesbox">
+          <span class="f-label">编译规则</span>
+          <div class="chips">
+            <span class="badge badge-muted">打戏</span>
+            <span class="badge badge-muted">文戏</span>
+            <span class="badge badge-success">15s 目标</span>
+          </div>
+          <p class="insp-sub" style="margin-top:8px">规则加载前显示「时长待编译」，命中规则后锁定为 15s 目标。</p>
+        </div>
+      </aside>
+      <section class="insp-right">
+        <div class="proto-chips">
+          <span class="pchip">Seedance 2.5 英文 @ImageN</span>
+          <span class="pchip">Seedance 2.0 中文 @图片N</span>
+          <span class="pchip">MiniMax H3 六段式</span>
+        </div>
+        <h2 class="t-heading">装配时序流水线 (Assembly Pipeline)</h2>
+        <ol class="pipe">
+          <li><span class="pidx">1</span><span class="pname">剧本正文注入</span><span class="pdet">script_draft → 4 场</span></li>
+          <li><span class="pidx">2</span><span class="pname">词典映射替换</span><span class="pdet">命中 ×7 · 全部通过</span></li>
+          <li><span class="pidx">3</span><span class="pname">资产卡注入</span><span class="pdet">@ImageN ×3 · @图片N ×3</span></li>
+          <li><span class="pidx">4</span><span class="pname">时长编译</span><span class="pdet">15s 目标 · 单镜 3~5s</span></li>
+          <li><span class="pidx">5</span><span class="pname">Payload 组装</span><span class="pdet">校验通过 · 双轨锁定</span></li>
+        </ol>
+        <h2 class="t-heading">审计小票</h2>
+        <div class="pcard audit">
+          <span class="arow"><span class="ak">request_id</span><span>asm_7f3c91</span></span>
+          <span class="arow"><span class="ak">drama</span><span>雾都谜案</span></span>
+          <span class="arow"><span class="ak">episode</span><span>07</span></span>
+          <span class="arow"><span class="ak">duration</span><span>15s 目标</span></span>
+          <span class="arow"><span class="ak">dict_hits</span><span>7</span></span>
+          <span class="arow"><span class="ak">asset_refs</span><span>6</span></span>
+          <span class="arow"><span class="ak">tokens_est</span><span>1284</span></span>
+          <span class="arow"><span class="ak">assembled_at</span><span>2026-11-28 01:24</span></span>
+        </div>
+        <h2 class="t-heading">最终真实提交 Payload</h2>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <span class="asm-tag">SYSTEM</span>
+          <pre class="codeblock">你是分镜导演，负责把剧本场景拆解为逐镜稿。
+
+输出 JSON 数组，每镜包含 shot_id / shot_size / camera / duration / visual_prompt。
+
+时长预算：15s 目标，单镜 3~5s。
+双轨出片：英文轨用 @ImageN 引用资产图，中文轨用 @图片N 引用资产图，禁止混轨。</pre>
+          <span class="asm-tag">USER</span>
+          <pre class="codeblock">【场景】场景 #2 · 外 · 夜 · 巷口
+【剧情】沈茉把录音笔塞进程屿手里，巷口路灯忽明忽暗。
+
+【可用资产】@ImageN1 程屿 · @ImageN2 沈茉 · @ImageN3 巷口夜景
+请按系统规范输出本场景逐镜稿。</pre>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+
+<script>
+/* ==========================================================
+   图标库（lucide 内联 SVG，1.75 描边）
+   ========================================================== */
+const ICONS = {
+  search:'<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+  refresh:'<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>',
+  x:'<path d="M18 6 6 18M6 6l12 12"/>',
+  check:'<path d="M20 6 9 17l-5-5"/>',
+  copy:'<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  max:'<path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="M9 21H3v-6"/><path d="m3 21 7-7"/>',
+  rotate:'<path d="M3 12a9 9 0 1 0 2.64-6.36"/><path d="M3 3v6h6"/>',
+  chevD:'<path d="m6 9 6 6 6-6"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  trash:'<path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M10 11v6M14 11v6"/>',
+  eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  zap:'<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
+  sliders:'<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M2 14h4M10 8h4M18 16h4"/>',
+  prClose:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/><path d="m8 9 3 3-3 3"/>',
+  prOpen:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/><path d="m10 9-3 3 3 3"/>',
+  book:'<path d="M2 4h6a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2z"/><path d="M22 4h-6a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h7z"/>',
+  palette:'<circle cx="13.5" cy="6.5" r=".9"/><circle cx="17.5" cy="10.5" r=".9"/><circle cx="8.5" cy="7.5" r=".9"/><circle cx="6.5" cy="12.5" r=".9"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.6-.4-1 0-.9.7-1.6 1.6-1.6H16a6 6 0 0 0 6-6c0-5-4.5-8.7-10-8.7Z"/>',
+  layers:'<path d="m12 2 9 4.9-9 4.9-9-4.9z"/><path d="m3 11.5 9 4.9 9-4.9"/><path d="m3 16.5 9 4.9 9-4.9"/>',
+  film:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4"/>',
+  clapper:'<path d="M4 11h16v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="m4 11-1.2-4.2L18.6 3l1.2 4.2Z"/><path d="m8.5 9.8 2-4M14 8.2l2-4"/>',
+  wand:'<path d="m14 4 6 6-11 11H3v-6z"/><path d="m19 2.5 1 1M4 2v2M2 4h2M20 8v2M18 10h2"/>',
+  flask:'<path d="M9 3h6"/><path d="M10 3v6.5L4.5 18a2 2 0 0 0 1.8 3h11.4a2 2 0 0 0 1.8-3L14 9.5V3"/><path d="M7 15h10"/>',
+  warn:'<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>',
+  info:'<circle cx="12" cy="12" r="9"/><path d="M12 8h.01M12 11v5"/>',
+};
+function icSvg(name, size){
+  size = size || 15;
+  return '<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">'+(ICONS[name]||'')+'</svg>';
+}
+document.querySelectorAll('[data-ic]').forEach(n=>{
+  n.innerHTML = icSvg(n.getAttribute('data-ic'), 16);
+});
+
+/* ==========================================================
+   演示数据（mock registry）
+   ========================================================== */
+const CATS = {script:'转剧本',plan:'大纲',moderation:'降敏',assets:'资产',storyboard:'分镜',style:'画风',review:'评审'};
+const TODAY = '2026-11-28';
+
+const VAR = {
+  novel:  {key:'novel_text',       label:'原著正文', required:true,  sample:'第 14 段：程屿推开天台的门，雨还没停，沈茉的声音先一步砸了过来……'},
+  outline:{key:'episode_outline',  label:'分集大纲', required:true,  sample:'程屿与沈茉天台对峙，旧录音曝光，误会升级至冷战'},
+  title:  {key:'chapter_title',    label:'章节标题', required:false, sample:'第 14 章 · 雨夜天台'},
+  dur:    {key:'duration_target',  label:'单集时长', required:true,  sample:'15s'},
+  beats:  {key:'beat_count',       label:'情节拍数', required:false, sample:'4'},
+  style:  {key:'style_ref',        label:'画风参考', required:false, sample:'std_styler_v2 · 雾都夜色'},
+  drama:  {key:'drama_name',       label:'剧目名称', required:true,  sample:'雾都谜案'},
+  ep:     {key:'episode_no',       label:'集数',     required:true,  sample:'07'},
+  screen: {key:'script_text',      label:'剧本正文', required:true,  sample:'场景 #2 · 外 · 夜 · 巷口……'},
+  assets: {key:'asset_json',       label:'资产卡片', required:true,  sample:'[角色×3, 场景×4, 道具×2]'},
+  shots:  {key:'shot_list',        label:'分镜列表', required:true,  sample:'S01–S08 · 单镜 3~5s'},
+  rules:  {key:'dict_rules',       label:'词典规则摘要', required:false, sample:'场景白话映射 ×12 命中即替换'},
+  gloss:  {key:'term_glossary',    label:'术语表',   required:false, sample:'见附录 A'},
+  review: {key:'review_focus',     label:'评审重点', required:false, sample:'节奏 / 台词 / 字幕'},
+};
+
+const PROMPTS = [
+  { id:'script_draft', name:'正式剧本初稿', cat:'script', model:'GLM-4.7', updated:'2026-11-27', override:true,
+    desc:'把原著章节改写为竖屏短剧正式剧本：以场景为单位组织正文，硬性约束对白长度与动作描写人称，并强制命中规范控制词典映射。本条为剧目级覆写版本，覆盖出厂默认的节奏与场景编号规范。',
+    vars:[VAR.novel,VAR.outline,VAR.title,VAR.dur,VAR.beats,VAR.style],
+    sys:'你是资深短剧编剧，负责把原著章节改写为竖屏短剧正式剧本。\n\n硬性规范：\n1. 只输出剧本正文，不输出任何解释或前言。\n2. 每个场景以「场景 #序号 · 内/外 · 日/夜 · 地点」开头。\n3. 对白口语化，单句不超过 18 字；动作描述用第三人称现在时。\n4. 按 {{beat_count}} 个情节拍推进节奏，禁止拖拍。\n5. 命中规范控制词典的词汇必须按映射替换，保持语义不变。',
+    usr:'【分集大纲】\n{{episode_outline}}\n\n【本章标题】{{chapter_title}}\n\n【原著正文】\n{{novel_text}}\n\n请按系统规范输出本集正式剧本，场景编号连续。',
+    fSys:'你是资深短剧编剧，负责把原著章节改写为竖屏短剧剧本。\n\n通用规范：\n1. 只输出剧本正文，不输出任何解释或前言。\n2. 每场以「场景 · 内/外 · 日/夜 · 地点」开头。\n3. 对白口语化，动作描述用第三人称现在时。\n4. 时长以 {{duration_target}} 为准。\n5. 命中规范控制词典的词汇必须按映射替换。',
+    fUsr:'【分集大纲】\n{{episode_outline}}\n\n【本章标题】{{chapter_title}}\n\n【原著正文】\n{{novel_text}}\n\n请输出本集剧本。' },
+  { id:'script_refine', name:'剧本精修与节拍', cat:'script', model:'GLM-4.7', updated:'2026-11-20', override:false,
+    desc:'在初稿基础上精修：压缩冗余对白、校正情节拍密度、统一人物口癖，保持场景结构与时长预算不变。',
+    vars:[VAR.screen,VAR.beats,VAR.dur],
+    sys:'你是剧本医生。对给定剧本做精修：删冗余、调节拍、统一口癖。\n只输出修改后的完整剧本。',
+    usr:'【剧本正文】\n{{script_text}}\n\n目标：{{beat_count}} 拍 / {{dur}}。请输出精修稿。' },
+  { id:'script_beats', name:'剧本情节拍拆解', cat:'script', model:'GLM-4.7', updated:'2026-11-20', override:false,
+    desc:'把剧本按冲突-反应-转折拆为编号情节拍，标注每拍预计秒数与情绪曲线，供分镜阶段消费。',
+    vars:[VAR.screen],
+    sys:'你是剧本结构师。把剧本拆解为编号情节拍，输出每拍的动作、对白要点与预计时长。',
+    usr:'【剧本正文】\n{{script_text}}\n\n请输出情节拍拆解表。' },
+  { id:'dialogue_polish', name:'台词对白润色', cat:'script', model:'GLM-4.7', updated:'2026-11-19', override:false,
+    desc:'对白口语化与个性化润色：单句不超过 18 字，强化人物口癖差异，禁止书面腔与解说腔。',
+    vars:[VAR.screen],
+    sys:'你是台词教练。逐句润色对白：更口语、更贴人物口癖，单句不超过 18 字。只输出润色后对白清单。',
+    usr:'【剧本正文】\n{{script_text}}\n\n请输出润色后的对白。' },
+  { id:'episode_plan', name:'分集规划', cat:'plan', model:'GLM-4.7', updated:'2026-11-18', override:false,
+    desc:'把全书章节切分为标准 15s 竖屏剧集：确定每集钩子、冲突峰值与集尾悬念，输出分集大纲。',
+    vars:[VAR.drama,VAR.novel,VAR.ep],
+    sys:'你是总编剧。把原著切分为竖屏短剧集，规划每集钩子、冲突与集尾悬念。输出分集大纲表。',
+    usr:'【剧目】{{drama_name}} 第 {{episode_no}} 集起规划。\n【原著】\n{{novel_text}}\n\n请输出分集规划。' },
+  { id:'episode_beats', name:'分集情节点展开', cat:'plan', model:'GLM-4.7', updated:'2026-11-18', override:false,
+    desc:'将单集大纲展开为逐场情节点，标注场景内外、日夜与出场资产，供正式剧本初稿引用。',
+    vars:[VAR.outline,VAR.beats],
+    sys:'你是编剧。把单集大纲展开为逐场情节点，标注场景内外、日夜与出场资产。',
+    usr:'【分集大纲】\n{{episode_outline}}\n\n请展开为情节表（{{beats}} 拍左右）。' },
+  { id:'chapter_outline', name:'章节大纲压缩', cat:'plan', model:'GLM-4.7', updated:'2026-11-17', override:false,
+    desc:'把原著章节压缩为 200 字以内的分章大纲，保留可影像化的关键动作与信息增量。',
+    vars:[VAR.novel],
+    sys:'你是大纲编辑。把章节压缩为 200 字以内大纲，只保留可影像化内容。',
+    usr:'【原著正文】\n{{novel_text}}\n\n请输出压缩大纲。' },
+  { id:'moderation_rewrite', name:'情节降敏改写', cat:'moderation', model:'GLM-4.7', updated:'2026-11-16', override:false,
+    desc:'按降敏改写规则处理涉敏情节：同义替换、侧写化、镜头化规避，输出改写稿与替换说明。',
+    vars:[VAR.screen,VAR.rules],
+    sys:'你是内容安全编辑。对剧本做降敏改写：同义替换、侧写化处理，保持剧情推进不变。',
+    usr:'【剧本正文】\n{{script_text}}\n【词典规则】\n{{dict_rules}}\n\n请输出改写稿与替换说明。' },
+  { id:'sensitive_scan', name:'敏感元素扫描清单', cat:'moderation', model:'GLM-4.7', updated:'2026-11-16', override:false,
+    desc:'扫描剧本中的涉敏元素并输出风险清单：命中词条、风险等级与建议处置，供人工复核。',
+    vars:[VAR.screen,VAR.rules],
+    sys:'你是审核助手。扫描剧本，输出敏感元素清单：命中词、等级、建议处置。',
+    usr:'【剧本正文】\n{{script_text}}\n【词典规则】\n{{dict_rules}}\n\n请输出扫描清单。' },
+  { id:'asset_extract', name:'资产提取与设定', cat:'assets', model:'GLM-4.7', updated:'2026-11-15', override:false,
+    desc:'从剧本中提取角色、场景、道具三类资产并生成结构化设定卡：外观、材质、情绪基调与可复用镜头。',
+    vars:[VAR.screen,VAR.assets],
+    sys:'你是美术制片。从剧本提取角色/场景/道具，输出结构化资产卡（外观、材质、情绪基调）。',
+    usr:'【剧本正文】\n{{script_text}}\n\n请输出资产卡 JSON。' },
+  { id:'character_card', name:'角色卡生成', cat:'assets', model:'GLM-4.7', updated:'2026-11-15', override:false,
+    desc:'为单个角色生成设定卡：骨相特征、服装材质、微表情库与一句话人设，供画风与出图引用。',
+    vars:[VAR.assets],
+    sys:'你是角色设计师。基于资产卡生成单角色详细设定：骨相、服装、微表情库、一句话人设。',
+    usr:'【资产卡片】\n{{asset_json}}\n\n请输出角色设定卡。' },
+  { id:'scene_card', name:'场景卡生成', cat:'assets', model:'GLM-4.7', updated:'2026-11-14', override:false,
+    desc:'为单个场景生成设定卡：空间结构、光源位置、材质清单与昼夜两版氛围描述。',
+    vars:[VAR.assets],
+    sys:'你是场景设计师。生成场景设定卡：空间结构、光源、材质、昼夜氛围。',
+    usr:'【资产卡片】\n{{asset_json}}\n\n请输出场景设定卡。' },
+  { id:'prop_card', name:'道具卡生成', cat:'assets', model:'GLM-4.7', updated:'2026-11-14', override:false,
+    desc:'为关键道具生成设定卡：形制、材质、磨损细节与特写镜头建议，保证跨镜一致性。',
+    vars:[VAR.assets],
+    sys:'你是道具师。生成道具设定卡：形制、材质、磨损细节、特写建议。',
+    usr:'【资产卡片】\n{{asset_json}}\n\n请输出道具设定卡。' },
+  { id:'asset_consistency', name:'资产一致性巡检', cat:'assets', model:'GLM-4.7', updated:'2026-11-13', override:false,
+    desc:'比对跨集资产卡与出图结果，输出漂移项清单与修正提示，防止角色脸崩与场景穿帮。',
+    vars:[VAR.assets,VAR.ep],
+    sys:'你是巡检员。比对资产卡与出图，输出漂移项与修正提示。',
+    usr:'【资产卡片】\n{{asset_json}}\n【集数】{{episode_no}}\n\n请输出巡检结果。' },
+  { id:'storyboard_shot', name:'分镜逐镜稿', cat:'storyboard', model:'GLM-4.7', updated:'2026-11-12', override:false,
+    desc:'把剧本场景拆解为逐镜稿：景别、运镜、时长、画面描述与资产引用，双轨出片协议直接消费。',
+    vars:[VAR.screen,VAR.shots],
+    sys:'你是分镜导演。把场景拆为逐镜稿（景别/运镜/时长/画面/资产引用），单镜 3~5s。',
+    usr:'【剧本正文】\n{{script_text}}\n【分镜列表】\n{{shot_list}}\n\n请输出逐镜稿。' },
+  { id:'shot_camera', name:'镜头运镜指令', cat:'storyboard', model:'GLM-4.7', updated:'2026-11-12', override:false,
+    desc:'为每个镜头生成标准化运镜指令：推拉摇移跟的参数化描述，禁止甩镜与变焦滥用。',
+    vars:[VAR.shots],
+    sys:'你是摄影指导。为每镜生成参数化运镜指令，禁止甩镜。',
+    usr:'【分镜列表】\n{{shot_list}}\n\n请输出运镜指令表。' },
+  { id:'shot_continuity', name:'跨镜连贯性检查', cat:'storyboard', model:'GLM-4.7', updated:'2026-11-11', override:false,
+    desc:'检查逐镜稿的轴线、道具状态与角色位置连贯性，输出穿帮风险与修正建议清单。',
+    vars:[VAR.shots,VAR.gloss],
+    sys:'你是场记。检查逐镜稿连贯性：轴线、道具状态、角色位置。输出穿帮风险清单。',
+    usr:'【分镜列表】\n{{shot_list}}\n【术语表】\n{{term_glossary}}\n\n请输出检查结果。' },
+  { id:'style_visual_director', name:'视觉画风总导演', cat:'style', model:'GLM-4.7', updated:'2026-11-10', override:false,
+    desc:'维护剧目级 11 维视觉参数矩阵：流派、骨相、光影、色盘、氛围、焦段、材质、运镜、特效、边界锁与负向项。',
+    vars:[VAR.style,VAR.gloss],
+    sys:'你是视觉总导演。维护 11 维画风参数矩阵，保证全集视觉统一。',
+    usr:'【画风参考】{{style_ref}}\n【术语表】{{term_glossary}}\n\n请输出参数矩阵复核结果。' },
+  { id:'judge_review', name:'成片质量评审', cat:'review', model:'GLM-4.7', updated:'2026-11-10', override:false,
+    desc:'按评审重点对成片打分：节奏、台词、字幕、画质与合规，输出问题清单与整改优先级。',
+    vars:[VAR.shots,VAR.review],
+    sys:'你是成片评审。按节奏/台词/字幕/画质/合规打分，输出问题清单。',
+    usr:'【分镜列表】\n{{shot_list}}\n【评审重点】{{review_focus}}\n\n请输出评审结果。' },
+  { id:'review_fix', name:'评审问题整改', cat:'review', model:'GLM-4.7', updated:'2026-11-09', override:false,
+    desc:'按评审清单逐项生成整改指令：重新出图、改词、补拍或字幕修正，直接生成可执行任务。',
+    vars:[VAR.review,VAR.shots],
+    sys:'你是执行制片。把评审问题转为整改任务单（重出图/改词/补拍/字幕）。',
+    usr:'【评审重点】{{review_focus}}\n【分镜列表】\n{{shot_list}}\n\n请输出整改任务单。' },
+  { id:'subtitle_review', name:'字幕校对评审', cat:'review', model:'GLM-4.7', updated:'2026-11-09', override:false,
+    desc:'校对字幕与对白一致性：错字、断句、禁用词与时间轴偏移，输出修订对照表。',
+    vars:[VAR.review],
+    sys:'你是字幕校对。检查错字、断句、禁用词与时间轴，输出修订对照表。',
+    usr:'【评审重点】{{review_focus}}\n\n请输出字幕校对结果。' },
+];
+
+const DICTS = [
+  { id:'dict_scene_civil', name:'场景白话映射', type:'mapping', override:true, updated:'2026-11-26', desc:'把剧本中的书面化场景词替换为口语白话，规避高危场景暗示，命中即替换。',
+    items:[
+      {s:'天台',t:'楼顶平台',n:'规避高空危险暗示'},
+      {s:'持刀',t:'持物对峙',n:'降敏 · 器械'},
+      {s:'血迹',t:'深色痕迹',n:'降敏 · 画面'},
+      {s:'跳楼',t:'登高遇险',n:'强规则 · 必替换'},
+      {s:'匕首',t:'尖锐物',n:'降敏 · 器械'},
+      {s:'绑架',t:'强行带离',n:'降敏 · 情节'},
+      {s:'下毒',t:'投喂异物',n:'降敏 · 情节'},
+      {s:'坠崖',t:'失足遇险',n:'强规则 · 必替换'},
+    ]},
+  { id:'dict_action_safe', name:'动作安全替换', type:'mapping', override:false, updated:'2026-11-22', desc:'高危动作描述的安全侧写替换表，保持张力同时通过平台审核。',
+    items:[
+      {s:'掐脖子',t:'扼住衣领',n:'侧写化'},
+      {s:'捅了一刀',t:'造成划伤',n:'降敏'},
+      {s:'开枪',t:'鸣响枪械',n:'侧写化'},
+      {s:'捆绑',t:'束缚住',n:'降敏'},
+    ]},
+  { id:'dict_period_han', name:'古装称谓映射', type:'mapping', override:false, updated:'2026-11-21', desc:'古装剧称谓统一映射，避免现代词汇穿帮。',
+    items:[
+      {s:'警官',t:'捕快',n:'朝代适配'},
+      {s:'医生',t:'大夫',n:'朝代适配'},
+      {s:'警察局',t:'衙门',n:'朝代适配'},
+      {s:'手机',t:'传信物件',n:'道具适配'},
+    ]},
+  { id:'dict_time_modern', name:'现代时间规范', type:'mapping', override:false, updated:'2026-11-21', desc:'统一现代剧时间表述为 24 小时制口播规范。',
+    items:[
+      {s:'下午三点',t:'15 点',n:'口播规范'},
+      {s:'半夜十二点',t:'0 点',n:'口播规范'},
+      {s:'早上八点',t:'8 点',n:'口播规范'},
+    ]},
+  { id:'dict_emotion_tier', name:'情绪分级映射', type:'mapping', override:false, updated:'2026-11-20', desc:'把模糊情绪词映射为三级强度标签，供配音与配乐参考。',
+    items:[
+      {s:'有点生气',t:'怒 I 级',n:'强度分级'},
+      {s:'暴怒',t:'怒 III 级',n:'强度分级'},
+      {s:'有点开心',t:'喜 I 级',n:'强度分级'},
+      {s:'狂喜',t:'喜 III 级',n:'强度分级'},
+    ]},
+  { id:'dict_camera_vocab', name:'运镜术语映射', type:'mapping', override:false, updated:'2026-11-19', desc:'把口语运镜说法映射为标准摄影术语，供运镜指令生成。',
+    items:[
+      {s:'怼脸拍',t:'面部特写推镜',n:'术语规范'},
+      {s:'绕着拍',t:'环绕运镜 180°',n:'术语规范'},
+      {s:'拉远',t:'缓慢拉出至全景',n:'术语规范'},
+      {s:'晃镜头',t:'手持微晃',n:'术语规范'},
+    ]},
+  { id:'dict_dialect', name:'方言转普通话', type:'mapping', override:false, updated:'2026-11-18', desc:'台词中方言词的普通话映射，保留风味词白名单。',
+    items:[
+      {s:'啥子嘛',t:'什么呀',n:'川渝'},
+      {s:'莫得',t:'没有',n:'川渝'},
+      {s:'俺',t:'我',n:'北方'},
+    ]},
+  { id:'dict_food_street', name:'街头吃食映射', type:'mapping', override:false, updated:'2026-11-18', desc:'夜市吃食戏的标准化写法，规避具体品牌与门店。',
+    items:[
+      {s:'烤串',t:'炭火小食',n:'去品牌化'},
+      {s:'奶茶',t:'手作茶饮',n:'去品牌化'},
+      {s:'麻辣烫',t:'热汤涮煮',n:'去品牌化'},
+    ]},
+  { id:'dict_medical_lite', name:'轻医疗词汇映射', type:'mapping', override:false, updated:'2026-11-17', desc:'轻医疗情节的合规表述映射，避免诊疗指导嫌疑。',
+    items:[
+      {s:'吃药',t:'遵嘱服用',n:'合规表述'},
+      {s:'打针',t:'接受处置',n:'合规表述'},
+      {s:'手术',t:'专科处置',n:'合规表述'},
+    ]},
+  { id:'word_list_violence', name:'暴力词黑名单', type:'word_list', override:false, updated:'2026-11-16', desc:'禁止出现的暴力词汇表，命中即阻断并要求改写。',
+    words:['斩首','肢解','虐打','枪决','血溅','开膛','勒死','活埋','爆头','穿刺'] },
+  { id:'word_list_body', name:'身体部位规范词表', type:'word_list', override:false, updated:'2026-11-15', desc:'身体部位涉敏表述的规范词表，命中需替换为侧写描述。',
+    words:['锁骨特写','腰线','大腿根','胸口贴','浴巾滑落','湿身'] },
+  { id:'word_list_brand', name:'品牌词过滤表', type:'word_list', override:false, updated:'2026-11-14', desc:'真实品牌与商标词过滤，命中需去品牌化改写。',
+    words:['iPhone','特斯拉','茅台','可口可乐','LV','香奈儿'] },
+  { id:'word_list_ad', name:'广告用语过滤表', type:'word_list', override:false, updated:'2026-11-13', desc:'违反广告法的极限用语过滤表。',
+    words:['全网第一','史上最低','绝对有效','百分百根治','永不复发'] },
+  { id:'word_list_politics', name:'时政词过滤表', type:'word_list', override:false, updated:'2026-11-12', desc:'时政敏感词过滤，命中直接阻断提交。',
+    words:['领导人','政治局','国策','台海','军演'] },
+];
+
+const STYLE = {
+  id:'std_styler_v2', name:'全局视觉画风基准', override:true, updated:'2026-11-26',
+  desc:'剧目级 11 维视觉参数矩阵：锁定全集的流派基底、人物骨相、光影法则与核心色盘，并为分镜与出片提供统一视觉契约。进入具体剧目后可保存剧目微调。',
+  h3:'雨夜天台，一通不该接的电话，把程屿重新拖回旧案——15 秒钩子直切对决。',
+  core:'雾都谜案 · 全集资产核心：程屿（刑侦顾问）、沈茉（调查记者）、旧录音笔、雨夜天台与巷口。',
+  slots:{
+    s1:'都市悬疑 · 写实冷调 · 轻霓虹',
+    s2:'面部立体、下颌线清晰，身形挺拔，服化贴合职业身份',
+    s3:'低调布光为主，侧逆光勾勒轮廓，夜景光源全部入画',
+    s4:'暗夜蓝 #0F1B2D · 靛灰 #1E293B · 雾蓝 #3E5C76 · 银灰 #B8C4D9 · 月白 #E8EDF5',
+    s5:'雨夜城市、湿反射地面、玻璃与混凝土的冷质感',
+    s6:'中近景 35–50mm，特写 85mm，浅景深虚化',
+    s7:'皮革、金属冷光、雨滴高光',
+    s8:'缓推缓拉为主，对话正反打，打戏禁止甩镜',
+    s9:'霓虹辉光、雨丝粒子，克制使用',
+    s10:'无血腥特写、无未成年人涉险、无真实品牌',
+    s11:'多余手指、文字乱码、面部畸变、logo 水印',
+  },
+  slotMeta:[
+    {g:'组一 · 流派、人物骨相、光影与核心色盘 (1–4)', keys:['s1','s2','s3','s4'], names:{s1:'流派基底',s2:'人物骨相',s3:'光影法则',s4:'核心色盘'}},
+    {g:'组二 · 空间氛围、焦段、材质与运镜 (5–8)', keys:['s5','s6','s7','s8'], names:{s5:'空间氛围',s6:'焦段倾向',s7:'材质表现',s8:'运镜规范'}},
+    {g:'组三 · 特效、边界锁与负向严禁项 (9–11)', keys:['s9','s10','s11'], names:{s9:'特效规则',s10:'边界锁',s11:'负向严禁项'}},
+  ],
+};
+
+/* ==========================================================
+   全局状态
+   ========================================================== */
+const state = {
+  tab:'all', sub:'all', search:'',
+  sel:{type:'prompt', id:'script_draft'},
+  showDiff:false, sandboxOpen:true, descOpen:false,
+  pEdit:{}, dEdit:{}, sEdit:null,
+  varVals:{}, varExpanded:false, model:'', temp:'0.5',
+  lastField:'user', jsonMode:false, jsonOk:true, dryText:'',
+  sand:{role:'程屿',scene:'雨夜天台',action:'把录音笔塞进沈茉手里，转身挡住巷口来人'},
+  styleOut:null,
+  runState:'idle', runResult:null,
+  pending:null,
+};
+const el = id => document.getElementById(id);
+const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const curItem = () => {
+  const {type,id} = state.sel;
+  if(type==='prompt') return PROMPTS.find(p=>p.id===id);
+  if(type==='dict')   return DICTS.find(d=>d.id===id);
+  return STYLE;
+};
+
+/* —— 编辑态（草稿） —— */
+function pEditOf(p){
+  if(!state.pEdit[p.id]) state.pEdit[p.id] = {system:p.sys, user:p.usr};
+  return state.pEdit[p.id];
+}
+function dEditOf(d){
+  if(!state.dEdit[d.id]) state.dEdit[d.id] = {items: JSON.parse(JSON.stringify(d.items||[])), words: JSON.parse(JSON.stringify(d.words||[])), rawJson:''};
+  return state.dEdit[d.id];
+}
+function sEditOf(){
+  if(!state.sEdit) state.sEdit = {slots:{...STYLE.slots}, h3:STYLE.h3, core:STYLE.core};
+  return state.sEdit;
+}
+function isDirty(){
+  const it = curItem();
+  if(state.sel.type==='prompt'){
+    const e = pEditOf(it);
+    return e.system !== it.sys || e.user !== it.usr;
+  }
+  if(state.sel.type==='dict'){
+    const e = dEditOf(it);
+    if(state.jsonMode) return e.rawJson !== JSON.stringify(it.items||it.words, null, 2);
+    return it.type==='mapping'
+      ? JSON.stringify(e.items) !== JSON.stringify(it.items)
+      : JSON.stringify(e.words) !== JSON.stringify(it.words);
+  }
+  const e = sEditOf();
+  return JSON.stringify(e.slots) !== JSON.stringify(STYLE.slots) || e.h3 !== STYLE.h3 || e.core !== STYLE.core;
+}
+function varUsage(p, e){
+  const text = e.system + '\n' + e.user;
+  const used = new Set();
+  (text.match(/\{\{\s*(\w+)\s*\}\}/g)||[]).forEach(m=>used.add(m.replace(/[{}\s]/g,'')));
+  return used;
+}
+
+/* ==========================================================
+   Toast
+   ========================================================== */
+function toast(msg, kind){
+  kind = kind||'info';
+  const t = document.createElement('div');
+  t.className = 'toast '+kind;
+  t.innerHTML = icSvg(kind==='ok'?'check':kind==='warn'?'warn':'info', 15) + '<span>'+esc(msg)+'</span>';
+  el('toasts').appendChild(t);
+  setTimeout(()=>{ t.style.opacity='0'; t.style.transition='opacity .25s'; }, 2200);
+  setTimeout(()=>t.remove(), 2500);
+}
+
+/* ==========================================================
+   左栏目录
+   ========================================================== */
+const SUBS = [
+  {key:'all', label:'全部'}, {key:'script', label:'转剧本'}, {key:'plan', label:'大纲'},
+  {key:'moderation', label:'降敏'}, {key:'assets', label:'资产'}, {key:'storyboard', label:'分镜'},
+  {key:'style_review', label:'画风与评审'},
+];
+function subMatch(cat){
+  if(state.sub==='all') return true;
+  if(state.sub==='style_review') return cat==='style'||cat==='review';
+  return cat===state.sub;
+}
+function renderSubChips(){
+  const box = el('subChips');
+  if(state.tab!=='prompt'){ box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  box.innerHTML = SUBS.map(s=>'<button class="fchip '+(state.sub===s.key?'on':'')+'" data-act="sub" data-sub="'+s.key+'">'+s.label+'</button>').join('');
+}
+function rowHtml(it, type){
+  const sel = state.sel.type===type && state.sel.id===it.id;
+  const dirty = sel && isDirty();
+  const dot = dirty ? '<i class="dot dot-warn" title="未保存修改"></i>' : (it.override ? '<i class="dot dot-info" title="剧目级已覆写"></i>' : '');
+  return '<button class="crow '+(sel?'on':'')+'" data-act="sel" data-type="'+type+'" data-id="'+it.id+'">'
+    + '<span class="crow-t"><span>'+esc(it.name)+'</span>'+dot+'</span>'
+    + '<span class="crow-s">'+esc(it.id)+'</span></button>';
+}
+function renderCatalog(){
+  renderSubChips();
+  const list = el('catList');
+  const q = state.search.trim().toLowerCase();
+  const hit = it => !q || it.name.toLowerCase().includes(q) || it.id.toLowerCase().includes(q);
+  let html = '';
+  const ghead = (label, count) => '<div class="ghead"><span>'+label+'</span><span class="gcount">'+count+'</span></div>';
+
+  if(state.tab==='all' || state.tab==='style'){
+    const styles = STYLE && hit(STYLE) ? [STYLE] : [];
+    html += ghead('视觉画风中枢 (Style Cards)', styles.length);
+    html += styles.map(s=>rowHtml(s,'style')).join('') || '<div class="shead">无匹配画风卡</div>';
+  }
+  if(state.tab==='all' || state.tab==='prompt'){
+    let ps = PROMPTS.filter(hit);
+    if(state.tab==='prompt') ps = ps.filter(p=>subMatch(p.cat));
+    html += ghead('大模型提示词指令', ps.length);
+    if(state.tab==='prompt' && state.sub==='all' && !q){
+      Object.keys(CATS).forEach(cat=>{
+        const grp = ps.filter(p=>p.cat===cat);
+        if(!grp.length) return;
+        html += '<div class="shead">'+CATS[cat]+'</div>' + grp.map(p=>rowHtml(p,'prompt')).join('');
+      });
+    } else {
+      html += ps.map(p=>rowHtml(p,'prompt')).join('') || '<div class="shead">无匹配指令</div>';
+    }
+  }
+  if(state.tab==='all' || state.tab==='dict'){
+    const ds = DICTS.filter(hit);
+    html += ghead('规范控制词典', ds.length);
+    html += ds.map(d=>rowHtml(d,'dict')).join('') || '<div class="shead">无匹配词典</div>';
+  }
+  list.innerHTML = html;
+}
+function renderSeg(){
+  el('segTabs').querySelectorAll('button').forEach(b=>b.classList.toggle('on', b.dataset.tab===state.tab));
+}
+
+/* ==========================================================
+   中栏顶栏（面包屑 + 动作组）
+   ========================================================== */
+function saveBtnHtml(){
+  const dirty = isDirty();
+  const it = curItem();
+  const label = state.sel.type==='dict' ? '保存词典' : state.sel.type==='style' ? '保存剧目微调' : '保存覆写';
+  if(dirty){
+    return '<button class="btn btn-cta" data-act="save" id="saveBtn" title="Ctrl/Cmd + S">'+icSvg('check',14)+'<span>'+label+'</span><kbd class="kbd">⌘S</kbd></button>';
+  }
+  return '<button class="btn btn-outline" id="saveBtn" disabled>'+icSvg('check',14)+'<span>已保存</span></button>';
+}
+function renderCrumb(){
+  const it = curItem();
+  const {type} = state.sel;
+  const catName = type==='prompt' ? CATS[it.cat] : type==='dict' ? (it.type==='mapping'?'映射表':'词汇表') : '画风';
+  const dirty = isDirty();
+  el('crumb').innerHTML =
+    '<span class="crumb-cat">'+catName+'</span><span class="crumb-sep">/</span>'
+    + '<span class="crumb-id">'+esc(it.id)+'</span>'
+    + (it.override ? '<span class="badge badge-info">剧目级已覆写</span>' : '<span class="badge badge-muted">出厂默认规范</span>')
+    + (dirty ? '<span class="badge badge-warn" id="dirtyBadge"><i class="dot dot-warn"></i>未保存草稿</span>' : '');
+}
+function renderActions(){
+  const {type} = state.sel;
+  const it = curItem();
+  let h = '';
+  if(type==='prompt' && it.override) h += '<button class="btn btn-ghost" data-act="reset" title="恢复出厂默认">'+icSvg('rotate',14)+'<span>恢复默认</span></button>';
+  if(type==='prompt') h += '<button class="btn '+(state.showDiff?'btn-active':'btn-outline')+'" data-act="diff">'+icSvg('copy',14)+'<span>对比出厂</span></button>';
+  if(type==='dict')   h += '<button class="btn '+(state.jsonMode?'btn-active':'btn-outline')+'" data-act="raw">RAW JSON</button>';
+  h += '<button class="btn btn-outline" data-act="inspector">'+icSvg('eye',14)+'<span>透视镜装配</span></button>';
+  h += '<span class="vdiv"></span>';
+  h += saveBtnHtml();
+  h += '<span class="vdiv"></span>';
+  h += '<button class="btn btn-ghost btn-icon" data-act="sbToggle" title="收起 / 展开沙箱">'+icSvg(state.sandboxOpen?'prClose':'prOpen',16)+'</button>';
+  el('actions').innerHTML = h;
+  el('sandboxPanel').classList.toggle('hidden', !state.sandboxOpen);
+}
+
+/* ==========================================================
+   中栏画布
+   ========================================================== */
+function heroHtml(it, extraMeta){
+  const {type} = state.sel;
+  const catName = type==='prompt' ? CATS[it.cat] : type==='dict' ? (it.type==='mapping'?'映射表':'词汇表') : '画风';
+  const long = it.desc && it.desc.length > 120;
+  const meta = extraMeta || [];
+  return '<div class="hero">'
+    + '<div class="hero-line"><span class="badge badge-muted">'+catName+'</span>'
+    + '<span class="mono-id">'+esc(it.id)+'</span>'
+    + (it.override ? '<span class="badge badge-info">剧目级已覆写</span>' : '<span class="badge badge-muted">出厂默认规范</span>')
+    + '</div>'
+    + '<h1 class="t-display">'+esc(it.name)+'</h1>'
+    + '<p class="hero-desc '+(long && !state.descOpen ? 'clamp':'')+'" id="heroDesc">'+esc(it.desc||'')+'</p>'
+    + (long ? '<button class="hero-desc-toggle" data-act="descToggle">'+(state.descOpen?'收起说明':'展开说明')+'</button>' : '')
+    + '<div class="hero-meta">'+meta.map(m=>'<span class="mi"><i>'+m[0]+'</i><b'+(m[2]?' class="warn"':'')+'>'+m[1]+'</b></span>').join('')+'</div>'
+    + '</div>';
+}
+function statsOf(text){
+  const vars = (text.match(/\{\{\s*\w+\s*\}\}/g)||[]).length;
+  return (text.length)+' 字 · ~'+Math.round(text.length/4)+' tok · '+vars+' 变量';
+}
+function wellHtml(field, value){
+  return '<div class="well"><textarea class="well-ta" data-field="'+field+'" spellcheck="false" '
+    + 'placeholder="以 {{variable}} 引用插槽变量…">'+esc(value)+'</textarea></div>';
+}
+function diffStats(p, e, field){
+  const a = (field==='system'?p.fSys:p.fUsr).split('\n');
+  const b = (field==='system'?e.system:e.user).split('\n');
+  const d = diffLines(a, b);
+  return '<span class="badge badge-success">+'+d.add+'</span><span class="badge badge-danger">−'+d.del+'</span>'
+    + '<span class="dstext">行改动 · 对比出厂标准</span>';
+}
+function diffPaneHtml(field, p, e){
+  const a = (field==='system'?p.fSys:p.fUsr).split('\n');
+  const b = (field==='system'?e.system:e.user).split('\n');
+  const d = diffLines(a, b);
+  const lines = d.marks.map(m=>'<div class="dline '+(m.t==='del'?'del':'')+'">'+(m.l ? esc(m.l) : '&nbsp;')+'</div>').join('');
+  return '<div class="diffwrap"><div class="diffstats" id="diffStats-'+field+'">'+diffStats(p,e,field)+'</div>'
+    + '<div class="diffgrid"><div class="dpane"><div class="dpane-hd">出厂标准</div>'+lines+'</div>'
+    + wellHtml(field, field==='system'?e.system:e.user) + '</div></div>';
+}
+/* 轻量 LCS 行级对比 */
+function diffLines(a, b){
+  const n=a.length, m=b.length;
+  const dp = Array.from({length:n+1},()=>new Array(m+1).fill(0));
+  for(let i=n-1;i>=0;i--) for(let j=m-1;j>=0;j--)
+    dp[i][j] = a[i]===b[j] ? dp[i+1][j+1]+1 : Math.max(dp[i+1][j], dp[i][j+1]);
+  const marks=[]; let i=0,j=0,del=0,add=0;
+  while(i<n && j<m){
+    if(a[i]===b[j]){ marks.push({t:'same',l:a[i]}); i++; j++; }
+    else if(dp[i+1][j+1] >= Math.max(dp[i+1][j], dp[i][j+1])){ marks.push({t:'del',l:a[i]}); del++; add++; i++; j++; }
+    else if(dp[i+1][j] >= dp[i][j+1]){ marks.push({t:'del',l:a[i]}); del++; i++; }
+    else { add++; j++; }
+  }
+  while(i<n){ marks.push({t:'del',l:a[i]}); del++; i++; }
+  return {marks, del, add};
+}
+function varChipHtml(p, used, missingReq){
+  return p.vars.map(v=>{
+    const isUsed = used.has(v.key);
+    const isMiss = missingReq.includes(v.key);
+    const cls = isUsed ? 'vchip-ok' : isMiss ? 'vchip-warn' : 'vchip-dash';
+    const tip = isMiss ? '必填变量尚未写入模板' : isUsed ? '已引用 · 点击插入到光标处' : '选填 · 点击插入到光标处';
+    return '<button class="vchip '+cls+'" data-act="insVar" data-key="'+v.key+'" title="'+tip+'">{{'+v.key+'}}</button>';
+  }).join('');
+}
+function contractTableHtml(p, used){
+  const rows = p.vars.map(v=>{
+    const inSys = pEditOf(p).system.includes('{{'+v.key+'}}');
+    const inUsr = pEditOf(p).user.includes('{{'+v.key+'}}');
+    const miss = v.required && !inSys && !inUsr;
+    const pos = (inSys?'<span class="badge badge-muted">System</span>':'') + (inUsr?'<span class="badge badge-muted">User</span>':'')
+      + (!inSys&&!inUsr ? (v.required?'<span class="badge badge-warn">必填未写入</span>':'<span class="badge badge-outline">未引用</span>') : '');
+    return '<tr'+(miss?' class="reqmiss"':'')+'>'
+      + '<td><span class="vkey">{{'+v.key+'}}</span><span class="vname">'+esc(v.label)+'</span></td>'
+      + '<td>'+(v.required?'<span class="req-tag">必填</span>':'<span class="badge badge-outline">选填</span>')+'</td>'
+      + '<td><span class="sample">'+esc(v.sample)+'</span></td>'
+      + '<td>'+pos+'</td></tr>';
+  }).join('');
+  const missReq = p.vars.filter(v=>v.required && !used.has(v.key));
+  const cov = p.vars.filter(v=>used.has(v.key)).length + '/' + p.vars.length;
+  return '<section class="pcard"><div class="pcard-hd"><div class="hd-main"><div class="hd-row"><h3 class="t-title">插槽变量契约</h3></div>'
+    + '<p class="hd-sub">变量注入优先级：沙箱示例值 &gt; 管线默认值；必填变量缺失将阻断编译</p></div>'
+    + '<span class="hd-stats">覆盖率 '+cov+'</span></div>'
+    + '<div class="pcard-bd" style="padding-top:4px"><table class="tbl">'
+    + '<thead><tr><th>变量</th><th>约束</th><th>示例值</th><th>已注入位置</th></tr></thead><tbody>'+rows+'</tbody></table>'
+    + (missReq.length ? '<div class="covwarn">'+icSvg('warn',14)+'必填变量 '+missReq.map(v=>'{{'+v.key+'}}').join('、')+' 尚未写入任何模板</div>' : '')
+    + '</div></section>';
+}
+function renderCanvasPrompt(){
+  const p = curItem(), e = pEditOf(p);
+  const used = varUsage(p, e);
+  const missReq = p.vars.filter(v=>v.required && !used.has(v.key));
+  const cov = p.vars.filter(v=>used.has(v.key)).length + '/' + p.vars.length;
+  const hero = heroHtml(p, [
+    ['推荐模型', p.model], ['所属类别', CATS[p.cat]+' · '+p.cat],
+    ['最后更新', p.updated], ['契约变量覆盖率', cov, missReq.length>0],
+  ]);
+  const sysCard = '<section class="pcard"><div class="pcard-hd"><div class="hd-main">'
+    + '<div class="hd-row"><h3 class="t-title">System Prompt</h3>'
+    + '<span class="hd-actions"><button class="ibtn" data-act="expand" data-field="system" title="全屏专注编辑">'+icSvg('max',14)+'</button>'
+    + '<button class="ibtn" data-act="copyWell" data-field="system" title="复制">'+icSvg('copy',14)+'</button></span></div>'
+    + '<p class="hd-sub">设定角色、硬性规范与输出契约，全局生效</p></div>'
+    + (state.showDiff ? '' : '<span class="hd-stats">'+statsOf(e.system)+'</span>') + '</div>'
+    + '<div class="pcard-bd">'+(state.showDiff ? diffPaneHtml('system',p,e) : wellHtml('system', e.system))+'</div></section>';
+  const usrCard = '<section class="pcard"><div class="pcard-hd"><div class="hd-main">'
+    + '<div class="hd-row"><h3 class="t-title">User Template</h3>'
+    + '<span class="hd-actions"><button class="ibtn" data-act="expand" data-field="user" title="全屏专注编辑">'+icSvg('max',14)+'</button>'
+    + '<button class="ibtn" data-act="copyWell" data-field="user" title="复制">'+icSvg('copy',14)+'</button></span></div>'
+    + '<p class="hd-sub">注入本集上下文与原文，变量在渲染时替换</p></div>'
+    + (state.showDiff ? '' : '<span class="hd-stats">'+statsOf(e.user)+'</span>') + '</div>'
+    + '<div class="pcard-bd">'+(state.showDiff ? diffPaneHtml('user',p,e) : wellHtml('user', e.user))+'</div></section>';
+  const varBar = '<section class="pcard"><div class="pcard-hd"><div class="hd-main"><div class="hd-row"><h3 class="t-title">插槽变量</h3></div>'
+    + '<p class="hd-sub vbar-hint">点击变量插入到当前光标位置（System / User 双向）</p></div>'
+    + '<span class="hd-stats">已引用 '+used.size+' / '+p.vars.length+'</span></div>'
+    + '<div class="pcard-bd vchips">'+varChipHtml(p, used, missReq.map(v=>v.key))+'</div></section>';
+  el('canvasBody').innerHTML = hero
+    + '<h2 class="t-heading t2">指令编排模板</h2>'
+    + sysCard + varBar + usrCard
+    + contractTableHtml(p, used);
+}
+function renderCanvasDict(){
+  const d = curItem(), e = dEditOf(d);
+  const count = d.type==='mapping' ? e.items.length : e.words.length;
+  const hero = heroHtml(d, [
+    ['词条数', count], ['类型', d.type==='mapping'?'mapping':'word_list'],
+    ['最后更新', d.updated],
+  ]);
+  let body = '';
+  if(state.jsonMode){
+    const bad = !state.jsonOk;
+    body = '<section class="pcard"><div class="pcard-hd"><div class="hd-main">'
+      + '<div class="hd-row"><h3 class="t-title">RAW JSON</h3>'
+      + '<span class="hd-actions"><button class="ibtn" data-act="copyWell" data-field="raw" title="复制">'+icSvg('copy',14)+'</button></span></div>'
+      + '<p class="hd-sub">直接编辑词条 JSON，保存时校验语法</p></div>'
+      + (bad ? '<span class="badge badge-danger">JSON 解析失败</span>' : '<span class="badge badge-success">JSON 有效</span>') + '</div>'
+      + '<div class="pcard-bd"><div class="well"><textarea class="well-ta" data-field="raw" spellcheck="false" style="min-height:320px">'+esc(state.jsonMode? (e.rawJson||JSON.stringify(d.type==='mapping'?e.items:e.words,null,2)) : '')+'</textarea></div></div></section>';
+  } else if(d.type==='mapping'){
+    const q = state.search.trim();
+    const rows = e.items.filter(x=>!q || (x.s+x.t+(x.n||'')).includes(q));
+    body = '<h2 class="t-heading t2">词条管理</h2>'
+      + '<section class="pcard"><div class="pcard-hd"><div class="hd-main">'
+      + '<div class="hd-row"><h3 class="t-title">映射表</h3><span class="hd-stats">'+rows.length+' / '+e.items.length+' 条</span></div>'
+      + '<p class="hd-sub">source 原词 → target 替换词，管线命中即替换</p></div>'
+      + '<div style="display:flex;gap:8px;align-items:center">'
+      + '<button class="btn btn-outline" data-act="addEntry" style="height:32px">'+icSvg('plus',14)+'添加词条</button></div></div>'
+      + '<div class="pcard-bd"><div class="mtable">'
+      + rows.map((x)=>'<div class="mrow" data-si="'+e.items.indexOf(x)+'">'
+        + '<input class="ipt" data-df="s" value="'+esc(x.s)+'" placeholder="原词 source"/>'
+        + '<span class="arr">→</span>'
+        + '<input class="ipt" data-df="t" value="'+esc(x.t)+'" placeholder="替换词 target"/>'
+        + '<input class="ipt" data-df="n" value="'+esc(x.n||'')+'" placeholder="备注 note"/>'
+        + '<button class="delb" data-act="delEntry" title="删除词条">'+icSvg('trash',14)+'</button></div>').join('')
+      + (rows.length? '' : '<div class="hintline">无匹配词条，清空筛选后重试。</div>')
+      + '</div></div></section>';
+  } else {
+    const q = state.search.trim();
+    const ws = e.words.filter(w=>!q || w.includes(q));
+    body = '<h2 class="t-heading t2">词条管理</h2>'
+      + '<section class="pcard"><div class="pcard-hd"><div class="hd-main">'
+      + '<div class="hd-row"><h3 class="t-title">词汇表</h3><span class="hd-stats">'+ws.length+' / '+e.words.length+' 条</span></div>'
+      + '<p class="hd-sub">命中即阻断提交，需按词典规则改写</p></div>'
+      + '<button class="btn btn-outline" data-act="addEntry" style="height:32px">'+icSvg('plus',14)+'添加词条</button></div>'
+      + '<div class="pcard-bd"><div class="wordgrid">'
+      + ws.map((w)=>'<div class="witem"><input value="'+esc(w)+'" data-df="w"/>'
+        + '<button class="delb" data-act="delEntry">'+icSvg('trash',13)+'</button></div>').join('')
+      + (ws.length? '' : '<div class="hintline">无匹配词条。</div>')
+      + '</div></div></section>';
+  }
+  el('canvasBody').innerHTML = hero + body;
+}
+function renderCanvasStyle(){
+  const s = sEditOf();
+  const hero = heroHtml(STYLE, [
+    ['参数槽位', '11'], ['H3 开场钩子', '已配置'], ['最后更新', STYLE.updated],
+  ]);
+  const groups = STYLE.slotMeta.map(g=>{
+    const slots = g.keys.map(k=>{
+      const ban = k==='s11' ? ' slot-ban' : '';
+      return '<div class="slot'+ban+'"><div class="slab"><span class="sidx">'+k.replace('s','')+'</span><span class="sname">'+g.names[k]+'</span></div>'
+        + '<textarea data-slot="'+k+'" spellcheck="false">'+esc(s.slots[k])+'</textarea></div>';
+    }).join('');
+    return '<div><div class="gsec-hd"><span class="t-title">'+g.g+'</span></div>'
+      + '<section class="pcard" style="margin-top:8px"><div class="pcard-bd"><div class="slotgrid">'+slots+'</div></div></section></div>';
+  }).join('');
+  const extra = '<section class="pcard"><div class="pcard-hd"><div class="hd-main"><div class="hd-row"><h3 class="t-title">剧目级覆写字段</h3></div>'
+    + '<p class="hd-sub">H3 开场钩子与资产核心中文描述，随画风矩阵一并保存</p></div></div>'
+    + '<div class="pcard-bd" style="display:flex;flex-direction:column;gap:14px">'
+    + '<div><span class="f-label">H3 开场钩子</span><textarea class="ipt-ta" data-sf="h3" spellcheck="false">'+esc(s.h3)+'</textarea></div>'
+    + '<div><span class="f-label">资产核心中文描述</span><textarea class="ipt-ta" data-sf="core" spellcheck="false">'+esc(s.core)+'</textarea></div>'
+    + '</div></section>';
+  el('canvasBody').innerHTML = hero
+    + '<h2 class="t-heading t2">11 维视觉参数矩阵</h2>' + groups + extra;
+}
+function renderCanvas(){
+  const t = state.sel.type;
+  el('canvasMain').classList.toggle('diff', state.showDiff && t==='prompt');
+  el('stage').classList.toggle('diff', state.showDiff && t==='prompt');
+  if(t==='prompt') renderCanvasPrompt();
+  else if(t==='dict') renderCanvasDict();
+  else renderCanvasStyle();
+}
+
+/* ==========================================================
+   右栏沙箱
+   ========================================================== */
+function varValsOf(p){
+  if(!state.varVals[p.id]) state.varVals[p.id] = Object.fromEntries(p.vars.map(v=>[v.key, v.sample]));
+  return state.varVals[p.id];
+}
+function renderTemplate(tpl, vals){
+  return esc(tpl).replace(/\{\{\s*(\w+)\s*\}\}/g, function(m,k){
+    const v = (vals[k]!==undefined ? String(vals[k]) : '').trim();
+    return v ? '<span class="hl-ok">'+esc(v)+'</span>' : '<span class="hl-warn">{{'+k+'}}</span>';
+  });
+}
+function updateTokenBadge(){
+  const it = curItem();
+  let n = 0;
+  if(state.sel.type==='prompt'){
+    const e = pEditOf(it), vals = varValsOf(it);
+    n = e.system.length + e.user.length + Object.values(vals).join('').length;
+  } else if(state.sel.type==='dict'){
+    const e = dEditOf(it);
+    n = JSON.stringify(it.type==='mapping'?e.items:e.words).length;
+  } else {
+    const e = sEditOf();
+    n = JSON.stringify(e.slots).length + e.h3.length + e.core.length;
+  }
+  el('tokBadge').textContent = '~'+Math.round(n/4)+' tok';
+}
+function renderSandboxPrompt(){
+  const p = curItem(), e = pEditOf(p), vals = varValsOf(p);
+  const used = varUsage(p, e);
+  const shownVars = p.vars.filter(v=>used.has(v.key));
+  const hiddenCount = p.vars.length - shownVars.length;
+  const listVars = state.varExpanded ? p.vars : shownVars.slice(0,4);
+  const tuneFolded = state.tuneFolded;
+  const sec1 = '<div class="sect" id="sect1"><div class="sect-hd"><span class="sect-title">模型覆盖与变量注入</span></div><div class="sect-bd">'
+    + '<button class="foldrow" data-act="fold" data-target="tuneBox"><span style="display:inline-flex;align-items:center;gap:6px">'+icSvg('sliders',13)+'调参 · 模型 / 温度</span><span class="fold-chev" style="display:flex">'+icSvg('chevD',14)+'</span></button>'
+    + '<div id="tuneBox" class="'+(tuneFolded?'hidden':'')+'" style="margin-bottom:12px">'
+    + '<span class="f-label">模型 model（留空沿用网关默认）</span>'
+    + '<input class="ipt" id="modelIpt" value="'+esc(state.model)+'" placeholder="GLM-4.7" style="margin-bottom:10px"/>'
+    + '<span class="f-label">温度 temperature</span>'
+    + '<div class="tempchips">'+['0.3','0.5','0.7'].map(t=>'<button class="tchip '+(state.temp===t?'on':'')+'" data-act="temp" data-t="'+t+'">'+t+'</button>').join('')
+    + '<input class="ipt tnum" id="tempIpt" value="'+esc(state.temp)+'"/></div></div>'
+    + '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px"><span class="f-label" style="margin:0">插槽变量（模板实际出现）</span>'
+    + '<button class="mini" data-act="resetVars">'+icSvg('rotate',12)+'重置示例值</button></div>'
+    + listVars.map(v=>'<div class="vfield"><div class="vlab"><span class="vname">'+esc(v.label)+'</span>'
+      + '<span class="vkey">{{'+v.key+'}}</span>'+(v.required?'<span class="req-tag">必填</span>':'')+'</div>'
+      + '<input class="ipt" data-var="'+v.key+'" value="'+esc(vals[v.key]!==undefined?vals[v.key]:'')+'" placeholder="填入示例值…"/></div>').join('')
+    + (p.vars.length>4 ? '<button class="mini wfull" style="justify-content:center" data-act="varToggle">'+(state.varExpanded?'收起':'展开全部 '+p.vars.length+' 个')+'</button>' : (hiddenCount? '<div class="hintline" style="margin-top:8px">另有 '+hiddenCount+' 个未引用变量，展开后可预填。</div>':''))
+    + '</div></div>';
+  const asm = '<div class="asm" id="asmBody"><span class="asm-tag">SYSTEM</span>\n' + renderTemplate(e.system, vals)
+    + '\n<span class="asm-tag" style="margin-top:8px">USER</span>\n' + renderTemplate(e.user, vals) + '</div>';
+  const sec2 = '<div class="sect"><div class="sect-hd"><span class="sect-title">实时组装预览</span>'
+    + '<span class="legend"><span class="lg"><span class="sw" style="background:var(--success-a15);border:1px solid var(--success-a50)"></span>已注入</span>'
+    + '<span class="lg"><span class="sw" style="background:var(--warning-a15);border:1px solid var(--warning-a40)"></span>未填</span>'
+    + '<button class="ibtn" data-act="copyAsm" title="复制组装文本">'+icSvg('copy',14)+'</button></span></div>'
+    + '<div class="sect-bd">'+asm+'</div></div>';
+  let runHtml;
+  if(state.runState==='idle'){
+    runHtml = '<div class="run-idle">填好变量后点击下方试跑，<br/>或按 <kbd class="kbd">⌘/Ctrl + Enter</kbd></div>';
+  } else if(state.runState==='running'){
+    runHtml = '<div style="display:flex;align-items:center;gap:8px;padding:14px 4px"><span class="spinner"></span>'
+      + '<span class="t-label" style="color:var(--muted-foreground)">'+(state.model||'GLM-4.7')+' · 推理生成中…</span></div>';
+  } else {
+    const r = state.runResult;
+    runHtml = '<div class="run-hd"><span class="badge badge-muted">'+esc(r.model)+'</span>'
+      + '<span class="badge badge-success">'+r.ms+' ms</span><span class="badge badge-muted">~'+r.tok+' tok</span>'
+      + '<button class="ibtn" data-act="copyOut" title="复制结果" style="margin-left:auto">'+icSvg('copy',14)+'</button></div>'
+      + '<pre class="runout">'+esc(r.text)+'</pre>';
+  }
+  const sec3 = '<div class="sect"><div class="sect-hd"><span class="sect-title">试跑响应</span>'
+    + '<span class="hd-stats">单测试跑 · 不落库</span></div><div class="sect-bd" id="runBody">'+runHtml+'</div></div>';
+  el('sandboxBody').innerHTML = sec1+sec2+sec3;
+  el('sandboxDock').classList.remove('hidden');
+  el('sandboxDock').innerHTML = '<button class="btn btn-cta dockbtn" data-act="run" '+(state.runState==='running'?'disabled':'')+'>'
+    + (state.runState==='running' ? '<span class="spinner" style="border-top-color:#fff"></span>模型推理中…' : icSvg('zap',15)+'立即单测试跑 (Test Run)') + '</button>';
+}
+function renderSandboxDict(){
+  const d = curItem(), e = dEditOf(d);
+  const count = d.type==='mapping' ? e.items.length : e.words.length;
+  const draftAdd = isDirty() ? (d.type==='mapping' ? e.items.length - d.items.length : e.words.length - d.words.length) : 0;
+  const sec1 = '<div class="sect"><div class="sect-hd"><span class="sect-title">词典摘要</span></div><div class="sect-bd"><div class="kv">'
+    + '<div class="kvrow"><span class="k">类型</span><span class="v"><span class="badge badge-muted">'+(d.type==='mapping'?'mapping 映射表':'word_list 词汇表')+'</span></span></div>'
+    + '<div class="kvrow"><span class="k">词条数</span><span class="v">'+count+(draftAdd>0?' <span class="badge badge-warn">草稿 +'+draftAdd+'</span>':'')+'</span></div>'
+    + '<div class="kvrow"><span class="k">覆写状态</span><span class="v">'+(d.override?'<span class="badge badge-info">剧目级已覆写</span>':'<span class="badge badge-muted">出厂默认规范</span>')+'</span></div>'
+    + '</div></div></div>';
+  const sec2 = '<div class="sect"><div class="sect-hd"><span class="sect-title">规则即时试套 (Dry-Run)</span>'
+    + '<span class="hd-stats">本地模拟 · 含未保存草稿</span></div><div class="sect-bd">'
+    + '<textarea class="ipt-ta dryta" id="dryIpt" spellcheck="false" placeholder="输入一句示例台词或动作描述，实时试套映射规则…">'+esc(state.dryText)+'</textarea>'
+    + '<div class="dryout" id="dryOut">'+dryRunHtml()+'</div></div></div>';
+  const sec3 = '<div class="sect"><button class="btn btn-outline wfull" data-act="inspector">'+icSvg('eye',14)+'在透视镜中查看管线注入</button></div>';
+  el('sandboxBody').innerHTML = sec1+sec2+sec3;
+  el('sandboxDock').classList.add('hidden');
+}
+function dryRunHtml(){
+  const d = curItem(), e = dEditOf(d);
+  const t = state.dryText;
+  if(!t.trim()) return '<span class="hintline">输入示例台词或动作描述，实时显示命中与替换结果。</span>';
+  let hits = 0, out;
+  if(d.type==='mapping'){
+    out = esc(t);
+    const items = e.items.filter(x=>x.s).sort((a,b)=>b.s.length-a.s.length);
+    items.forEach(x=>{
+      const parts = out.split(esc(x.s));
+      hits += parts.length - 1;
+      out = parts.join('<mark class="hl-ok">'+esc(x.t||'∅')+'</mark>');
+    });
+  } else {
+    out = esc(t);
+    e.words.forEach(w=>{
+      const parts = out.split(esc(w));
+      hits += parts.length - 1;
+      out = parts.join('<mark class="hl-bad">'+esc(w)+'</mark>');
+    });
+  }
+  const head = '<div style="margin-bottom:8px"><span class="badge '+(hits?'badge-success':'badge-muted')+'">'+(hits? '命中 '+hits+' 处':'无命中')+'</span>'
+    + (d.type==='word_list' && hits ? ' <span class="badge badge-danger">阻断提交</span>' : '') + '</div>';
+  return head + out;
+}
+function paletteBarHtml(){
+  const m = (sEditOf().slots.s4||'').match(/#[0-9A-Fa-f]{6}\s*[^#·,，;；]*/g) || [];
+  return '<div class="pal">'+m.slice(0,5).map(seg=>{
+    const hex = seg.match(/#[0-9A-Fa-f]{6}/)[0];
+    const name = seg.replace(/#[0-9A-Fa-f]{6}\s*/,'').trim();
+    return '<span class="psw"><i style="background:'+hex+'"></i><b>'+esc(name||hex)+'</b></span>';
+  }).join('')+'</div>';
+}
+function chipify(s){
+  return esc(s).replace(/#([0-9A-Fa-f]{6})\s*([^#\n·,，;；]*)/g, function(m,hex,name){
+    return '<span class="inkchip"><i style="background:#'+hex+'"></i>'+esc(name.trim()||hex)+'</span>';
+  });
+}
+function renderSandboxStyle(){
+  const sec1 = '<div class="sect"><div class="sect-hd"><span class="sect-title">沙箱素材</span>'
+    + '<span class="hd-stats">编译不落库</span></div><div class="sect-bd">'
+    + '<div class="sfield"><span class="f-label">主角角色</span><input class="ipt" data-sand="role" value="'+esc(state.sand.role)+'"/></div>'
+    + '<div class="sfield"><span class="f-label">关键场景</span><input class="ipt" data-sand="scene" value="'+esc(state.sand.scene)+'"/></div>'
+    + '<div class="sfield"><span class="f-label">核心动作</span><input class="ipt" data-sand="action" value="'+esc(state.sand.action)+'"/></div>'
+    + '</div></div>';
+  let outHtml;
+  if(state.styleOut){
+    const o = state.styleOut;
+    outHtml = '<div class="run-hd"><span class="badge badge-muted">全模态编译</span>'
+      + '<span class="badge badge-success">11 槽全部注入</span>'
+      + '<button class="ibtn" data-act="copyStyleOut" title="复制编译结果" style="margin-left:auto">'+icSvg('copy',14)+'</button></div>'
+      + paletteBarHtml()
+      + '<pre class="runout">'+o.text+'</pre>';
+  } else {
+    outHtml = '<div class="run-idle">填入素材后点击下方编译，<br/>生成画风注入的全模态提示词。</div>';
+  }
+  const sec2 = '<div class="sect"><div class="sect-hd"><span class="sect-title">编译输出</span>'
+    + '<span class="hd-stats">色盘条 + 色彩内联芯片</span></div><div class="sect-bd" id="styleOut">'+outHtml+'</div></div>';
+  el('sandboxBody').innerHTML = sec1+sec2;
+  el('sandboxDock').classList.remove('hidden');
+  el('sandboxDock').innerHTML = '<button class="btn btn-cta dockbtn" data-act="compile">'+icSvg('flask',15)+'沙箱编译全模态提示词</button>';
+}
+function renderSandbox(){
+  updateTokenBadge();
+  const t = state.sel.type;
+  if(t==='prompt') renderSandboxPrompt();
+  else if(t==='dict') renderSandboxDict();
+  else renderSandboxStyle();
+}
+
+/* ==========================================================
+   总渲染
+   ========================================================== */
+function renderAll(){
+  renderSeg(); renderCatalog(); renderCrumb(); renderActions(); renderCanvas(); renderSandbox();
+}
+
+/* ==========================================================
+   动作
+   ========================================================== */
+function refreshDirtyUI(){
+  renderCrumb(); renderCatalog();
+  const sb = el('saveBtn');
+  if(sb) sb.outerHTML = saveBtnHtml();
+  if(state.showDiff && state.sel.type==='prompt'){
+    const p = curItem(), e = pEditOf(p);
+    ['system','user'].forEach(f=>{
+      const n = el('diffStats-'+f);
+      if(n) n.innerHTML = diffStats(p,e,f);
+    });
+  }
+  updateTokenBadge();
+}
+function doSave(){
+  if(!isDirty()){ toast('当前内容无改动','info'); return; }
+  const it = curItem();
+  if(state.sel.type==='prompt'){
+    const e = pEditOf(it);
+    it.sys = e.system; it.usr = e.user; it.override = true; it.updated = TODAY;
+  } else if(state.sel.type==='dict'){
+    const e = dEditOf(it);
+    if(state.jsonMode){
+      try{
+        const parsed = JSON.parse(e.rawJson);
+        if(it.type==='mapping') it.items = parsed; else it.words = parsed;
+        it.override = true; it.updated = TODAY;
+      }catch(err){ toast('JSON 解析失败，请检查语法','warn'); return; }
+    } else {
+      if(it.type==='mapping') it.items = e.items; else it.words = e.words;
+      it.override = true; it.updated = TODAY;
+    }
+  } else {
+    const e = sEditOf();
+    STYLE.slots = {...e.slots}; STYLE.h3 = e.h3; STYLE.core = e.core; STYLE.override = true; STYLE.updated = TODAY;
+  }
+  delete state.pEdit[it.id]; delete state.dEdit[it.id]; if(state.sel.type==='style') state.sEdit = null;
+  toast('已保存'+(state.sel.type==='dict'?'词典':state.sel.type==='style'?'剧目微调':'覆写')+' · '+it.id,'ok');
+  renderAll();
+}
+function doSelect(type, id, force){
+  if(!force && isDirty()){ state.pending = {type, id}; el('alertDlg').classList.remove('hidden'); return; }
+  state.sel = {type, id};
+  state.showDiff = false; state.descOpen = false; state.varExpanded = false;
+  state.runState = 'idle'; state.runResult = null; state.styleOut = null;
+  state.dryText = ''; state.jsonMode = false; state.jsonOk = true;
+  if(type==='prompt' && !state.varVals[id]){
+    const p = PROMPTS.find(x=>x.id===id);
+    state.varVals[id] = Object.fromEntries(p.vars.map(v=>[v.key, v.sample]));
+  }
+  renderAll();
+}
+function actRun(){
+  if(state.sel.type==='dict') return;
+  if(state.sel.type==='style'){ actCompile(); return; }
+  state.runState = 'running'; renderSandbox();
+  setTimeout(()=>{
+    state.runResult = {
+      model: state.model || 'GLM-4.7（网关默认）',
+      ms: 1180 + Math.floor(Math.random()*900),
+      tok: 380 + Math.floor(Math.random()*260),
+      text: '场景 #1 · 内 · 夜 · 天台\n程屿推开天台的门，雨声灌进来。\n程屿：（低声）录音在哪？\n沈茉：（后退半步）你先回答我，那天晚上你在哪。\n程屿：（沉默两拍，抬眼）……你想知道真相？\n场景 #2 · 内 · 夜 · 楼道\n（程屿夺门而出，声控灯一盏接一盏熄灭。）',
+    };
+    state.runState = 'done'; renderSandbox();
+    toast('试跑完成','ok');
+  }, 1400);
+}
+function actCompile(){
+  const s = sEditOf();
+  const lines = [
+    '【H3 开场钩子】'+s.h3,
+    '【流派基底】'+chipify(s.slots.s1),
+    '【人物骨相】'+esc(state.sand.role)+'：'+esc(s.slots.s2),
+    '【空间氛围】'+esc(state.sand.scene)+'：'+esc(s.slots.s5),
+    '【核心动作】'+esc(state.sand.action),
+    '【光影 · 焦段 · 运镜】'+esc(s.slots.s3)+'；'+esc(s.slots.s6)+'；'+esc(s.slots.s8),
+    '【核心色盘】'+chipify(s.slots.s4),
+    '【特效与边界】'+esc(s.slots.s9)+'；'+esc(s.slots.s10),
+    '【负向严禁】'+esc(s.slots.s11),
+    '【画幅】9:16 竖屏 · 1080×1920 · 15s 目标',
+  ];
+  state.styleOut = {text: lines.join('\n')};
+  renderSandbox();
+  toast('画风沙箱编译完成','ok');
+}
+function insertVar(key){
+  const field = state.lastField || 'user';
+  const ta = document.querySelector('.well-ta[data-field="'+field+'"]');
+  if(!ta){ toast('当前模式无编辑井','warn'); return; }
+  const pos = ta.selectionStart!==null ? ta.selectionStart : ta.value.length;
+  const txt = '{{'+key+'}}';
+  const e = pEditOf(curItem());
+  if(field==='system') e.system = e.system.slice(0,pos)+txt+e.system.slice(ta.selectionEnd||pos);
+  else e.user = e.user.slice(0,pos)+txt+e.user.slice(ta.selectionEnd||pos);
+  ta.value = field==='system' ? e.system : e.user;
+  ta.focus();
+  const np = pos + txt.length;
+  ta.setSelectionRange(np, np);
+  refreshDirtyUI();
+  renderCanvas();
+  if(state.sel.type==='prompt') renderSandbox();
+}
+
+/* ==========================================================
+   事件绑定
+   ========================================================== */
+document.addEventListener('click', function(e){
+  const t = e.target.closest('[data-act]');
+  if(!t) return;
+  const act = t.dataset.act;
+  switch(act){
+    case 'tab':
+      state.tab = t.dataset.tab; state.sub = 'all';
+      renderSeg(); renderCatalog(); break;
+    case 'sub':
+      state.sub = t.dataset.sub; renderCatalog(); break;
+    case 'sel':
+      doSelect(t.dataset.type, t.dataset.id); break;
+    case 'refresh':
+      if(isDirty()){ state.pending = {refresh:true}; el('alertDlg').classList.remove('hidden'); }
+      else toast('目录已刷新（演示数据）','ok');
+      break;
+    case 'reset': {
+      const p = curItem();
+      p.sys = p.fSys; p.usr = p.fUsr; p.override = false; p.updated = TODAY;
+      delete state.pEdit[p.id];
+      toast('已恢复出厂默认 · '+p.id,'ok');
+      renderAll(); break;
+    }
+    case 'diff':
+      state.showDiff = !state.showDiff; renderActions(); renderCanvas(); break;
+    case 'raw': {
+      const d = curItem(), ed = dEditOf(d);
+      state.jsonMode = !state.jsonMode;
+      if(state.jsonMode) ed.rawJson = JSON.stringify(d.type==='mapping'?ed.items:ed.words, null, 2);
+      state.jsonOk = true;
+      renderActions(); renderCanvas(); renderSandbox(); break;
+    }
+    case 'inspector':
+      el('inspectorDlg').classList.remove('hidden'); break;
+    case 'inspectorClose':
+      el('inspectorDlg').classList.add('hidden'); break;
+    case 'save': doSave(); break;
+    case 'sbToggle':
+      state.sandboxOpen = !state.sandboxOpen; renderActions(); break;
+    case 'descToggle':
+      state.descOpen = !state.descOpen; renderCanvas(); break;
+    case 'expand': {
+      const field = t.dataset.field;
+      const it = curItem(), ed = pEditOf(it);
+      state.lastField = field;
+      el('expTitle').textContent = '全屏专注编辑 · '+(field==='system'?'System Prompt':'User Template');
+      el('expTa').value = field==='system' ? ed.system : ed.user;
+      el('expStats').textContent = statsOf(el('expTa').value);
+      el('expandDlg').classList.remove('hidden');
+      el('expTa').focus(); break;
+    }
+    case 'expClose':
+      el('expandDlg').classList.add('hidden'); break;
+    case 'expConfirm': {
+      const ed = pEditOf(curItem());
+      if(state.lastField==='system') ed.system = el('expTa').value; else ed.user = el('expTa').value;
+      el('expandDlg').classList.add('hidden');
+      renderCanvas(); refreshDirtyUI(); renderSandbox(); break;
+    }
+    case 'copyWell': {
+      const f = t.dataset.field;
+      let txt = '';
+      if(f==='raw'){ txt = dEditOf(curItem()).rawJson; }
+      else { const ed = pEditOf(curItem()); txt = f==='system'?ed.system:ed.user; }
+      if(navigator.clipboard) navigator.clipboard.writeText(txt).then(()=>toast('已复制','ok'),()=>toast('复制失败','warn'));
+      break;
+    }
+    case 'copyAsm': {
+      const p = curItem(), ed = pEditOf(p), vals = varValsOf(p);
+      const txt = 'SYSTEM\n'+ed.system.replace(/\{\{\s*(\w+)\s*\}\}/g,(m,k)=>vals[k]||m)+'\n\nUSER\n'+ed.user.replace(/\{\{\s*(\w+)\s*\}\}/g,(m,k)=>vals[k]||m);
+      if(navigator.clipboard) navigator.clipboard.writeText(txt).then(()=>toast('已复制组装文本','ok'),()=>toast('复制失败','warn'));
+      break;
+    }
+    case 'copyOut':
+      if(state.runResult && navigator.clipboard) navigator.clipboard.writeText(state.runResult.text).then(()=>toast('已复制结果','ok'));
+      break;
+    case 'copyStyleOut':
+      if(state.styleOut && navigator.clipboard){
+        const tmp = document.createElement('div'); tmp.innerHTML = state.styleOut.text;
+        navigator.clipboard.writeText(tmp.textContent).then(()=>toast('已复制编译结果','ok'));
+      }
+      break;
+    case 'run': actRun(); break;
+    case 'compile': actCompile(); break;
+    case 'fold': {
+      const box = el(t.dataset.target);
+      if(box) box.classList.toggle('hidden');
+      break;
+    }
+    case 'temp':
+      state.temp = t.dataset.t; renderSandboxPrompt(); break;
+    case 'resetVars': {
+      const p = curItem();
+      state.varVals[p.id] = Object.fromEntries(p.vars.map(v=>[v.key, v.sample]));
+      renderSandboxPrompt(); toast('示例值已重置','ok'); break;
+    }
+    case 'varToggle':
+      state.varExpanded = !state.varExpanded; renderSandboxPrompt(); break;
+    case 'addEntry': {
+      const d = curItem(), ed = dEditOf(d);
+      state.search = ''; el('searchIpt').value=''; el('searchClear').classList.add('hidden'); el('searchKbd').classList.remove('hidden');
+      if(d.type==='mapping') ed.items.unshift({s:'',t:'',n:''}); else ed.words.unshift('');
+      renderCanvas();
+      const first = document.querySelector('.mrow input, .witem input');
+      if(first) first.focus();
+      refreshDirtyUI(); renderSandboxDict(); break;
+    }
+    case 'delEntry': {
+      const row = t.closest('.mrow, .witem');
+      const d = curItem(), ed = dEditOf(d);
+      if(d.type==='mapping'){
+        const si = Number(row.dataset.si);
+        ed.items.splice(si,1);
+      } else {
+        const w = row.querySelector('input').value;
+        const wi = ed.words.indexOf(w);
+        if(wi>=0) ed.words.splice(wi,1);
+      }
+      renderCanvas(); refreshDirtyUI(); renderSandboxDict(); break;
+    }
+    case 'alertStay':
+      state.pending = null; el('alertDlg').classList.add('hidden'); break;
+    case 'alertDiscard':
+      el('alertDlg').classList.add('hidden');
+      if(state.pending && state.pending.refresh){ state.pending=null; toast('目录已刷新（演示数据）','ok'); }
+      else if(state.pending){ doSelect(state.pending.type, state.pending.id, true); }
+      state.pending = null; break;
+    case 'alertSave':
+      doSave();
+      el('alertDlg').classList.add('hidden');
+      if(state.pending && state.pending.refresh){ state.pending=null; }
+      else if(state.pending){ doSelect(state.pending.type, state.pending.id, true); }
+      state.pending = null; break;
+    case 'searchClear':
+      state.search=''; el('searchIpt').value=''; el('searchClear').classList.add('hidden'); el('searchKbd').classList.remove('hidden'); renderCatalog(); break;
+  }
+});
+
+/* —— 输入类事件 —— */
+document.addEventListener('input', function(e){
+  const tg = e.target;
+  if(tg.id==='searchIpt'){
+    state.search = tg.value;
+    el('searchClear').classList.toggle('hidden', !tg.value);
+    el('searchKbd').classList.toggle('hidden', !!tg.value);
+    renderCatalog(); return;
+  }
+  if(tg.matches && tg.matches('.well-ta[data-field="system"], .well-ta[data-field="user"]')){
+    const ed = pEditOf(curItem());
+    if(tg.dataset.field==='system') ed.system = tg.value; else ed.user = tg.value;
+    refreshDirtyUI();
+    if(!state.showDiff){
+      const card = tg.closest('.pcard');
+      const st = card && card.querySelector('.hd-stats');
+      if(st) st.textContent = statsOf(tg.value);
+    }
+    renderSandboxPrompt();
+    return;
+  }
+  if(tg.matches && tg.matches('.well-ta[data-field="raw"]')){
+    const ed = dEditOf(curItem());
+    ed.rawJson = tg.value;
+    try{ JSON.parse(tg.value); state.jsonOk = true; }catch(err){ state.jsonOk = false; }
+    refreshDirtyUI();
+    const badge = document.querySelector('.pcard-hd .badge');
+    if(badge) badge.outerHTML = state.jsonOk ? '<span class="badge badge-success">JSON 有效</span>' : '<span class="badge badge-danger">JSON 解析失败</span>';
+    return;
+  }
+  if(tg.matches && tg.matches('input[data-df], .witem input')){
+    const ed = dEditOf(curItem());
+    if(curItem().type==='mapping'){
+      const row = tg.closest('.mrow'); const si = Number(row.dataset.si);
+      ed.items[si][tg.dataset.df] = tg.value;
+    } else {
+      const row = tg.closest('.witem');
+      ed.words[ed.words.indexOf(tg.value)] = tg.value;
+    }
+    refreshDirtyUI(); return;
+  }
+  if(tg.matches && tg.matches('textarea[data-slot]')){
+    sEditOf().slots[tg.dataset.slot] = tg.value;
+    refreshDirtyUI(); return;
+  }
+  if(tg.matches && tg.matches('textarea[data-sf]')){
+    sEditOf()[tg.dataset.sf] = tg.value;
+    refreshDirtyUI(); return;
+  }
+  if(tg.matches && tg.matches('input[data-var]')){
+    varValsOf(curItem())[tg.dataset.var] = tg.value;
+    const asm = el('asmBody');
+    if(asm){
+      const p = curItem(), ed = pEditOf(p), vals = varValsOf(p);
+      asm.innerHTML = '<span class="asm-tag">SYSTEM</span>\n' + renderTemplate(ed.system, vals)
+        + '\n<span class="asm-tag" style="margin-top:8px">USER</span>\n' + renderTemplate(ed.user, vals);
+    }
+    updateTokenBadge(); return;
+  }
+  if(tg.id==='modelIpt'){ state.model = tg.value; return; }
+  if(tg.id==='tempIpt'){
+    state.temp = tg.value;
+    document.querySelectorAll('.tchip').forEach(c=>c.classList.toggle('on', c.dataset.t===tg.value));
+    return;
+  }
+  if(tg.id==='dryIpt'){
+    state.dryText = tg.value;
+    el('dryOut').innerHTML = dryRunHtml();
+    updateTokenBadge(); return;
+  }
+  if(tg.matches && tg.matches('input[data-sand]')){
+    state.sand[tg.dataset.sand] = tg.value; return;
+  }
+  if(tg.id==='expTa'){ el('expStats').textContent = statsOf(tg.value); return; }
+});
+document.addEventListener('focusin', function(e){
+  if(e.target.matches && e.target.matches('.well-ta[data-field="system"], .well-ta[data-field="user"]'))
+    state.lastField = e.target.dataset.field;
+});
+
+/* —— 键盘快捷键：/ 聚焦 · Esc 清空 · ⌘S 保存 · ⌘Enter 试跑 —— */
+document.addEventListener('keydown', function(e){
+  const tag = (e.target.tagName||'').toLowerCase();
+  const inField = tag==='input' || tag==='textarea' || e.target.isContentEditable;
+  if((e.ctrlKey||e.metaKey) && (e.key==='s'||e.key==='S')){
+    e.preventDefault(); doSave(); return;
+  }
+  if((e.ctrlKey||e.metaKey) && e.key==='Enter'){
+    if(state.sel.type!=='dict'){ e.preventDefault(); actRun(); }
+    return;
+  }
+  if(e.key==='/' && !inField){
+    e.preventDefault(); el('searchIpt').focus(); return;
+  }
+  if(e.key==='Escape'){
+    if(!el('alertDlg').classList.contains('hidden')){ el('alertDlg').classList.add('hidden'); state.pending=null; return; }
+    if(!el('expandDlg').classList.contains('hidden')){ el('expandDlg').classList.add('hidden'); return; }
+    if(!el('inspectorDlg').classList.contains('hidden')){ el('inspectorDlg').classList.add('hidden'); return; }
+    if(e.target===el('searchIpt')){
+      el('searchIpt').value=''; state.search='';
+      el('searchClear').classList.add('hidden'); el('searchKbd').classList.remove('hidden');
+      renderCatalog(); el('searchIpt').blur();
+    }
+  }
+});
+/* 点击遮罩关闭（alert 除外） */
+document.querySelectorAll('.overlay').forEach(ov=>{
+  ov.addEventListener('mousedown', function(e){
+    if(e.target===ov && ov.id!=='alertDlg') ov.classList.add('hidden');
+  });
+});
+
+/* —— 启动 —— */
+renderAll();
+</script>
+</body>
+</html>

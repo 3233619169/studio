@@ -5,7 +5,7 @@ import { ApiError } from "@/api/http"
 
 /**
  * 导入失败时上屏的「逐条问题」：
- * 后端的 issues 数组、单条 JSON 定位、分集校验错误，三者都要能落到同一份列表里，
+ * 后端的 issues 数组、单条 JSON 定位、章节校验错误，三者都要能落到同一份列表里，
  * 且顺序稳定（issues → position → validation.errors）。
  */
 describe("外部结果导入的逐条错误", () => {
@@ -27,12 +27,12 @@ describe("外部结果导入的逐条错误", () => {
     expect(issuesOf(error)).toEqual(['第 3 行第 9 列：{"ep": 1,,}'])
   })
 
-  it("分集校验错误跟在定位后面", () => {
+  it("章节校验错误跟在定位后面", () => {
     const error = new ApiError("校验失败", 422, {
       issues: ["第 2 行：缺少 name"],
-      validation: { errors: ["第 2 集缺少 source_spans"], warnings: ["第 1 集偏短"] },
+      validation: { errors: ["第 2 章缺少 source_spans"], warnings: ["第 1 章偏短"] },
     })
-    expect(issuesOf(error)).toEqual(["第 2 行：缺少 name", "第 2 集缺少 source_spans"])
+    expect(issuesOf(error)).toEqual(["第 2 行：缺少 name", "第 2 章缺少 source_spans"])
   })
 
   it("非 ApiError 或空 body 不产出任何条目", () => {

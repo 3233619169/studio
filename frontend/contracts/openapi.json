@@ -20,6 +20,686 @@
         "title": "ActiveDrama",
         "type": "object"
       },
+      "AddIdentityOp": {
+        "additionalProperties": false,
+        "properties": {
+          "base_code": {
+            "title": "Base Code",
+            "type": "string"
+          },
+          "canonical_name": {
+            "minLength": 1,
+            "title": "Canonical Name",
+            "type": "string"
+          },
+          "cast_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cast Ref"
+          },
+          "client_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Ref"
+          },
+          "distinct_from": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Distinct From",
+            "type": "array"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "group_count": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupCount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "enum": [
+              "character",
+              "scene",
+              "prop",
+              "group",
+              "voice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "names": {
+            "items": {
+              "$ref": "#/components/schemas/NameEntry"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "no_portrait": {
+            "default": false,
+            "title": "No Portrait",
+            "type": "boolean"
+          },
+          "op": {
+            "const": "add_identity",
+            "title": "Op",
+            "type": "string"
+          },
+          "prompt_locks": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PromptLocks"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "entity_id",
+          "base_code",
+          "kind",
+          "canonical_name"
+        ],
+        "title": "AddIdentityOp",
+        "type": "object"
+      },
+      "AddLookOp": {
+        "additionalProperties": false,
+        "properties": {
+          "client_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Ref"
+          },
+          "conceal": {
+            "default": false,
+            "title": "Conceal",
+            "type": "boolean"
+          },
+          "concealed_marks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Concealed Marks",
+            "type": "array"
+          },
+          "design_text": {
+            "default": "",
+            "title": "Design Text",
+            "type": "string"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "era": {
+            "anyOf": [
+              {
+                "enum": [
+                  "child",
+                  "teen",
+                  "adult",
+                  "elder",
+                  "past_life",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Era"
+          },
+          "face_ref_uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Face Ref Uid"
+          },
+          "fact_status": {
+            "default": "script",
+            "enum": [
+              "script",
+              "proposal",
+              "confirmed"
+            ],
+            "title": "Fact Status",
+            "type": "string"
+          },
+          "from": {
+            "$ref": "#/components/schemas/FromPoint"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "look_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Look Id"
+          },
+          "marks_added": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Marks Added",
+            "type": "array"
+          },
+          "op": {
+            "const": "add_look",
+            "title": "Op",
+            "type": "string"
+          },
+          "parent_uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Uid"
+          },
+          "uid": {
+            "title": "Uid",
+            "type": "null"
+          },
+          "variant_type": {
+            "enum": [
+              "base",
+              "outfit",
+              "state",
+              "disguise",
+              "form"
+            ],
+            "title": "Variant Type",
+            "type": "string"
+          },
+          "variation_text": {
+            "default": "",
+            "title": "Variation Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "entity_id",
+          "variant_type",
+          "label",
+          "from"
+        ],
+        "title": "AddLookOp",
+        "type": "object"
+      },
+      "AddMarkOp": {
+        "additionalProperties": false,
+        "properties": {
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "mark": {
+            "$ref": "#/components/schemas/Mark"
+          },
+          "op": {
+            "const": "add_mark",
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "entity_id",
+          "mark"
+        ],
+        "title": "AddMarkOp",
+        "type": "object"
+      },
+      "AddNameOp": {
+        "additionalProperties": false,
+        "properties": {
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "name": {
+            "$ref": "#/components/schemas/NameEntry"
+          },
+          "op": {
+            "const": "add_name",
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "entity_id",
+          "name"
+        ],
+        "title": "AddNameOp",
+        "type": "object"
+      },
+      "AssetBatchMutationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "minimum": 0.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "ops": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "add_identity": "#/components/schemas/AddIdentityOp",
+                  "add_look": "#/components/schemas/AddLookOp",
+                  "add_mark": "#/components/schemas/AddMarkOp",
+                  "add_name": "#/components/schemas/AddNameOp",
+                  "clear_mark": "#/components/schemas/ClearMarkOp",
+                  "confirm_name": "#/components/schemas/ConfirmNameOp",
+                  "merge_identity": "#/components/schemas/MergeIdentityOp",
+                  "rekey_look": "#/components/schemas/RekeyLookOp",
+                  "retire_look": "#/components/schemas/RetireLookOp",
+                  "set_proposal": "#/components/schemas/SetProposalOp",
+                  "split_identity": "#/components/schemas/SplitIdentityOp",
+                  "update_identity": "#/components/schemas/UpdateIdentityOp",
+                  "update_look": "#/components/schemas/UpdateLookOp"
+                },
+                "propertyName": "op"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/AddIdentityOp"
+                },
+                {
+                  "$ref": "#/components/schemas/UpdateIdentityOp"
+                },
+                {
+                  "$ref": "#/components/schemas/AddLookOp"
+                },
+                {
+                  "$ref": "#/components/schemas/UpdateLookOp"
+                },
+                {
+                  "$ref": "#/components/schemas/RekeyLookOp"
+                },
+                {
+                  "$ref": "#/components/schemas/RetireLookOp"
+                },
+                {
+                  "$ref": "#/components/schemas/AddNameOp"
+                },
+                {
+                  "$ref": "#/components/schemas/ConfirmNameOp"
+                },
+                {
+                  "$ref": "#/components/schemas/AddMarkOp"
+                },
+                {
+                  "$ref": "#/components/schemas/ClearMarkOp"
+                },
+                {
+                  "$ref": "#/components/schemas/MergeIdentityOp"
+                },
+                {
+                  "$ref": "#/components/schemas/SplitIdentityOp"
+                },
+                {
+                  "$ref": "#/components/schemas/SetProposalOp"
+                }
+              ]
+            },
+            "title": "Ops",
+            "type": "array"
+          },
+          "plan_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Hash"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "ops"
+        ],
+        "title": "AssetBatchMutationRequest",
+        "type": "object"
+      },
+      "AssetBatchMutationResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "created": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Created",
+            "type": "array"
+          },
+          "findings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "AssetBatchMutationResponse",
+        "type": "object"
+      },
+      "AssetGcRequest": {
+        "properties": {
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "drama": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drama"
+          },
+          "include_orphans": {
+            "default": false,
+            "title": "Include Orphans",
+            "type": "boolean"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          }
+        },
+        "title": "AssetGcRequest",
+        "type": "object"
+      },
+      "AssetListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "diagnostics": {
+            "additionalProperties": true,
+            "title": "Diagnostics",
+            "type": "object"
+          },
+          "identities": {
+            "items": {
+              "$ref": "#/components/schemas/Identity"
+            },
+            "title": "Identities",
+            "type": "array"
+          },
+          "looks": {
+            "items": {
+              "$ref": "#/components/schemas/Look"
+            },
+            "title": "Looks",
+            "type": "array"
+          },
+          "media_index": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "items": {
+                  "$ref": "#/components/schemas/AssetMediaItemResponse"
+                },
+                "type": "array"
+              },
+              "propertyNames": {
+                "enum": [
+                  "appearance",
+                  "state_view",
+                  "location",
+                  "location_reverse",
+                  "full_body_proportion",
+                  "three_quarter",
+                  "back",
+                  "side",
+                  "prop_form",
+                  "crowd_uniform",
+                  "first_frame",
+                  "last_frame",
+                  "master_sheet"
+                ]
+              },
+              "type": "object"
+            },
+            "title": "Media Index",
+            "type": "object"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/Proposal"
+            },
+            "title": "Proposals",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "identities",
+          "looks",
+          "media_index",
+          "proposals"
+        ],
+        "title": "AssetListResponse",
+        "type": "object"
+      },
+      "AssetMediaItemResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "aspect_ratio": {
+            "default": "",
+            "title": "Aspect Ratio",
+            "type": "string"
+          },
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "frame_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FrameKey"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "integrity": {
+            "enum": [
+              "ok",
+              "missing",
+              "orphaned"
+            ],
+            "title": "Integrity",
+            "type": "string"
+          },
+          "look_uid": {
+            "title": "Look Uid",
+            "type": "string"
+          },
+          "media_id": {
+            "title": "Media Id",
+            "type": "string"
+          },
+          "object_id": {
+            "title": "Object Id",
+            "type": "string"
+          },
+          "provider_policy": {
+            "default": "unknown",
+            "enum": [
+              "unknown",
+              "anime",
+              "real_face_authorized",
+              "real_face_unauthorized",
+              "trusted_model_output"
+            ],
+            "title": "Provider Policy",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "appearance",
+              "state_view",
+              "location",
+              "location_reverse",
+              "full_body_proportion",
+              "three_quarter",
+              "back",
+              "side",
+              "prop_form",
+              "crowd_uniform",
+              "first_frame",
+              "last_frame",
+              "master_sheet"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "needs_review",
+              "approved",
+              "rejected",
+              "superseded",
+              "stale"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          },
+          "video_ready": {
+            "default": false,
+            "title": "Video Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "look_uid",
+          "role",
+          "media_id",
+          "object_id",
+          "version",
+          "sha256",
+          "file",
+          "status",
+          "integrity"
+        ],
+        "title": "AssetMediaItemResponse",
+        "type": "object"
+      },
+      "AssetRepairRequest": {
+        "properties": {
+          "drama": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drama"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          }
+        },
+        "title": "AssetRepairRequest",
+        "type": "object"
+      },
       "AuthMeResponse": {
         "additionalProperties": true,
         "properties": {
@@ -98,10 +778,6 @@
       },
       "Body_upload_asset_image_api_assets_upload_post": {
         "properties": {
-          "code": {
-            "title": "Code",
-            "type": "string"
-          },
           "drama": {
             "anyOf": [
               {
@@ -118,6 +794,21 @@
             "title": "File",
             "type": "string"
           },
+          "frame_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Key"
+          },
+          "look_uid": {
+            "title": "Look Uid",
+            "type": "string"
+          },
           "project": {
             "anyOf": [
               {
@@ -129,32 +820,41 @@
             ],
             "title": "Project"
           },
-          "sub_type": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+          "provider_policy": {
+            "default": "unknown",
+            "title": "Provider Policy",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "appearance",
+              "state_view",
+              "location",
+              "location_reverse",
+              "full_body_proportion",
+              "three_quarter",
+              "back",
+              "side",
+              "prop_form",
+              "crowd_uniform",
+              "first_frame",
+              "last_frame",
+              "master_sheet"
             ],
-            "default": "master",
-            "title": "Sub Type"
+            "title": "Role",
+            "type": "string"
           }
         },
         "required": [
           "file",
-          "code"
+          "look_uid",
+          "role"
         ],
         "title": "Body_upload_asset_image_api_assets_upload_post",
         "type": "object"
       },
       "Body_upload_asset_image_api_assets_upload_replace_post": {
         "properties": {
-          "code": {
-            "title": "Code",
-            "type": "string"
-          },
           "drama": {
             "anyOf": [
               {
@@ -171,6 +871,21 @@
             "title": "File",
             "type": "string"
           },
+          "frame_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Key"
+          },
+          "look_uid": {
+            "title": "Look Uid",
+            "type": "string"
+          },
           "project": {
             "anyOf": [
               {
@@ -182,22 +897,35 @@
             ],
             "title": "Project"
           },
-          "sub_type": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+          "provider_policy": {
+            "default": "unknown",
+            "title": "Provider Policy",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "appearance",
+              "state_view",
+              "location",
+              "location_reverse",
+              "full_body_proportion",
+              "three_quarter",
+              "back",
+              "side",
+              "prop_form",
+              "crowd_uniform",
+              "first_frame",
+              "last_frame",
+              "master_sheet"
             ],
-            "default": "master",
-            "title": "Sub Type"
+            "title": "Role",
+            "type": "string"
           }
         },
         "required": [
           "file",
-          "code"
+          "look_uid",
+          "role"
         ],
         "title": "Body_upload_asset_image_api_assets_upload_replace_post",
         "type": "object"
@@ -288,6 +1016,217 @@
         "title": "CancelLLMRequest",
         "type": "object"
       },
+      "ChapterIndexItem": {
+        "additionalProperties": true,
+        "properties": {
+          "chapter": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter"
+          },
+          "chapter_count": {
+            "default": 0,
+            "title": "Chapter Count",
+            "type": "integer"
+          },
+          "chapter_source": {
+            "default": "unmapped",
+            "title": "Chapter Source",
+            "type": "string"
+          },
+          "chapters": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Chapters",
+            "type": "array"
+          },
+          "chars": {
+            "default": 0,
+            "title": "Chars",
+            "type": "integer"
+          },
+          "done_chapters": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Done Chapters",
+            "type": "array"
+          },
+          "has_script": {
+            "default": false,
+            "title": "Has Script",
+            "type": "boolean"
+          },
+          "line_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Count"
+          },
+          "num": {
+            "title": "Num",
+            "type": "integer"
+          },
+          "status": {
+            "default": "pending",
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "num",
+          "title"
+        ],
+        "title": "ChapterIndexItem",
+        "type": "object"
+      },
+      "ChapterIndexResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "chapters": {
+            "items": {
+              "$ref": "#/components/schemas/ChapterIndexItem"
+            },
+            "title": "Chapters",
+            "type": "array"
+          },
+          "chapters_count": {
+            "title": "Chapters Count",
+            "type": "integer"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "planning_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planning Method"
+          },
+          "recommended_chapter": {
+            "title": "Recommended Chapter",
+            "type": "integer"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "stats": {
+            "additionalProperties": true,
+            "title": "Stats",
+            "type": "object"
+          },
+          "total_chars": {
+            "title": "Total Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "schema_version",
+          "chapters_count",
+          "total_chars",
+          "recommended_chapter",
+          "chapters"
+        ],
+        "title": "ChapterIndexResponse",
+        "type": "object"
+      },
+      "ChapterMatrixItem": {
+        "additionalProperties": true,
+        "properties": {
+          "chapter": {
+            "title": "Chapter",
+            "type": "integer"
+          },
+          "has_prompts": {
+            "title": "Has Prompts",
+            "type": "boolean"
+          },
+          "has_script": {
+            "title": "Has Script",
+            "type": "boolean"
+          },
+          "has_script_draft": {
+            "default": false,
+            "title": "Has Script Draft",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "videos_count": {
+            "title": "Videos Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chapter",
+          "has_script",
+          "has_prompts",
+          "videos_count",
+          "status"
+        ],
+        "title": "ChapterMatrixItem",
+        "type": "object"
+      },
+      "ClearMarkOp": {
+        "additionalProperties": false,
+        "properties": {
+          "clear": {
+            "$ref": "#/components/schemas/MarkPoint"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "mark_id": {
+            "title": "Mark Id",
+            "type": "string"
+          },
+          "op": {
+            "const": "clear_mark",
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "entity_id",
+          "mark_id",
+          "clear"
+        ],
+        "title": "ClearMarkOp",
+        "type": "object"
+      },
       "ComfyTestRequest": {
         "properties": {
           "comfy_url": {
@@ -304,6 +1243,32 @@
           }
         },
         "title": "ComfyTestRequest",
+        "type": "object"
+      },
+      "ConfirmNameOp": {
+        "additionalProperties": false,
+        "properties": {
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "op": {
+            "const": "confirm_name",
+            "title": "Op",
+            "type": "string"
+          },
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "entity_id",
+          "text"
+        ],
+        "title": "ConfirmNameOp",
         "type": "object"
       },
       "CreateDramaRequest": {
@@ -361,6 +1326,58 @@
           }
         },
         "title": "DeleteDramaRequest",
+        "type": "object"
+      },
+      "DeliveryPreflightRequest": {
+        "properties": {
+          "chapter": {
+            "default": 1,
+            "description": "章号",
+            "title": "Chapter",
+            "type": "integer"
+          },
+          "drama": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drama"
+          },
+          "fresh": {
+            "default": false,
+            "description": "跳过硬缓存，按当前源重算",
+            "title": "Fresh",
+            "type": "boolean"
+          },
+          "no_preflight": {
+            "default": false,
+            "description": "只跑交付门，不跑 preflight",
+            "title": "No Preflight",
+            "type": "boolean"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "write": {
+            "default": false,
+            "description": "同时写 .studio/gate_report.json",
+            "title": "Write",
+            "type": "boolean"
+          }
+        },
+        "title": "DeliveryPreflightRequest",
         "type": "object"
       },
       "DictionaryDetailResponse": {
@@ -450,6 +1467,28 @@
       "DramaCreateResponse": {
         "additionalProperties": true,
         "properties": {
+          "active_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Name"
+          },
+          "active_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Path"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -504,6 +1543,17 @@
             ],
             "title": "Assets Count"
           },
+          "chapter_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Count"
+          },
           "description": {
             "anyOf": [
               {
@@ -515,17 +1565,6 @@
             ],
             "title": "Description"
           },
-          "episodes_count": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Episodes Count"
-          },
           "id": {
             "anyOf": [
               {
@@ -536,17 +1575,6 @@
               }
             ],
             "title": "Id"
-          },
-          "is_running": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Is Running"
           },
           "label": {
             "anyOf": [
@@ -623,17 +1651,17 @@
             "title": "Active Path",
             "type": "string"
           },
+          "chapters_status": {
+            "additionalProperties": true,
+            "title": "Chapters Status",
+            "type": "object"
+          },
           "dramas": {
             "items": {
               "$ref": "#/components/schemas/DramaInfo"
             },
             "title": "Dramas",
             "type": "array"
-          },
-          "episodes_status": {
-            "additionalProperties": true,
-            "title": "Episodes Status",
-            "type": "object"
           },
           "ok": {
             "title": "Ok",
@@ -778,6 +1806,11 @@
       },
       "EnsurePromptsRequest": {
         "properties": {
+          "chapter": {
+            "default": 1,
+            "title": "Chapter",
+            "type": "integer"
+          },
           "drama": {
             "anyOf": [
               {
@@ -788,11 +1821,6 @@
               }
             ],
             "title": "Drama"
-          },
-          "ep": {
-            "default": 1,
-            "title": "Ep",
-            "type": "integer"
           },
           "force": {
             "default": false,
@@ -814,42 +1842,14 @@
         "title": "EnsurePromptsRequest",
         "type": "object"
       },
-      "EpisodeMatrixItem": {
-        "additionalProperties": true,
-        "properties": {
-          "ep": {
-            "title": "Ep",
-            "type": "integer"
-          },
-          "has_prompts": {
-            "title": "Has Prompts",
-            "type": "boolean"
-          },
-          "has_script": {
-            "title": "Has Script",
-            "type": "boolean"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "videos_count": {
-            "title": "Videos Count",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "ep",
-          "has_script",
-          "has_prompts",
-          "videos_count",
-          "status"
-        ],
-        "title": "EpisodeMatrixItem",
-        "type": "object"
-      },
       "ExportJianyingRequest": {
         "properties": {
+          "chapter": {
+            "default": 1,
+            "description": "章号",
+            "title": "Chapter",
+            "type": "integer"
+          },
           "drama": {
             "anyOf": [
               {
@@ -860,12 +1860,6 @@
               }
             ],
             "title": "Drama"
-          },
-          "ep": {
-            "default": 1,
-            "description": "集号",
-            "title": "Ep",
-            "type": "integer"
           },
           "project": {
             "anyOf": [
@@ -880,6 +1874,35 @@
           }
         },
         "title": "ExportJianyingRequest",
+        "type": "object"
+      },
+      "ExportScriptRequest": {
+        "properties": {
+          "chapter": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "章号：给定导出单章，缺省导出全章",
+            "title": "Chapter"
+          },
+          "drama": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drama"
+          }
+        },
+        "title": "ExportScriptRequest",
         "type": "object"
       },
       "FormatRequest": {
@@ -924,11 +1947,183 @@
         "title": "FormatRequest",
         "type": "object"
       },
-      "GenerateAssetImageRequest": {
+      "FrameKey": {
+        "additionalProperties": false,
+        "properties": {
+          "chapter": {
+            "minimum": 1.0,
+            "title": "Chapter",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "first_frame",
+              "last_frame"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "segment": {
+            "minimum": 1.0,
+            "title": "Segment",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chapter",
+          "segment",
+          "kind"
+        ],
+        "title": "FrameKey",
+        "type": "object"
+      },
+      "FromPoint": {
+        "additionalProperties": false,
+        "properties": {
+          "chapter": {
+            "minimum": 1.0,
+            "title": "Chapter",
+            "type": "integer"
+          },
+          "segment": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segment"
+          }
+        },
+        "required": [
+          "chapter"
+        ],
+        "title": "FromPoint",
+        "type": "object"
+      },
+      "GateIssue": {
+        "additionalProperties": true,
         "properties": {
           "code": {
-            "title": "Code",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "expired": {
+            "default": false,
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "fix_action": {
+            "default": "",
+            "title": "Fix Action",
             "type": "string"
+          },
+          "gate": {
+            "title": "Gate",
+            "type": "string"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "location": {
+            "additionalProperties": true,
+            "title": "Location",
+            "type": "object"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "namespace": {
+            "default": "",
+            "title": "Namespace",
+            "type": "string"
+          },
+          "rule_id": {
+            "default": "",
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "severity": {
+            "default": "advisory",
+            "title": "Severity",
+            "type": "string"
+          },
+          "waivable": {
+            "default": true,
+            "title": "Waivable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "gate",
+          "level",
+          "message"
+        ],
+        "title": "GateIssue",
+        "type": "object"
+      },
+      "GenerateAssetImageRequest": {
+        "properties": {
+          "attempt": {
+            "default": 1,
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "client_request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Request Id"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "confirm_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Token"
           },
           "drama": {
             "anyOf": [
@@ -940,6 +2135,22 @@
               }
             ],
             "title": "Drama"
+          },
+          "look_uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Look Uid"
+          },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
           },
           "project": {
             "anyOf": [
@@ -953,25 +2164,52 @@
             "title": "Project"
           },
           "prompt": {
+            "default": "",
+            "title": "Prompt",
+            "type": "string"
+          },
+          "prompt_sha": {
+            "default": "",
+            "title": "Prompt Sha",
+            "type": "string"
+          },
+          "provider_policy": {
+            "default": "trusted_model_output",
+            "title": "Provider Policy",
+            "type": "string"
+          },
+          "role": {
             "anyOf": [
               {
+                "enum": [
+                  "appearance",
+                  "state_view",
+                  "location",
+                  "location_reverse",
+                  "full_body_proportion",
+                  "three_quarter",
+                  "back",
+                  "side",
+                  "prop_form",
+                  "crowd_uniform",
+                  "first_frame",
+                  "last_frame",
+                  "master_sheet"
+                ],
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Prompt"
+            "title": "Role"
           },
-          "sub_type": {
+          "view": {
             "default": "master",
-            "title": "Sub Type",
+            "title": "View",
             "type": "string"
           }
         },
-        "required": [
-          "code"
-        ],
         "title": "GenerateAssetImageRequest",
         "type": "object"
       },
@@ -1123,6 +2361,27 @@
         "title": "GenerateVideoRequest",
         "type": "object"
       },
+      "GroupCount": {
+        "additionalProperties": false,
+        "properties": {
+          "sample": {
+            "default": "",
+            "title": "Sample",
+            "type": "string"
+          },
+          "script": {
+            "maximum": 200.0,
+            "minimum": 2.0,
+            "title": "Script",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "script"
+        ],
+        "title": "GroupCount",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1143,8 +2402,28 @@
             "title": "Auth Enabled",
             "type": "boolean"
           },
+          "instance_id": {
+            "default": "",
+            "title": "Instance Id",
+            "type": "string"
+          },
           "ok": {
             "title": "Ok",
+            "type": "boolean"
+          },
+          "restarting": {
+            "default": false,
+            "title": "Restarting",
+            "type": "boolean"
+          },
+          "worker_count": {
+            "default": 0,
+            "title": "Worker Count",
+            "type": "integer"
+          },
+          "worker_online": {
+            "default": false,
+            "title": "Worker Online",
             "type": "boolean"
           }
         },
@@ -1158,36 +2437,43 @@
       "HubData": {
         "additionalProperties": true,
         "properties": {
-          "active_episode": {
-            "title": "Active Episode",
+          "active_chapter": {
+            "title": "Active Chapter",
             "type": "integer"
           },
-          "contents": {
-            "additionalProperties": {
-              "type": "string"
+          "chapter_matrix": {
+            "items": {
+              "$ref": "#/components/schemas/ChapterMatrixItem"
             },
-            "title": "Contents",
-            "type": "object"
+            "title": "Chapter Matrix",
+            "type": "array"
+          },
+          "chapters": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Chapters",
+            "type": "array"
+          },
+          "contents": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contents"
           },
           "docs": {
             "items": {
               "$ref": "#/components/schemas/HubDocMeta"
             },
             "title": "Docs",
-            "type": "array"
-          },
-          "episode_matrix": {
-            "items": {
-              "$ref": "#/components/schemas/EpisodeMatrixItem"
-            },
-            "title": "Episode Matrix",
-            "type": "array"
-          },
-          "episodes": {
-            "items": {
-              "type": "integer"
-            },
-            "title": "Episodes",
             "type": "array"
           },
           "meta": {
@@ -1223,11 +2509,10 @@
           "project_dir",
           "project_name",
           "meta",
-          "episodes",
-          "episode_matrix",
-          "active_episode",
-          "docs",
-          "contents"
+          "chapters",
+          "chapter_matrix",
+          "active_chapter",
+          "docs"
         ],
         "title": "HubData",
         "type": "object"
@@ -1261,8 +2546,139 @@
         "title": "HubDocMeta",
         "type": "object"
       },
+      "Identity": {
+        "additionalProperties": false,
+        "properties": {
+          "base_code": {
+            "title": "Base Code",
+            "type": "string"
+          },
+          "canonical_name": {
+            "minLength": 1,
+            "title": "Canonical Name",
+            "type": "string"
+          },
+          "cast_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cast Ref"
+          },
+          "distinct_from": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Distinct From",
+            "type": "array"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "group_count": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupCount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "enum": [
+              "character",
+              "scene",
+              "prop",
+              "group",
+              "voice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "marks": {
+            "items": {
+              "$ref": "#/components/schemas/Mark"
+            },
+            "title": "Marks",
+            "type": "array"
+          },
+          "merged_into": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merged Into"
+          },
+          "names": {
+            "items": {
+              "$ref": "#/components/schemas/NameEntry"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "no_portrait": {
+            "default": false,
+            "title": "No Portrait",
+            "type": "boolean"
+          },
+          "prompt_locks": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PromptLocks"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retired_at_chapter": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retired At Chapter"
+          },
+          "status": {
+            "default": "active",
+            "enum": [
+              "active",
+              "retired"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity_id",
+          "base_code",
+          "kind",
+          "canonical_name"
+        ],
+        "title": "Identity",
+        "type": "object"
+      },
       "ImportAssetPromptRequest": {
         "properties": {
+          "chapter": {
+            "default": 1,
+            "title": "Chapter",
+            "type": "integer"
+          },
           "drama": {
             "anyOf": [
               {
@@ -1273,11 +2689,6 @@
               }
             ],
             "title": "Drama"
-          },
-          "ep": {
-            "default": 1,
-            "title": "Ep",
-            "type": "integer"
           },
           "project": {
             "anyOf": [
@@ -1307,6 +2718,11 @@
       },
       "ImportStoryboardRequest": {
         "properties": {
+          "chapter": {
+            "default": 1,
+            "title": "Chapter",
+            "type": "integer"
+          },
           "content": {
             "anyOf": [
               {
@@ -1328,11 +2744,6 @@
               }
             ],
             "title": "Drama"
-          },
-          "ep": {
-            "default": 1,
-            "title": "Ep",
-            "type": "integer"
           },
           "project": {
             "anyOf": [
@@ -1362,6 +2773,17 @@
       },
       "InitializeDramaRequest": {
         "properties": {
+          "client_request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Request Id"
+          },
           "drama": {
             "anyOf": [
               {
@@ -1554,18 +2976,299 @@
         "title": "JobRecord",
         "type": "object"
       },
-      "LockAssetRequest": {
+      "JobSubmitResponse": {
+        "additionalProperties": true,
+        "description": "Durable submit contract: the browser only needs the id + stream URL.",
         "properties": {
-          "code": {
+          "events_url": {
+            "title": "Events Url",
+            "type": "string"
+          },
+          "job": {
+            "$ref": "#/components/schemas/JobRecord"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "reused": {
+            "default": false,
+            "title": "Reused",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "job_id",
+          "events_url",
+          "job"
+        ],
+        "title": "JobSubmitResponse",
+        "type": "object"
+      },
+      "LlmTraceDetail": {
+        "additionalProperties": true,
+        "description": "单条调用留痕全文，字段与 llm_trace 记录 JSON 一一对应。",
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "cache_hit": {
+            "title": "Cache Hit",
+            "type": "boolean"
+          },
+          "completed_at": {
+            "title": "Completed At",
+            "type": "number"
+          },
+          "completion_tokens": {
+            "default": 0,
+            "title": "Completion Tokens",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "finish_reason": {
+            "title": "Finish Reason",
+            "type": "string"
+          },
+          "gate": {
+            "title": "Gate"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "messages": {
+            "title": "Messages"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "prompt_tokens": {
+            "default": 0,
+            "title": "Prompt Tokens",
+            "type": "integer"
+          },
+          "raw_output": {
+            "title": "Raw Output",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "schema_name": {
+            "title": "Schema Name",
+            "type": "string"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "number"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "temperature": {
+            "title": "Temperature"
+          },
+          "total_tokens": {
+            "default": 0,
+            "title": "Total Tokens",
+            "type": "integer"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trace_id",
+          "job_id",
+          "run_id",
+          "stage",
+          "model",
+          "base_url",
+          "temperature",
+          "schema_name",
+          "messages",
+          "raw_output",
+          "status",
+          "error",
+          "finish_reason",
+          "cache_hit",
+          "attempts",
+          "duration_ms",
+          "started_at",
+          "completed_at",
+          "gate"
+        ],
+        "title": "LlmTraceDetail",
+        "type": "object"
+      },
+      "LlmTraceDetailResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "trace": {
+            "$ref": "#/components/schemas/LlmTraceDetail"
+          }
+        },
+        "required": [
+          "ok",
+          "trace"
+        ],
+        "title": "LlmTraceDetailResponse",
+        "type": "object"
+      },
+      "LlmTraceListResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LlmTraceSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "job_id",
+          "total",
+          "items"
+        ],
+        "title": "LlmTraceListResponse",
+        "type": "object"
+      },
+      "LlmTraceSummary": {
+        "additionalProperties": true,
+        "description": "任务详情「模型调用」列表行（轻字段，无 messages / raw_output 大字段）。",
+        "properties": {
+          "completed_at": {
+            "title": "Completed At",
+            "type": "number"
+          },
+          "completion_tokens": {
+            "default": 0,
+            "title": "Completion Tokens",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "gate_ok": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "boolean"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Code"
+            "title": "Gate Ok"
+          },
+          "has_messages": {
+            "title": "Has Messages",
+            "type": "boolean"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "prompt_tokens": {
+            "default": 0,
+            "title": "Prompt Tokens",
+            "type": "integer"
+          },
+          "raw_chars": {
+            "title": "Raw Chars",
+            "type": "integer"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "number"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "total_tokens": {
+            "default": 0,
+            "title": "Total Tokens",
+            "type": "integer"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trace_id",
+          "stage",
+          "model",
+          "status",
+          "duration_ms",
+          "started_at",
+          "completed_at",
+          "gate_ok",
+          "error",
+          "raw_chars",
+          "has_messages"
+        ],
+        "title": "LlmTraceSummary",
+        "type": "object"
+      },
+      "LockAssetRequest": {
+        "properties": {
+          "chapter": {
+            "title": "Chapter",
+            "type": "integer"
           },
           "drama": {
             "anyOf": [
@@ -1577,17 +3280,6 @@
               }
             ],
             "title": "Drama"
-          },
-          "ep": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ep"
           },
           "project": {
             "anyOf": [
@@ -1601,6 +3293,9 @@
             "title": "Project"
           }
         },
+        "required": [
+          "chapter"
+        ],
         "title": "LockAssetRequest",
         "type": "object"
       },
@@ -1624,6 +3319,382 @@
           "password"
         ],
         "title": "LoginRequest",
+        "type": "object"
+      },
+      "Look": {
+        "additionalProperties": false,
+        "properties": {
+          "conceal": {
+            "default": false,
+            "title": "Conceal",
+            "type": "boolean"
+          },
+          "concealed_marks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Concealed Marks",
+            "type": "array"
+          },
+          "design_text": {
+            "default": "",
+            "title": "Design Text",
+            "type": "string"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "era": {
+            "anyOf": [
+              {
+                "enum": [
+                  "child",
+                  "teen",
+                  "adult",
+                  "elder",
+                  "past_life",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Era"
+          },
+          "face_ref_uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Face Ref Uid"
+          },
+          "fact_status": {
+            "default": "script",
+            "enum": [
+              "script",
+              "proposal",
+              "confirmed"
+            ],
+            "title": "Fact Status",
+            "type": "string"
+          },
+          "from": {
+            "$ref": "#/components/schemas/FromPoint"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "look_id": {
+            "title": "Look Id",
+            "type": "string"
+          },
+          "marks_added": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Marks Added",
+            "type": "array"
+          },
+          "parent_uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Uid"
+          },
+          "retired_at_chapter": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retired At Chapter"
+          },
+          "status": {
+            "default": "active",
+            "enum": [
+              "active",
+              "retired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "uid": {
+            "title": "Uid",
+            "type": "string"
+          },
+          "variant_type": {
+            "enum": [
+              "base",
+              "outfit",
+              "state",
+              "disguise",
+              "form"
+            ],
+            "title": "Variant Type",
+            "type": "string"
+          },
+          "variation_text": {
+            "default": "",
+            "title": "Variation Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uid",
+          "entity_id",
+          "look_id",
+          "variant_type",
+          "label",
+          "from"
+        ],
+        "title": "Look",
+        "type": "object"
+      },
+      "Mark": {
+        "additionalProperties": false,
+        "properties": {
+          "clear": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarkPoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "mark_id": {
+            "pattern": "^M-\\d{2,}$",
+            "title": "Mark Id",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "light",
+              "medium",
+              "heavy"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "since": {
+            "$ref": "#/components/schemas/FromPoint"
+          },
+          "target": {
+            "enum": [
+              "body",
+              "outfit"
+            ],
+            "title": "Target",
+            "type": "string"
+          },
+          "zone": {
+            "title": "Zone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mark_id",
+          "target",
+          "zone",
+          "kind",
+          "label",
+          "severity",
+          "since"
+        ],
+        "title": "Mark",
+        "type": "object"
+      },
+      "MarkPoint": {
+        "additionalProperties": false,
+        "properties": {
+          "chapter": {
+            "minimum": 1.0,
+            "title": "Chapter",
+            "type": "integer"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "evidence": {
+            "default": "",
+            "title": "Evidence",
+            "type": "string"
+          },
+          "segment": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segment"
+          }
+        },
+        "required": [
+          "event",
+          "chapter"
+        ],
+        "title": "MarkPoint",
+        "type": "object"
+      },
+      "MergeCastRequest": {
+        "properties": {
+          "drama": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drama"
+          },
+          "merge_id": {
+            "title": "Merge Id",
+            "type": "string"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "target_look_uids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Target Look Uids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "merge_id"
+        ],
+        "title": "MergeCastRequest",
+        "type": "object"
+      },
+      "MergeIdentityOp": {
+        "additionalProperties": false,
+        "properties": {
+          "cast_choice": {
+            "default": "target",
+            "enum": [
+              "target",
+              "source"
+            ],
+            "title": "Cast Choice",
+            "type": "string"
+          },
+          "op": {
+            "const": "merge_identity",
+            "title": "Op",
+            "type": "string"
+          },
+          "source_entity_id": {
+            "title": "Source Entity Id",
+            "type": "string"
+          },
+          "target_entity_id": {
+            "title": "Target Entity Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "source_entity_id",
+          "target_entity_id"
+        ],
+        "title": "MergeIdentityOp",
+        "type": "object"
+      },
+      "NameEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "chapter": {
+            "minimum": 1.0,
+            "title": "Chapter",
+            "type": "integer"
+          },
+          "confidence": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "confirmed": {
+            "default": false,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "evidence": {
+            "default": "",
+            "title": "Evidence",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "canonical",
+              "alias",
+              "disguise",
+              "title"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "source": {
+            "default": "script",
+            "title": "Source",
+            "type": "string"
+          },
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "kind",
+          "chapter"
+        ],
+        "title": "NameEntry",
         "type": "object"
       },
       "OkResponse": {
@@ -1729,43 +3800,18 @@
         "title": "PaidPreview",
         "type": "object"
       },
-      "PipelineRunsResponse": {
-        "additionalProperties": true,
-        "properties": {
-          "count": {
-            "title": "Count",
-            "type": "integer"
-          },
-          "ok": {
-            "title": "Ok",
-            "type": "boolean"
-          },
-          "runs": {
-            "items": {},
-            "title": "Runs",
-            "type": "array"
-          }
-        },
-        "required": [
-          "ok",
-          "runs",
-          "count"
-        ],
-        "title": "PipelineRunsResponse",
-        "type": "object"
-      },
       "PlanJobRequest": {
         "properties": {
-          "confirm_capacity_override": {
+          "client_request_id": {
             "anyOf": [
               {
-                "type": "boolean"
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Confirm Capacity Override"
+            "title": "Client Request Id"
           },
           "drama": {
             "anyOf": [
@@ -1789,22 +3835,6 @@
             ],
             "title": "Dramapath"
           },
-          "episode_count": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Episode Count"
-          },
-          "plan_mode": {
-            "default": "faithful",
-            "title": "Plan Mode",
-            "type": "string"
-          },
           "project": {
             "anyOf": [
               {
@@ -1827,11 +3857,6 @@
             ],
             "default": "all",
             "title": "Scope"
-          },
-          "target_seconds": {
-            "default": 120,
-            "title": "Target Seconds",
-            "type": "integer"
           }
         },
         "title": "PlanJobRequest",
@@ -1839,6 +3864,11 @@
       },
       "PreflightPromptsRequest": {
         "properties": {
+          "chapter": {
+            "default": 1,
+            "title": "Chapter",
+            "type": "integer"
+          },
           "drama": {
             "anyOf": [
               {
@@ -1849,11 +3879,6 @@
               }
             ],
             "title": "Drama"
-          },
-          "ep": {
-            "default": 1,
-            "title": "Ep",
-            "type": "integer"
           },
           "project": {
             "anyOf": [
@@ -1872,10 +3897,22 @@
       },
       "PreviewCompiledRequest": {
         "properties": {
-          "ep": {
+          "asset_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "资产阶段预览的图号；缺省取接线单第一个资产",
+            "title": "Asset Code"
+          },
+          "chapter": {
             "default": 1,
-            "description": "真实剧目集号",
-            "title": "Ep",
+            "description": "真实剧目章号",
+            "title": "Chapter",
             "type": "integer"
           },
           "project_dir": {
@@ -1938,8 +3975,8 @@
             "title": "Style Group"
           },
           "target_model": {
-            "default": "seedance",
-            "description": "分镜目标引擎：seedance (Seedance 2.0 视听协议) | h3 (MiniMax H3 六段式)",
+            "default": "seedance20",
+            "description": "分镜目标引擎：seedance25 (Seedance 2.5) | seedance20 (Seedance 2.0) | h3 (MiniMax H3)",
             "title": "Target Model",
             "type": "string"
           }
@@ -2008,9 +4045,174 @@
         "title": "PromptListResponse",
         "type": "object"
       },
+      "PromptLocks": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "default": "",
+            "title": "Body",
+            "type": "string"
+          },
+          "face": {
+            "default": "",
+            "title": "Face",
+            "type": "string"
+          },
+          "fact_status": {
+            "default": "script",
+            "enum": [
+              "script",
+              "proposal",
+              "confirmed"
+            ],
+            "title": "Fact Status",
+            "type": "string"
+          },
+          "hair": {
+            "default": "",
+            "title": "Hair",
+            "type": "string"
+          },
+          "outfit_detail": {
+            "default": "",
+            "title": "Outfit Detail",
+            "type": "string"
+          },
+          "outfit_form": {
+            "default": "",
+            "title": "Outfit Form",
+            "type": "string"
+          },
+          "silhouette": {
+            "default": "",
+            "title": "Silhouette",
+            "type": "string"
+          },
+          "source_lock_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Lock Hash"
+          },
+          "voice": {
+            "default": "",
+            "title": "Voice",
+            "type": "string"
+          }
+        },
+        "title": "PromptLocks",
+        "type": "object"
+      },
+      "Proposal": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "evidence": {
+            "default": "",
+            "title": "Evidence",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "kind": {
+            "enum": [
+              "new_identity",
+              "new_look",
+              "merge",
+              "name",
+              "kind_change"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "proposal_key": {
+            "title": "Proposal Key",
+            "type": "string"
+          },
+          "resolved_identity_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Identity Ref"
+          },
+          "resolved_into": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Into"
+          },
+          "status": {
+            "enum": [
+              "proposed",
+              "accepted",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "proposal_key",
+          "kind",
+          "status",
+          "payload",
+          "created_at"
+        ],
+        "title": "Proposal",
+        "type": "object"
+      },
       "RecompilePromptsRequest": {
         "description": "只重编译提示词产物，不重写 storyboard 真源（画幅/画风变更用）。",
         "properties": {
+          "chapter": {
+            "default": 1,
+            "title": "Chapter",
+            "type": "integer"
+          },
           "drama": {
             "anyOf": [
               {
@@ -2021,11 +4223,6 @@
               }
             ],
             "title": "Drama"
-          },
-          "ep": {
-            "default": 1,
-            "title": "Ep",
-            "type": "integer"
           },
           "project": {
             "anyOf": [
@@ -2044,6 +4241,22 @@
       },
       "RegenerateSegmentRequest": {
         "properties": {
+          "chapter": {
+            "default": 1,
+            "title": "Chapter",
+            "type": "integer"
+          },
+          "client_request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Request Id"
+          },
           "drama": {
             "anyOf": [
               {
@@ -2054,11 +4267,6 @@
               }
             ],
             "title": "Drama"
-          },
-          "ep": {
-            "default": 1,
-            "title": "Ep",
-            "type": "integer"
           },
           "project": {
             "anyOf": [
@@ -2085,6 +4293,54 @@
           }
         },
         "title": "RegenerateSegmentRequest",
+        "type": "object"
+      },
+      "RekeyLookOp": {
+        "additionalProperties": false,
+        "properties": {
+          "look_uid": {
+            "title": "Look Uid",
+            "type": "string"
+          },
+          "new_look_id": {
+            "title": "New Look Id",
+            "type": "string"
+          },
+          "op": {
+            "const": "rekey_look",
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "look_uid",
+          "new_look_id"
+        ],
+        "title": "RekeyLookOp",
+        "type": "object"
+      },
+      "RepeatCheckRequest": {
+        "properties": {
+          "analysis": {
+            "additionalProperties": true,
+            "description": "script_draft 的 analysis JSON（scenes[].beats[]）",
+            "title": "Analysis",
+            "type": "object"
+          },
+          "drama": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drama"
+          }
+        },
+        "title": "RepeatCheckRequest",
         "type": "object"
       },
       "ResetDictionaryRequest": {
@@ -2149,6 +4405,100 @@
         "title": "ResetStyleOverrideRequest",
         "type": "object"
       },
+      "ResolveProposalsRequest": {
+        "properties": {
+          "decision": {
+            "default": "accepted",
+            "enum": [
+              "accepted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "drama": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drama"
+          },
+          "expected_revision": {
+            "minimum": 0.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "proposal_keys": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Proposal Keys",
+            "type": "array"
+          },
+          "resolved_identity_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Identity Ref"
+          }
+        },
+        "required": [
+          "proposal_keys",
+          "expected_revision"
+        ],
+        "title": "ResolveProposalsRequest",
+        "type": "object"
+      },
+      "RestartResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "instance_id": {
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "restarting": {
+            "title": "Restarting",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "restarting",
+          "instance_id",
+          "message"
+        ],
+        "title": "RestartResponse",
+        "type": "object"
+      },
       "RestoreDramaRequest": {
         "properties": {
           "path": {
@@ -2175,6 +4525,153 @@
           }
         },
         "title": "RestoreDramaRequest",
+        "type": "object"
+      },
+      "RetireLookOp": {
+        "additionalProperties": false,
+        "properties": {
+          "look_uid": {
+            "title": "Look Uid",
+            "type": "string"
+          },
+          "op": {
+            "const": "retire_look",
+            "title": "Op",
+            "type": "string"
+          },
+          "retired_at_chapter": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retired At Chapter"
+          }
+        },
+        "required": [
+          "op",
+          "look_uid"
+        ],
+        "title": "RetireLookOp",
+        "type": "object"
+      },
+      "ReviewAssetMediaRequest": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "approve",
+              "reject",
+              "approved",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "drama": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drama"
+          },
+          "expected_media_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Media Revision"
+          },
+          "expected_registry_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Registry Revision"
+          },
+          "expected_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Sha256"
+          },
+          "look_uid": {
+            "title": "Look Uid",
+            "type": "string"
+          },
+          "media_id": {
+            "title": "Media Id",
+            "type": "string"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "appearance",
+                  "state_view",
+                  "location",
+                  "location_reverse",
+                  "full_body_proportion",
+                  "three_quarter",
+                  "back",
+                  "side",
+                  "prop_form",
+                  "crowd_uniform",
+                  "first_frame",
+                  "last_frame",
+                  "master_sheet"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          }
+        },
+        "required": [
+          "look_uid",
+          "media_id",
+          "decision"
+        ],
+        "title": "ReviewAssetMediaRequest",
         "type": "object"
       },
       "SaveDictionaryRequest": {
@@ -2307,9 +4804,15 @@
           },
           "ep": {
             "default": 1,
-            "description": "集号",
+            "description": "章号",
             "title": "Ep",
             "type": "integer"
+          },
+          "gate": {
+            "default": true,
+            "description": "保存后是否同步跑剧本门；大项目可关掉",
+            "title": "Gate",
+            "type": "boolean"
           },
           "project": {
             "anyOf": [
@@ -2402,14 +4905,9 @@
         "title": "SaveStyleOverrideRequest",
         "type": "object"
       },
-      "ScriptPipelineRequest": {
+      "ScriptGateRequest": {
+        "additionalProperties": true,
         "properties": {
-          "action": {
-            "default": "draft",
-            "description": "管线动作 (draft, breakdown, refine, status)",
-            "title": "Action",
-            "type": "string"
-          },
           "drama": {
             "anyOf": [
               {
@@ -2426,7 +4924,7 @@
             "title": "Ep",
             "type": "integer"
           },
-          "instruction": {
+          "project": {
             "anyOf": [
               {
                 "type": "string"
@@ -2435,7 +4933,391 @@
                 "type": "null"
               }
             ],
-            "title": "Instruction"
+            "title": "Project"
+          },
+          "use_cache": {
+            "default": true,
+            "title": "Use Cache",
+            "type": "boolean"
+          }
+        },
+        "title": "ScriptGateRequest",
+        "type": "object"
+      },
+      "ScriptGateResult": {
+        "additionalProperties": true,
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "enforcement": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Enforcement",
+            "type": "object"
+          },
+          "gate_at": {
+            "default": "",
+            "title": "Gate At",
+            "type": "string"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/GateIssue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "source_hash": {
+            "default": "",
+            "title": "Source Hash",
+            "type": "string"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ScriptGateResult",
+        "type": "object"
+      },
+      "ScriptSaveResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "chars": {
+            "title": "Chars",
+            "type": "integer"
+          },
+          "ep": {
+            "title": "Ep",
+            "type": "integer"
+          },
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "gate_at": {
+            "default": "",
+            "title": "Gate At",
+            "type": "string"
+          },
+          "gate_status": {
+            "title": "Gate Status",
+            "type": "string"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/GateIssue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "source_hash": {
+            "default": "",
+            "title": "Source Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ep",
+          "chars",
+          "file",
+          "gate_status"
+        ],
+        "title": "ScriptSaveResponse",
+        "type": "object"
+      },
+      "ScriptSourceMapAnchor": {
+        "additionalProperties": true,
+        "description": "一条逐字锚点：para/para_end 为对照栏段落区间（split_paragraphs 口径，0 起始）。",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "para": {
+            "title": "Para",
+            "type": "integer"
+          },
+          "para_end": {
+            "title": "Para End",
+            "type": "integer"
+          },
+          "quote": {
+            "default": "",
+            "title": "Quote",
+            "type": "string"
+          },
+          "speaker": {
+            "default": "",
+            "title": "Speaker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "para",
+          "para_end",
+          "kind"
+        ],
+        "title": "ScriptSourceMapAnchor",
+        "type": "object"
+      },
+      "ScriptSourceMapResponse": {
+        "additionalProperties": true,
+        "description": "剧本场景 ↔ 原文段落映射（studio_core.script_source_map.build_source_map 产物）。\n\n锚点只收逐字核验过的证据（保真清单 quote / 台词行逐字命中），转述不猜。",
+        "properties": {
+          "chapter": {
+            "title": "Chapter",
+            "type": "integer"
+          },
+          "ep": {
+            "title": "Ep",
+            "type": "integer"
+          },
+          "has_script": {
+            "default": false,
+            "title": "Has Script",
+            "type": "boolean"
+          },
+          "has_source": {
+            "default": false,
+            "title": "Has Source",
+            "type": "boolean"
+          },
+          "manifest_filled": {
+            "default": false,
+            "title": "Manifest Filled",
+            "type": "boolean"
+          },
+          "manifest_found": {
+            "default": false,
+            "title": "Manifest Found",
+            "type": "boolean"
+          },
+          "mapped_scenes": {
+            "default": 0,
+            "title": "Mapped Scenes",
+            "type": "integer"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "paragraphs_count": {
+            "default": 0,
+            "title": "Paragraphs Count",
+            "type": "integer"
+          },
+          "scenes": {
+            "items": {
+              "$ref": "#/components/schemas/ScriptSourceMapScene"
+            },
+            "title": "Scenes",
+            "type": "array"
+          },
+          "schema_version": {
+            "default": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "stats": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Stats",
+            "type": "object"
+          },
+          "total_scenes": {
+            "default": 0,
+            "title": "Total Scenes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ep",
+          "chapter"
+        ],
+        "title": "ScriptSourceMapResponse",
+        "type": "object"
+      },
+      "ScriptSourceMapScene": {
+        "additionalProperties": true,
+        "properties": {
+          "anchors": {
+            "items": {
+              "$ref": "#/components/schemas/ScriptSourceMapAnchor"
+            },
+            "title": "Anchors",
+            "type": "array"
+          },
+          "mapped": {
+            "default": false,
+            "title": "Mapped",
+            "type": "boolean"
+          },
+          "para_end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Para End"
+          },
+          "para_start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Para Start"
+          },
+          "scene_name": {
+            "default": "",
+            "title": "Scene Name",
+            "type": "string"
+          },
+          "scene_no": {
+            "title": "Scene No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scene_no"
+        ],
+        "title": "ScriptSourceMapScene",
+        "type": "object"
+      },
+      "ScriptStatusResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "enforcement": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Enforcement",
+            "type": "object"
+          },
+          "gate_at": {
+            "default": "",
+            "title": "Gate At",
+            "type": "string"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/GateIssue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "previous_status": {
+            "default": "",
+            "title": "Previous Status",
+            "type": "string"
+          },
+          "source_hash": {
+            "default": "",
+            "title": "Source Hash",
+            "type": "string"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ScriptStatusResponse",
+        "type": "object"
+      },
+      "SetAssetHeroRequest": {
+        "properties": {
+          "drama": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drama"
+          },
+          "expected_media_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Media Revision"
+          },
+          "look_uid": {
+            "title": "Look Uid",
+            "type": "string"
+          },
+          "media_id": {
+            "title": "Media Id",
+            "type": "string"
           },
           "project": {
             "anyOf": [
@@ -2449,7 +5331,52 @@
             "title": "Project"
           }
         },
-        "title": "ScriptPipelineRequest",
+        "required": [
+          "look_uid",
+          "media_id"
+        ],
+        "title": "SetAssetHeroRequest",
+        "type": "object"
+      },
+      "SetProposalOp": {
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "const": "set_proposal",
+            "title": "Op",
+            "type": "string"
+          },
+          "proposal_key": {
+            "title": "Proposal Key",
+            "type": "string"
+          },
+          "resolved_identity_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Identity Ref"
+          },
+          "status": {
+            "enum": [
+              "proposed",
+              "accepted",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "proposal_key",
+          "status"
+        ],
+        "title": "SetProposalOp",
         "type": "object"
       },
       "SetStyleRequest": {
@@ -2554,6 +5481,135 @@
           "config"
         ],
         "title": "SettingsResponse",
+        "type": "object"
+      },
+      "ShotCastOverride": {
+        "additionalProperties": false,
+        "description": "分镜内单镜的 look 覆盖。",
+        "properties": {
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "evidence": {
+            "default": "",
+            "title": "Evidence",
+            "type": "string"
+          },
+          "look_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Look Id"
+          },
+          "look_uid": {
+            "title": "Look Uid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity_id",
+          "look_uid"
+        ],
+        "title": "ShotCastOverride",
+        "type": "object"
+      },
+      "SplitAssetRequest": {
+        "properties": {
+          "clone_look_uids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Clone Look Uids",
+            "type": "array"
+          },
+          "drama": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drama"
+          },
+          "new_canonical": {
+            "title": "New Canonical",
+            "type": "string"
+          },
+          "plan_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Hash"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "source_entity_id": {
+            "title": "Source Entity Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_entity_id",
+          "new_canonical"
+        ],
+        "title": "SplitAssetRequest",
+        "type": "object"
+      },
+      "SplitIdentityOp": {
+        "additionalProperties": false,
+        "properties": {
+          "look_uids": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Look Uids",
+            "type": "array"
+          },
+          "new_canonical": {
+            "minLength": 1,
+            "title": "New Canonical",
+            "type": "string"
+          },
+          "op": {
+            "const": "split_identity",
+            "title": "Op",
+            "type": "string"
+          },
+          "source_entity_id": {
+            "title": "Source Entity Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "source_entity_id",
+          "new_canonical",
+          "look_uids"
+        ],
+        "title": "SplitIdentityOp",
         "type": "object"
       },
       "StudioTask": {
@@ -2701,6 +5757,16 @@
             },
             "title": "Tasks",
             "type": "array"
+          },
+          "worker_count": {
+            "default": 0,
+            "title": "Worker Count",
+            "type": "integer"
+          },
+          "worker_online": {
+            "default": false,
+            "title": "Worker Online",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2836,6 +5902,72 @@
           "styles"
         ],
         "title": "StylesResponse",
+        "type": "object"
+      },
+      "SubjectSlotModel": {
+        "additionalProperties": false,
+        "description": "分镜段内绑定的参考主体槽位。",
+        "properties": {
+          "casting_evidence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Casting Evidence"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "look_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Look Id"
+          },
+          "look_uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Look Uid"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "slot": {
+            "maximum": 9.0,
+            "minimum": 1.0,
+            "title": "Slot",
+            "type": "integer"
+          },
+          "text_only": {
+            "default": false,
+            "title": "Text Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "slot",
+          "entity_id"
+        ],
+        "title": "SubjectSlotModel",
         "type": "object"
       },
       "SwitchDramaRequest": {
@@ -3205,48 +6337,6 @@
         "title": "TestRunStyleRequest",
         "type": "object"
       },
-      "UpdateAssetListRequest": {
-        "properties": {
-          "drama": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Drama"
-          },
-          "ep": {
-            "default": 1,
-            "title": "Ep",
-            "type": "integer"
-          },
-          "items": {
-            "default": [],
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "project": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Project"
-          }
-        },
-        "title": "UpdateAssetListRequest",
-        "type": "object"
-      },
       "UpdateAssetPromptRequest": {
         "properties": {
           "character_spec_prompt": {
@@ -3275,6 +6365,14 @@
             ],
             "title": "Drama"
           },
+          "force_fields": {
+            "description": "显式确认覆盖的 needs_input 字段",
+            "items": {
+              "type": "string"
+            },
+            "title": "Force Fields",
+            "type": "array"
+          },
           "four_panel_prompt": {
             "anyOf": [
               {
@@ -3285,6 +6383,17 @@
               }
             ],
             "title": "Four Panel Prompt"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
           },
           "master_prompt": {
             "anyOf": [
@@ -3337,8 +6446,65 @@
         "title": "UpdateAssetPromptRequest",
         "type": "object"
       },
+      "UpdateIdentityOp": {
+        "additionalProperties": false,
+        "properties": {
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "op": {
+            "const": "update_identity",
+            "title": "Op",
+            "type": "string"
+          },
+          "patch": {
+            "additionalProperties": true,
+            "title": "Patch",
+            "type": "object"
+          }
+        },
+        "required": [
+          "op",
+          "entity_id",
+          "patch"
+        ],
+        "title": "UpdateIdentityOp",
+        "type": "object"
+      },
+      "UpdateLookOp": {
+        "additionalProperties": false,
+        "properties": {
+          "look_uid": {
+            "title": "Look Uid",
+            "type": "string"
+          },
+          "op": {
+            "const": "update_look",
+            "title": "Op",
+            "type": "string"
+          },
+          "patch": {
+            "additionalProperties": true,
+            "title": "Patch",
+            "type": "object"
+          }
+        },
+        "required": [
+          "op",
+          "look_uid",
+          "patch"
+        ],
+        "title": "UpdateLookOp",
+        "type": "object"
+      },
       "UpdateSegmentCardRequest": {
         "properties": {
+          "chapter": {
+            "default": 1,
+            "title": "Chapter",
+            "type": "integer"
+          },
           "drama": {
             "anyOf": [
               {
@@ -3350,15 +6516,25 @@
             ],
             "title": "Drama"
           },
-          "ep": {
-            "default": 1,
-            "title": "Ep",
-            "type": "integer"
-          },
           "force_clear_override": {
             "default": false,
             "title": "Force Clear Override",
             "type": "boolean"
+          },
+          "frame_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reference",
+                  "first_last"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Mode"
           },
           "music_cn": {
             "anyOf": [
@@ -3412,12 +6588,16 @@
             ],
             "title": "Soundscape Cn"
           },
+          "strict_new": {
+            "default": true,
+            "title": "Strict New",
+            "type": "boolean"
+          },
           "subjects": {
             "anyOf": [
               {
                 "items": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/SubjectSlotModel"
                 },
                 "type": "array"
               },
@@ -3454,6 +6634,20 @@
               }
             ],
             "title": "Action Cn"
+          },
+          "cast_overrides": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ShotCastOverride"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cast Overrides"
           },
           "dialogue": {
             "anyOf": [
@@ -3516,6 +6710,11 @@
       },
       "UpdateSegmentPromptRequest": {
         "properties": {
+          "chapter": {
+            "default": 1,
+            "title": "Chapter",
+            "type": "integer"
+          },
           "drama": {
             "anyOf": [
               {
@@ -3526,11 +6725,6 @@
               }
             ],
             "title": "Drama"
-          },
-          "ep": {
-            "default": 1,
-            "title": "Ep",
-            "type": "integer"
           },
           "project": {
             "anyOf": [
@@ -3627,7 +6821,7 @@
             "title": "Project"
           },
           "video_model": {
-            "description": "视频模型标识: seedance20 或 h3",
+            "description": "视频模型标识: seedance25 / seedance20 / h3",
             "title": "Video Model",
             "type": "string"
           }
@@ -3647,9 +6841,230 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/assets/check": {
+      "get": {
+        "operationId": "check_asset_media_api_assets_check_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drama",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Drama"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Check Asset Media Api Assets Check Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Asset Media",
+        "tags": [
+          "Assets"
+        ]
+      }
+    },
+    "/api/assets/extract/jobs": {
+      "post": {
+        "description": "投递资产提取任务（多章一次性提取也只产生一个 durable job）。",
+        "operationId": "submit_asset_extract_jobs_api_assets_extract_jobs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Req",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobSubmitResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Asset Extract Jobs",
+        "tags": [
+          "Assets"
+        ]
+      }
+    },
+    "/api/assets/gc": {
+      "post": {
+        "operationId": "asset_gc_api_assets_gc_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetGcRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Asset Gc Api Assets Gc Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Asset Gc",
+        "tags": [
+          "Assets"
+        ]
+      }
+    },
+    "/api/assets/gc-report": {
+      "get": {
+        "operationId": "asset_gc_report_api_assets_gc_report_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drama",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Drama"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Asset Gc Report Api Assets Gc Report Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Asset Gc Report",
+        "tags": [
+          "Assets"
+        ]
+      }
+    },
     "/api/assets/generate-image": {
       "post": {
-        "description": "【生图轨道 A】调用 FLUX.1 / SD3.5 等 API 生成资产图并持久化，挂载统一任务总线。",
+        "description": "【生图轨道 A】校验付费确认后只入队 `asset_image` job；供应商调用与入库由 worker 执行。\n\nFail-Before-Spend：参数校验与 Worker 存活检查都在 `confirm_gate.consume`\n之前——校验失败 / Worker 离线绝不核销一次性付费令牌。",
         "operationId": "generate_asset_image_api_assets_generate_image_post",
         "requestBody": {
           "content": {
@@ -3666,9 +7081,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Generate Asset Image Api Assets Generate Image Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/EnqueueResponse"
                 }
               }
             },
@@ -3693,6 +7106,8 @@
     },
     "/api/assets/generate-prompt": {
       "post": {
+        "deprecated": true,
+        "description": "【deprecated 旧同步路由】前端已改走任务总线；保留兼容旧调用方，不再演进。\n\n前端工作台没有任何调用方（生图走 /api/assets/generate-image durable job），\n也无测试依赖其同步返回。请求内大模型调用缺少 durable 任务的可取消语义，\n新功能一律不要接入这里。",
         "operationId": "generate_asset_prompt_api_assets_generate_prompt_post",
         "requestBody": {
           "content": {
@@ -3738,6 +7153,22 @@
       "get": {
         "operationId": "get_assets_list_api_assets_list_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "chapter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Chapter"
+            }
+          },
           {
             "in": "query",
             "name": "ep",
@@ -3792,9 +7223,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Assets List Api Assets List Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AssetListResponse"
                 }
               }
             },
@@ -3812,52 +7241,6 @@
           }
         },
         "summary": "Get Assets List",
-        "tags": [
-          "Assets"
-        ]
-      }
-    },
-    "/api/assets/list/extract": {
-      "post": {
-        "description": "流式提取资产清单 (SSE 格式符合 AssetListResponse / AssetExtractResult)。",
-        "operationId": "extract_assets_stream_api_assets_list_extract_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": true,
-                "title": "Req",
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Extract Assets Stream Api Assets List Extract Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Extract Assets Stream",
         "tags": [
           "Assets"
         ]
@@ -3949,14 +7332,14 @@
         ]
       }
     },
-    "/api/assets/list/update": {
+    "/api/assets/merge-cast": {
       "post": {
-        "operationId": "update_asset_list_api_assets_list_update_post",
+        "operationId": "merge_cast_media_api_assets_merge_cast_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UpdateAssetListRequest"
+                "$ref": "#/components/schemas/MergeCastRequest"
               }
             }
           },
@@ -3968,7 +7351,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Update Asset List Api Assets List Update Post",
+                  "title": "Response Merge Cast Media Api Assets Merge Cast Post",
                   "type": "object"
                 }
               }
@@ -3986,7 +7369,82 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Update Asset List",
+        "summary": "Merge Cast Media",
+        "tags": [
+          "Assets"
+        ]
+      }
+    },
+    "/api/assets/mutate": {
+      "post": {
+        "operationId": "mutate_assets_api_assets_mutate_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drama",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Drama"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetBatchMutationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetBatchMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mutate Assets",
         "tags": [
           "Assets"
         ]
@@ -3998,11 +7456,11 @@
         "parameters": [
           {
             "in": "query",
-            "name": "ep",
+            "name": "chapter",
             "required": false,
             "schema": {
               "default": 1,
-              "title": "Ep",
+              "title": "Chapter",
               "type": "integer"
             }
           },
@@ -4122,8 +7580,252 @@
         ]
       }
     },
+    "/api/assets/proposals/resolve": {
+      "post": {
+        "operationId": "resolve_proposals_api_assets_proposals_resolve_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drama",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Drama"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveProposalsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetBatchMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Proposals",
+        "tags": [
+          "Assets"
+        ]
+      }
+    },
+    "/api/assets/repair": {
+      "post": {
+        "operationId": "repair_asset_media_api_assets_repair_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetRepairRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Repair Asset Media Api Assets Repair Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Repair Asset Media",
+        "tags": [
+          "Assets"
+        ]
+      }
+    },
+    "/api/assets/review": {
+      "post": {
+        "operationId": "review_asset_media_api_assets_review_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewAssetMediaRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetMediaItemResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Asset Media",
+        "tags": [
+          "Assets"
+        ]
+      }
+    },
+    "/api/assets/set-hero": {
+      "post": {
+        "operationId": "set_asset_hero_api_assets_set_hero_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetAssetHeroRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetMediaItemResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Asset Hero",
+        "tags": [
+          "Assets"
+        ]
+      }
+    },
+    "/api/assets/split": {
+      "post": {
+        "operationId": "split_asset_media_api_assets_split_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitAssetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Split Asset Media Api Assets Split Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Split Asset Media",
+        "tags": [
+          "Assets"
+        ]
+      }
+    },
     "/api/assets/update_prompt": {
       "post": {
+        "description": "把生成正文 upsert 到 `## 角色：X` 里的提示词小节（不再追加 `### CHR-`）。",
         "operationId": "update_asset_prompt_api_assets_update_prompt_post",
         "requestBody": {
           "content": {
@@ -4167,7 +7869,7 @@
     },
     "/api/assets/upload": {
       "post": {
-        "description": "【生图轨道 B】支持用户直接拖拽/上传本地参考图，无需走 API 计费。",
+        "description": "【生图轨道 B】用户直接上传参考图，统一经 `asset_media.ingest` 内容寻址入库。",
         "operationId": "upload_asset_image_api_assets_upload_post",
         "requestBody": {
           "content": {
@@ -4184,9 +7886,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Upload Asset Image Api Assets Upload Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AssetMediaItemResponse"
                 }
               }
             },
@@ -4211,7 +7911,7 @@
     },
     "/api/assets/upload-replace": {
       "post": {
-        "description": "【生图轨道 B】支持用户直接拖拽/上传本地参考图，无需走 API 计费。",
+        "description": "【生图轨道 B】用户直接上传参考图，统一经 `asset_media.ingest` 内容寻址入库。",
         "operationId": "upload_asset_image_api_assets_upload_replace_post",
         "requestBody": {
           "content": {
@@ -4228,9 +7928,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Upload Asset Image Api Assets Upload Replace Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AssetMediaItemResponse"
                 }
               }
             },
@@ -4380,8 +8078,498 @@
         ]
       }
     },
+    "/api/chapter-plan": {
+      "get": {
+        "operationId": "get_chapter_plan_api_chapter_plan_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drama",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Drama"
+            }
+          },
+          {
+            "in": "query",
+            "name": "summary",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Summary",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Chapter Plan Api Chapter Plan Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Chapter Plan",
+        "tags": [
+          "Novel"
+        ]
+      }
+    },
+    "/api/chapter-plan/export-messages": {
+      "get": {
+        "operationId": "export_chapter_plan_messages_api_chapter_plan_export_messages_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "chapter",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Chapter",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Export Chapter Plan Messages Api Chapter Plan Export Messages Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Chapter Plan Messages",
+        "tags": [
+          "Novel"
+        ]
+      }
+    },
+    "/api/chapter-plan/jobs": {
+      "post": {
+        "description": "真实入队章节规划任务（旧实现返回的是永远查不到的 ``plan-job-<ts>`` 假 id）。",
+        "operationId": "generate_chapter_plan_job_api_chapter_plan_jobs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanJobRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Generate Chapter Plan Job Api Chapter Plan Jobs Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Generate Chapter Plan Job",
+        "tags": [
+          "Novel"
+        ]
+      }
+    },
+    "/api/chapter-plan/jobs/{job_id}/cancel": {
+      "post": {
+        "operationId": "cancel_chapter_plan_job_api_chapter_plan_jobs__job_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancel Chapter Plan Job Api Chapter Plan Jobs  Job Id  Cancel Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Chapter Plan Job",
+        "tags": [
+          "Novel"
+        ]
+      }
+    },
+    "/api/chapter-plan/jobs/{job_id}/events": {
+      "get": {
+        "description": "旧路径兼容：语义与 ``/api/tasks/{id}/events`` 完全一致（同一账本、同一游标）。",
+        "operationId": "stream_chapter_plan_events_api_chapter_plan_jobs__job_id__events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "After",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream Chapter Plan Events",
+        "tags": [
+          "Novel"
+        ]
+      },
+      "post": {
+        "deprecated": true,
+        "description": "旧路径兼容：语义与 ``/api/tasks/{id}/events`` 完全一致（同一账本、同一游标）。",
+        "operationId": "stream_chapter_plan_events_api_chapter_plan_jobs__job_id__events_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "After",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream Chapter Plan Events",
+        "tags": [
+          "Novel"
+        ]
+      }
+    },
+    "/api/chapter-plan/save": {
+      "post": {
+        "operationId": "save_chapter_plan_api_chapter_plan_save_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavePlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Save Chapter Plan Api Chapter Plan Save Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Chapter Plan",
+        "tags": [
+          "Novel"
+        ]
+      }
+    },
+    "/api/chapter-plan/source": {
+      "get": {
+        "operationId": "get_chapter_plan_source_api_chapter_plan_source_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "chapter",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Chapter",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drama",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Drama"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Chapter Plan Source Api Chapter Plan Source Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Chapter Plan Source",
+        "tags": [
+          "Novel"
+        ]
+      }
+    },
     "/api/comfy/status": {
       "get": {
+        "description": "Probe the configured ComfyUI instead of returning a hard-coded offline flag.",
         "operationId": "test_comfy_status_api_comfy_status_get",
         "requestBody": {
           "content": {
@@ -4432,6 +8620,7 @@
     },
     "/api/comfy/test": {
       "post": {
+        "description": "Probe the configured ComfyUI instead of returning a hard-coded offline flag.",
         "operationId": "test_comfy_status_api_comfy_test_post",
         "requestBody": {
           "content": {
@@ -4630,6 +8819,50 @@
         "summary": "Test Llm Connection",
         "tags": [
           "System"
+        ]
+      }
+    },
+    "/api/delivery/preflight": {
+      "post": {
+        "description": "Web 交付页的唯一交付报告：`delivery_report.build()`。\n\n返回结构就是交付页「预检」卡展示的同一份 report；`write=true` 时也走\n同一个 `delivery_report.write()`，落 `.studio/gate_report.json`。",
+        "operationId": "delivery_preflight_api_delivery_preflight_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryPreflightRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delivery Preflight Api Delivery Preflight Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delivery Preflight",
+        "tags": [
+          "Export"
         ]
       }
     },
@@ -4947,17 +9180,15 @@
         ]
       }
     },
-    "/api/drama/initialize/stream": {
+    "/api/drama/initialize/jobs": {
       "post": {
-        "description": "核心：流式生成短剧剧本 (SSE 协议对齐前端 contract)。",
-        "operationId": "initialize_drama_stream_api_drama_initialize_stream_post",
+        "description": "投递「第 ep 章剧本生成」任务：立即返回 job_id + SSE 端点。\n\n同一剧目同一章并发提交只会有一次真实付费调用（active_dedupe_key 去重），\n页面刷新 / 换标签页只会重新订阅同一条任务。",
+        "operationId": "submit_drama_initialize_jobs_api_drama_initialize_jobs_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "title": "Req",
-                "type": "object"
+                "$ref": "#/components/schemas/InitializeDramaRequest"
               }
             }
           },
@@ -4965,6 +9196,13 @@
         },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobSubmitResponse"
+                }
+              }
+            },
             "description": "Successful Response"
           },
           "422": {
@@ -4978,16 +9216,16 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Initialize Drama Stream",
+        "summary": "Submit Drama Initialize Jobs",
         "tags": [
           "Script"
         ]
       }
     },
-    "/api/drama/storyboard": {
+    "/api/drama/storyboard/jobs": {
       "post": {
-        "description": "流式生成分镜并编译提示词 (SSE)。真实调用大模型并实时组装提示词与分段。",
-        "operationId": "generate_storyboard_stream_api_drama_storyboard_post",
+        "description": "投递整章分镜任务；API 侧先跑剧本就绪门，避免把注定失败的任务塞进队列。",
+        "operationId": "submit_storyboard_jobs_api_drama_storyboard_jobs_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -5005,9 +9243,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Generate Storyboard Stream Api Drama Storyboard Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/JobSubmitResponse"
                 }
               }
             },
@@ -5024,44 +9260,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Generate Storyboard Stream",
-        "tags": [
-          "Storyboard"
-        ]
-      }
-    },
-    "/api/drama/storyboard/stream": {
-      "post": {
-        "description": "流式生成分镜并编译提示词 (SSE)。真实调用大模型并实时组装提示词与分段。",
-        "operationId": "generate_storyboard_stream_api_drama_storyboard_stream_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": true,
-                "title": "Req",
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Generate Storyboard Stream",
+        "summary": "Submit Storyboard Jobs",
         "tags": [
           "Storyboard"
         ]
@@ -5252,520 +9451,6 @@
         ]
       }
     },
-    "/api/episode-plan": {
-      "get": {
-        "operationId": "get_episode_plan_api_episode_plan_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "project",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Project"
-            }
-          },
-          {
-            "in": "query",
-            "name": "drama",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Drama"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Episode Plan Api Episode Plan Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Episode Plan",
-        "tags": [
-          "Novel"
-        ]
-      }
-    },
-    "/api/episode-plan/export-messages": {
-      "get": {
-        "operationId": "export_episode_plan_messages_api_episode_plan_export_messages_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "project",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Project"
-            }
-          },
-          {
-            "in": "query",
-            "name": "batch",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Batch"
-            }
-          },
-          {
-            "in": "query",
-            "name": "target_seconds",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": 120,
-              "title": "Target Seconds"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Export Episode Plan Messages Api Episode Plan Export Messages Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Export Episode Plan Messages",
-        "tags": [
-          "Novel"
-        ]
-      }
-    },
-    "/api/episode-plan/jobs": {
-      "post": {
-        "operationId": "generate_episode_plan_job_api_episode_plan_jobs_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PlanJobRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Generate Episode Plan Job Api Episode Plan Jobs Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Generate Episode Plan Job",
-        "tags": [
-          "Novel"
-        ]
-      }
-    },
-    "/api/episode-plan/jobs/{job_id}/cancel": {
-      "post": {
-        "operationId": "cancel_episode_plan_job_api_episode_plan_jobs__job_id__cancel_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "title": "Job Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Payload"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Cancel Episode Plan Job Api Episode Plan Jobs  Job Id  Cancel Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Cancel Episode Plan Job",
-        "tags": [
-          "Novel"
-        ]
-      }
-    },
-    "/api/episode-plan/jobs/{job_id}/events": {
-      "get": {
-        "operationId": "stream_episode_plan_events_api_episode_plan_jobs__job_id__events_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "title": "Job Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "project",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Project"
-            }
-          },
-          {
-            "in": "query",
-            "name": "after",
-            "required": false,
-            "schema": {
-              "default": 0,
-              "title": "After",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Stream Episode Plan Events Api Episode Plan Jobs  Job Id  Events Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Stream Episode Plan Events",
-        "tags": [
-          "Novel"
-        ]
-      },
-      "post": {
-        "operationId": "stream_episode_plan_events_api_episode_plan_jobs__job_id__events_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "title": "Job Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "project",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Project"
-            }
-          },
-          {
-            "in": "query",
-            "name": "after",
-            "required": false,
-            "schema": {
-              "default": 0,
-              "title": "After",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Stream Episode Plan Events Api Episode Plan Jobs  Job Id  Events Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Stream Episode Plan Events",
-        "tags": [
-          "Novel"
-        ]
-      }
-    },
-    "/api/episode-plan/save": {
-      "post": {
-        "operationId": "save_episode_plan_api_episode_plan_save_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SavePlanRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Save Episode Plan Api Episode Plan Save Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Save Episode Plan",
-        "tags": [
-          "Novel"
-        ]
-      }
-    },
-    "/api/episode-plan/source": {
-      "get": {
-        "operationId": "get_episode_plan_source_api_episode_plan_source_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "ep",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "title": "Ep",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "project",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Project"
-            }
-          },
-          {
-            "in": "query",
-            "name": "drama",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Drama"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Episode Plan Source Api Episode Plan Source Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Episode Plan Source",
-        "tags": [
-          "Novel"
-        ]
-      }
-    },
     "/api/export/jianying": {
       "post": {
         "description": "Build a Jianying draft inside the project deliver/ directory.\n\nWeb mode never writes into the user's Jianying app folder; the browser\ndownloads the generated draft package instead.",
@@ -5810,8 +9495,79 @@
         ]
       }
     },
+    "/api/export/jianying/download": {
+      "post": {
+        "description": "Generate the draft and stream one zip so the browser saves it directly.",
+        "operationId": "download_jianying_draft_api_export_jianying_download_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportJianyingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Jianying Draft",
+        "tags": [
+          "Export"
+        ]
+      }
+    },
+    "/api/export/script": {
+      "post": {
+        "description": "工作稿 → 行业标准剧本格式（C-BIBLE-FE@1 导出端点）。\n\n内部走 export_script.convert 纯格式转换：chapter 给定转换单章\n（scripts/ch-NNN.md），缺省按既有 CLI 口径 glob 全章；结果以\ntext/plain; charset=utf-8 流式返回，浏览器直接下载。",
+        "operationId": "export_script_format_api_export_script_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportScriptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Script Format",
+        "tags": [
+          "Export"
+        ]
+      }
+    },
     "/api/llm/cancel": {
       "post": {
+        "description": "真实取消：按 job_id 或 client_request_id 定位账本任务。\n\n- queued → 立即终态 cancelled（永远不会被 worker 取走）\n- running → 写 cancel_requested，worker 0.5s 内打断协程并落终态\n- 找不到 → 记为 pending_cancel，随后到达的同 request_id 任务出生即取消\n  （停止键与提交请求竞态时不再谎报成功）",
         "operationId": "cancel_llm_request_api_llm_cancel_post",
         "requestBody": {
           "content": {
@@ -5853,8 +9609,75 @@
         ]
       }
     },
+    "/api/novel/chapters": {
+      "get": {
+        "description": "章节列表读路径：物化目录 + ETag/304，不再每次全量解析原著。",
+        "operationId": "get_chapter_index_api_novel_chapters_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drama",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Drama"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChapterIndexResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Chapter Index",
+        "tags": [
+          "Novel"
+        ]
+      }
+    },
     "/api/novel/parse-chapters": {
       "post": {
+        "description": "显式重建章节目录（导入/换书时调用），不是读路径。",
         "operationId": "parse_chapters_api_novel_parse_chapters_post",
         "requestBody": {
           "content": {
@@ -5900,7 +9723,8 @@
     },
     "/api/novel/plan": {
       "post": {
-        "operationId": "generate_episode_plan_job_api_novel_plan_post",
+        "description": "真实入队章节规划任务（旧实现返回的是永远查不到的 ``plan-job-<ts>`` 假 id）。",
+        "operationId": "generate_chapter_plan_job_api_novel_plan_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -5917,7 +9741,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Generate Episode Plan Job Api Novel Plan Post",
+                  "title": "Response Generate Chapter Plan Job Api Novel Plan Post",
                   "type": "object"
                 }
               }
@@ -5935,7 +9759,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Generate Episode Plan Job",
+        "summary": "Generate Chapter Plan Job",
         "tags": [
           "Novel"
         ]
@@ -6192,49 +10016,6 @@
         ]
       }
     },
-    "/api/pipeline/runs": {
-      "get": {
-        "operationId": "get_pipeline_runs_api_pipeline_runs_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PipelineRunsResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Pipeline Runs",
-        "tags": [
-          "System"
-        ]
-      }
-    },
     "/api/project/format": {
       "get": {
         "operationId": "get_project_format_api_project_format_get",
@@ -6378,6 +10159,16 @@
               ],
               "title": "Project"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_contents",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Contents",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -6410,6 +10201,7 @@
     },
     "/api/project/video-model": {
       "get": {
+        "description": "项目当前视频模型：只认 ``drama_meta.video_model``，三档不折叠。\n\n旧项目首次读取时把 ``studio_config`` 的旧值迁移一次；没有旧值则返回默认 2.0。",
         "operationId": "get_video_model_api_project_video_model_get",
         "parameters": [
           {
@@ -6475,6 +10267,7 @@
         ]
       },
       "post": {
+        "description": "写入 ``drama_meta.video_model``；三档原样保存，不再折叠成 2.0。",
         "operationId": "set_video_model_api_project_video_model_post",
         "requestBody": {
           "content": {
@@ -6877,6 +10670,73 @@
         ]
       }
     },
+    "/api/script/chapters": {
+      "get": {
+        "operationId": "get_script_chapters_api_script_chapters_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drama",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Drama"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Script Chapters Api Script Chapters Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Script Chapters",
+        "tags": [
+          "Script"
+        ]
+      }
+    },
     "/api/script/draft/export-messages": {
       "get": {
         "operationId": "export_script_draft_messages_api_script_draft_export_messages_get",
@@ -6954,6 +10814,47 @@
         ]
       }
     },
+    "/api/script/draft/gate": {
+      "post": {
+        "operationId": "gate_script_draft_api_script_draft_gate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScriptGateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScriptGateResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Gate Script Draft",
+        "tags": [
+          "Script"
+        ]
+      }
+    },
     "/api/script/draft/import": {
       "post": {
         "operationId": "save_script_draft_api_script_draft_import_post",
@@ -6972,9 +10873,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Save Script Draft Api Script Draft Import Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ScriptSaveResponse"
                 }
               }
             },
@@ -7015,9 +10914,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Save Script Draft Api Script Draft Save Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ScriptSaveResponse"
                 }
               }
             },
@@ -7040,10 +10937,20 @@
         ]
       }
     },
-    "/api/script/episodes": {
+    "/api/script/draft/status": {
       "get": {
-        "operationId": "get_script_episodes_api_script_episodes_get",
+        "operationId": "get_script_draft_status_api_script_draft_status_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "ep",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Ep",
+              "type": "integer"
+            }
+          },
           {
             "in": "query",
             "name": "project",
@@ -7082,9 +10989,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Script Episodes Api Script Episodes Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ScriptStatusResponse"
                 }
               }
             },
@@ -7101,7 +11006,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Get Script Episodes",
+        "summary": "Get Script Draft Status",
         "tags": [
           "Script"
         ]
@@ -7184,124 +11089,6 @@
         ]
       }
     },
-    "/api/script/pipeline": {
-      "get": {
-        "operationId": "get_script_pipeline_api_script_pipeline_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "ep",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "title": "Ep",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "project",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Project"
-            }
-          },
-          {
-            "in": "query",
-            "name": "drama",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Drama"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Script Pipeline Api Script Pipeline Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Script Pipeline",
-        "tags": [
-          "Script"
-        ]
-      },
-      "post": {
-        "operationId": "post_script_pipeline_api_script_pipeline_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ScriptPipelineRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Post Script Pipeline Api Script Pipeline Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Post Script Pipeline",
-        "tags": [
-          "Script"
-        ]
-      }
-    },
     "/api/script/refine-log": {
       "get": {
         "operationId": "get_script_refine_log_api_script_refine_log_get",
@@ -7379,10 +11166,10 @@
         ]
       }
     },
-    "/api/script/refine/stream": {
+    "/api/script/refine/jobs": {
       "post": {
-        "description": "流式精修剧本。",
-        "operationId": "refine_script_stream_api_script_refine_stream_post",
+        "description": "投递「按修改意见精修」任务（付费模型调用，max_attempts=1）。",
+        "operationId": "submit_script_refine_jobs_api_script_refine_jobs_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -7397,6 +11184,13 @@
         },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobSubmitResponse"
+                }
+              }
+            },
             "description": "Successful Response"
           },
           "422": {
@@ -7410,7 +11204,127 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Refine Script Stream",
+        "summary": "Submit Script Refine Jobs",
+        "tags": [
+          "Script"
+        ]
+      }
+    },
+    "/api/script/repeat-check": {
+      "post": {
+        "description": "动作拍重复与语料单一检测（C-BIBLE-INJECT@1；无状态、非流式）。\n\nanalysis 字段契约（action_repeat._scene_entries 的消费面，固化）：\n{\"scenes\": [{\"beats\": [{\"type\": \"action\", \"text\": \"动作文本\"}]}]}。\n只统计 type==\"action\" 的节拍，text 为动作描述原文；scenes/beats 缺失\n或结构非法时 action_repeat_report 返回空报告（window_repeats/\nverb_share/flat_runs/budget 四键），不抛错。",
+        "operationId": "repeat_check_script_api_script_repeat_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepeatCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Repeat Check Script Api Script Repeat Check Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Repeat Check Script",
+        "tags": [
+          "Script"
+        ]
+      }
+    },
+    "/api/script/source-map": {
+      "get": {
+        "description": "剧本场景 ↔ 原文段落映射：只读、确定性、零模型调用。\n\n锚点 = 保真清单里逐字核验过的 source_quote + 台词行逐字回原文命中；\n转述/改写的场景如实 mapped=false（判据在 studio_core.script_source_map）。",
+        "operationId": "get_script_source_map_api_script_source_map_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "ep",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Ep",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drama",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Drama"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScriptSourceMapResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Script Source Map",
         "tags": [
           "Script"
         ]
@@ -7467,11 +11381,11 @@
         "parameters": [
           {
             "in": "query",
-            "name": "ep",
+            "name": "chapter",
             "required": false,
             "schema": {
               "default": 1,
-              "title": "Ep",
+              "title": "Chapter",
               "type": "integer"
             }
           },
@@ -7545,11 +11459,11 @@
         "parameters": [
           {
             "in": "query",
-            "name": "ep",
+            "name": "chapter",
             "required": false,
             "schema": {
               "default": 1,
-              "title": "Ep",
+              "title": "Chapter",
               "type": "integer"
             }
           },
@@ -7623,11 +11537,11 @@
         "parameters": [
           {
             "in": "query",
-            "name": "ep",
+            "name": "chapter",
             "required": false,
             "schema": {
               "default": 1,
-              "title": "Ep",
+              "title": "Chapter",
               "type": "integer"
             }
           },
@@ -7788,7 +11702,7 @@
         "parameters": [
           {
             "in": "query",
-            "name": "ep",
+            "name": "chapter",
             "required": false,
             "schema": {
               "anyOf": [
@@ -7799,7 +11713,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Ep"
+              "title": "Chapter"
             }
           },
           {
@@ -7911,7 +11825,8 @@
     },
     "/api/storyboard/regenerate-segment": {
       "post": {
-        "description": "单段重新规划分镜（中文分镜卡），真实请求大模型生成并重编译该段双语提示词。",
+        "deprecated": true,
+        "description": "【deprecated 旧同步路由】单段重新规划分镜（中文分镜卡）。\n\nC-SEG-MIGRATE@1：生成经 PydanticAI 通用通道（build_text_agent + run_agent_text），\n单段卡校验进 output_validator（校验失败自动回喂重试），校验通过后一次落盘编译。\n\n前端已改走 durable 任务总线（POST /api/storyboard/regenerate-segment/jobs +\nGET /api/tasks/{id}/events），可断线续传、可取消；本路由保留兼容旧调用方，\n无测试依赖其同步返回。请求内执行缺少台账与取消语义，新功能不要接入这里。",
         "operationId": "regenerate_segment_api_storyboard_regenerate_segment_post",
         "requestBody": {
           "content": {
@@ -7953,10 +11868,10 @@
         ]
       }
     },
-    "/api/storyboard/regenerate-segment-stream": {
+    "/api/storyboard/regenerate-segment/jobs": {
       "post": {
-        "description": "单段重新规划分镜（中文分镜卡流式输出 + [EN] 槽位静默收集），完成后重编译该段。",
-        "operationId": "storyboard_regenerate_segment_stream",
+        "description": "投递单段重出任务（付费模型调用，max_attempts=1）。",
+        "operationId": "submit_regenerate_segment_jobs_api_storyboard_regenerate_segment_jobs_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -7969,6 +11884,13 @@
         },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobSubmitResponse"
+                }
+              }
+            },
             "description": "Successful Response"
           },
           "422": {
@@ -7982,42 +11904,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Regenerate Segment Stream",
-        "tags": [
-          "Storyboard"
-        ]
-      }
-    },
-    "/api/storyboard/regenerate-segment/stream": {
-      "post": {
-        "description": "单段重新规划分镜（中文分镜卡流式输出 + [EN] 槽位静默收集），完成后重编译该段。",
-        "operationId": "regenerate_segment_stream_api_storyboard_regenerate_segment_stream_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RegenerateSegmentRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Regenerate Segment Stream",
+        "summary": "Submit Regenerate Segment Jobs",
         "tags": [
           "Storyboard"
         ]
@@ -8029,11 +11916,11 @@
         "parameters": [
           {
             "in": "query",
-            "name": "ep",
+            "name": "chapter",
             "required": false,
             "schema": {
               "default": 1,
-              "title": "Ep",
+              "title": "Chapter",
               "type": "integer"
             }
           },
@@ -8200,16 +12087,16 @@
     },
     "/api/storyboard/view": {
       "get": {
-        "description": "分镜 tab 的统一只读视图（对齐前端 StoryboardView 契约，字段按真源实态填诚实值）。\n\nartifacts.model 指向新真源 storyboard/ep-NNN.json（旧 model/ep-NNN.json 判断位已退役）；\ncan_complete / can_rebuild_model 恒 False——新链路无 TODO 槽补全、无旧引擎重建。",
+        "description": "分镜 tab 的统一只读视图（对齐前端 StoryboardView 契约，字段按真源实态填诚实值）。\n\nartifacts.storyboard 指向新真源 storyboard/ch-NNN.json（旧 model/ep-NNN.json 判断位已退役）。",
         "operationId": "get_storyboard_view_api_storyboard_view_get",
         "parameters": [
           {
             "in": "query",
-            "name": "ep",
+            "name": "chapter",
             "required": false,
             "schema": {
               "default": 1,
-              "title": "Ep",
+              "title": "Chapter",
               "type": "integer"
             }
           },
@@ -8667,6 +12554,28 @@
         "summary": "Health"
       }
     },
+    "/api/system/restart": {
+      "post": {
+        "description": "请求 API 进程退出并由启动器重启。\n\n本地 `start_web.ps1` 捕获 75 退出码后重新拉起；Docker Compose 用\n`restart: unless-stopped` 重启容器。worker 是独立进程，不会因本端点中断。",
+        "operationId": "restart_system_api_system_restart_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Restart System",
+        "tags": [
+          "System"
+        ]
+      }
+    },
     "/api/tasks": {
       "get": {
         "description": "查询任务列表。",
@@ -8691,7 +12600,7 @@
             }
           },
           {
-            "description": "集数",
+            "description": "章号",
             "in": "query",
             "name": "ep",
             "required": false,
@@ -8704,7 +12613,7 @@
                   "type": "null"
                 }
               ],
-              "description": "集数",
+              "description": "章号",
               "title": "Ep"
             }
           },
@@ -8859,6 +12768,60 @@
         ]
       }
     },
+    "/api/tasks/events": {
+      "get": {
+        "description": "全局任务生命周期流：snapshot + status-level ``task_update`` frames.\n\nDeliberately excludes ``thinking`` / ``text`` prose; the batch/task lists only\nneed state changes.  The cursor is the global ``job_events.id``, so a\nreconnect with ``Last-Event-ID`` replays exactly what was missed.\n\nNOTE: declared before ``/{job_id}`` so ``/api/tasks/events`` is not swallowed\nby the detail route.",
+        "operationId": "stream_global_task_events_api_tasks_events_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "After",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream Global Task Events",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
     "/api/tasks/list": {
       "get": {
         "description": "适配前端 StudioTaskListResponse 结构的台账查询。",
@@ -8925,6 +12888,49 @@
         ]
       }
     },
+    "/api/tasks/llm-traces/{trace_id}": {
+      "get": {
+        "description": "获取单条模型调用留痕全文。",
+        "operationId": "get_llm_trace_detail_api_tasks_llm_traces__trace_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trace_id",
+            "required": true,
+            "schema": {
+              "title": "Trace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmTraceDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Llm Trace Detail",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
     "/api/tasks/{job_id}": {
       "get": {
         "description": "获取指定任务详情。",
@@ -8970,7 +12976,7 @@
     },
     "/api/tasks/{job_id}/cancel": {
       "post": {
-        "description": "请求取消指定任务。",
+        "description": "请求取消指定任务（queued 立即终态，running 交给 Worker 协程打断）。",
         "operationId": "cancel_task_endpoint_api_tasks__job_id__cancel_post",
         "parameters": [
           {
@@ -9013,8 +13019,55 @@
     },
     "/api/tasks/{job_id}/events": {
       "get": {
-        "description": "通过 SSE 实时订阅任务事件流。",
+        "description": "Resumable per-job SSE stream (WHATWG ``id:`` + ``Last-Event-ID``).\n\nClosing this connection only ends the subscription; the Worker keeps running\nthe paid job.",
         "operationId": "stream_task_events_api_tasks__job_id__events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "After",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream Task Events",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/tasks/{job_id}/llm-traces": {
+      "get": {
+        "description": "列出指定任务的模型调用留痕摘要（llm_trace 内 started_at 降序）。",
+        "operationId": "get_task_llm_traces_api_tasks__job_id__llm_traces_get",
         "parameters": [
           {
             "in": "path",
@@ -9031,9 +13084,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Stream Task Events Api Tasks  Job Id  Events Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/LlmTraceListResponse"
                 }
               }
             },
@@ -9050,7 +13101,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Stream Task Events",
+        "summary": "Get Task Llm Traces",
         "tags": [
           "Tasks"
         ]
@@ -9100,9 +13151,9 @@
         ]
       }
     },
-    "/assets/ref/{filename}": {
+    "/assets/objects/{filename}": {
       "get": {
-        "operationId": "serve_ref_asset_assets_ref__filename__get",
+        "operationId": "serve_object_asset_assets_objects__filename__get",
         "parameters": [
           {
             "in": "path",
@@ -9129,7 +13180,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Serve Ref Asset"
+        "summary": "Serve Object Asset"
       }
     },
     "/deliver/{file_path}": {

@@ -21,7 +21,7 @@ from server.state import (
     list_projects,
     set_active_project_dir,
 )
-from server.core.style_lock import (
+from studio_core.style_lock import (
     LOCK_FILE,
     parse_lock,
     resolve_style_for_set,
@@ -78,35 +78,37 @@ def read_project_meta(project_dir: str) -> Dict[str, Any]:
     return {"name": os.path.basename(project_dir), "description": ""}
 
 
-def scan_episodes(project_dir: str) -> List[int]:
-    eps = set()
-    # 扫描 scripts, prompts, model
-    for sub in ("scripts", "prompts", "model"):
+def scan_chapters(project_dir: str) -> List[int]:
+    chapters = set()
+    # 扫描 scripts, prompts, storyboard，以及剧本草稿目录
+    #（.studio/script-drafts 是 script_runner 落正稿前的真源：只写成草稿的章
+    # 也要进 chapter_matrix，否则前端 scriptDraftExistsOf 会把写成当没写过）
+    for sub in ("scripts", "prompts", "storyboard", os.path.join(".studio", "script-drafts")):
         d = os.path.join(project_dir, sub)
         if os.path.isdir(d):
             for fn in os.listdir(d):
-                m = re.match(r"^ep-(\d+)", fn)
+                m = re.match(r"^ch-(\d+)", fn)
                 if m:
-                    eps.add(int(m.group(1)))
-    # 扫描 episode_plan.json
-    plan_file = os.path.join(project_dir, "episode_plan.json")
+                    chapters.add(int(m.group(1)))
+    # 扫描 chapter_plan.json
+    plan_file = os.path.join(project_dir, "chapter_plan.json")
     if os.path.isfile(plan_file):
         try:
             with open(plan_file, "r", encoding="utf-8") as f:
                 p = json.load(f)
-            for item in p.get("episodes") or []:
-                if isinstance(item, dict) and "ep" in item:
-                    eps.add(int(item["ep"]))
+            for item in p.get("chapters") or []:
+                if isinstance(item, dict) and "chapter" in item:
+                    chapters.add(int(item["chapter"]))
         except Exception:
             pass
-    return sorted(eps) if eps else [1]
+    return sorted(chapters) if chapters else [1]
 
 
-def build_hub_data(project_dir: str) -> Dict[str, Any]:
+def build_hub_data(project_dir: str, include_contents: bool = False) -> Dict[str, Any]:
     abs_dir = os.path.realpath(project_dir)
     meta = read_project_meta(abs_dir)
-    eps = scan_episodes(abs_dir)
-    active_ep = eps[0] if eps else 1
+    chapters = scan_chapters(abs_dir)
+    active_chapter = chapters[0] if chapters else 1
 
     # 扫描各阶段文件
     scripts_dir = os.path.join(abs_dir, "scripts")
@@ -123,28 +125,37 @@ def build_hub_data(project_dir: str) -> Dict[str, Any]:
         except OSError:
             pass
 
-    ep_matrix = []
-    for ep in eps:
+    chapter_matrix = []
+    # 剧本草稿的第二真源：script_runner 在正式稿落盘前的 .studio/script-drafts 草稿目录。
+    # 前端 scriptDraftExistsOf / episodes_restored 依赖这里的 has_script_draft 判断
+    # 「这一章是否真的写成了」，缺字段会让恢复链路把写成的章当没写过。
+    drafts_dir = os.path.join(abs_dir, ".studio", "script-drafts")
+    for chapter in chapters:
         has_script = False
         if os.path.isdir(scripts_dir):
             has_script = (
-                os.path.isfile(os.path.join(scripts_dir, f"ep-{ep:03d}.md"))
-                or os.path.isfile(os.path.join(scripts_dir, f"ep-{ep}.md"))
+                os.path.isfile(os.path.join(scripts_dir, f"ch-{chapter:03d}.md"))
+                or os.path.isfile(os.path.join(scripts_dir, f"ch-{chapter}.md"))
             )
+        has_draft = has_script or (
+            os.path.isfile(os.path.join(drafts_dir, f"ch-{chapter:03d}.md"))
+            or os.path.isfile(os.path.join(drafts_dir, f"ch-{chapter}.md"))
+        )
 
         has_prompt = False
         if os.path.isdir(prompts_dir):
             has_prompt = (
-                os.path.isfile(os.path.join(prompts_dir, f"ep-{ep:03d}.md"))
-                or os.path.isfile(os.path.join(prompts_dir, f"ep-{ep}.md"))
-                or os.path.isfile(os.path.join(abs_dir, "deliver", "payload", f"ep-{ep:03d}", f"ep-{ep:03d}.txt"))
+                os.path.isfile(os.path.join(prompts_dir, f"ch-{chapter:03d}.md"))
+                or os.path.isfile(os.path.join(prompts_dir, f"ch-{chapter}.md"))
+                or os.path.isfile(os.path.join(abs_dir, "deliver", "payload", f"ep-{chapter:03d}", f"ep-{chapter:03d}.txt"))
             )
 
-        ep_matrix.append({
-            "ep": ep,
+        chapter_matrix.append({
+            "chapter": chapter,
             "has_script": has_script,
+            "has_script_draft": has_draft,
             "has_prompts": has_prompt,
-            "videos_count": video_counts.get(ep, 0),
+            "videos_count": video_counts.get(chapter, 0),
             "status": "ready" if has_prompt else ("draft" if has_script else "planned"),
         })
 
@@ -158,24 +169,33 @@ def build_hub_data(project_dir: str) -> Dict[str, Any]:
         ("04-素材接线单.md", "素材接线单"),
     ]
     docs = []
-    contents = {}
+    contents: Optional[Dict[str, str]] = {} if include_contents else None
     for filename, label in doc_keys:
         p = os.path.join(abs_dir, filename)
         exists = os.path.isfile(p)
-        content_str = ""
-        if exists:
+        if include_contents:
+            content_str = ""
+            if exists:
+                try:
+                    with open(p, "r", encoding="utf-8") as f:
+                        content_str = f.read()
+                except Exception:
+                    pass
+            size = len(content_str)
+            assert contents is not None
+            contents[filename] = content_str
+        else:
+            # 轻量模式只给文件大小，不把 10MB 原文读进内存/响应体。
             try:
-                with open(p, "r", encoding="utf-8") as f:
-                    content_str = f.read()
-            except Exception:
-                pass
+                size = os.path.getsize(p) if exists else 0
+            except OSError:
+                size = 0
         docs.append({
             "filename": filename,
             "label": label,
             "exists": exists,
-            "size": len(content_str),
+            "size": size,
         })
-        contents[filename] = content_str
 
     # 画风锁结构化摘要：真解析（codes 为准），前端 lockedStyleOf 只认 K0x/Pxx；
     # 没锁/锁损坏如实返回 None，不再注水词面
@@ -201,9 +221,9 @@ def build_hub_data(project_dir: str) -> Dict[str, Any]:
         "project_dir": abs_dir,
         "project_name": os.path.basename(abs_dir),
         "meta": meta,
-        "episodes": eps,
-        "episode_matrix": ep_matrix,
-        "active_episode": active_ep,
+        "chapters": chapters,
+        "chapter_matrix": chapter_matrix,
+        "active_chapter": active_chapter,
         "docs": docs,
         "contents": contents,
         "style_lock": style_lock,
@@ -217,11 +237,11 @@ async def get_dramas_list():
     active_name = os.path.basename(cur_active)
     return {
         "ok": True,
-        "active": {"name": active_name, "path": cur_active},
+        "active": {"id": active_name, "name": active_name, "path": cur_active},
         "active_path": cur_active,
         "active_name": active_name,
         "dramas": dramas,
-        "episodes_status": {},
+        "chapters_status": {},
     }
 
 
@@ -261,7 +281,7 @@ async def create_drama(req: CreateDramaRequest):
     os.makedirs(new_dir, exist_ok=True)
 
     # 初始化必要子目录与基础文件
-    for sub in ("scripts", "prompts", "model", "assets/ref", "deliver/videos", "chapters"):
+    for sub in ("scripts", "prompts", "storyboard", "assets/objects", "deliver/videos", "chapters"):
         os.makedirs(os.path.join(new_dir, sub), exist_ok=True)
 
     meta_file = os.path.join(new_dir, "meta.json")
@@ -269,11 +289,31 @@ async def create_drama(req: CreateDramaRequest):
         with open(meta_file, "w", encoding="utf-8") as f:
             json.dump({"name": clean_name, "created_at": time.time()}, f, ensure_ascii=False, indent=2)
 
+    # 新项目默认只保留剧本门：没有服务端消费者的导出 gate 不再写入配置。
+    cfg_file = os.path.join(new_dir, "studio_config.json")
+    if not os.path.isfile(cfg_file):
+        with open(cfg_file, "w", encoding="utf-8") as f:
+            json.dump({
+                "gates": {"script": "block"},
+                "delivery": {
+                    "profile": "jianying_draft",
+                    "target_platform": "douyin",
+                    "episode_max_sec": 180,
+                    "episode_target_sec": 90,
+                    "subtitle_mode": "srt",
+                    "require_ai_label": True,
+                    "require_title_card": True,
+                    "min_resolution": "720p",
+                },
+            }, f, ensure_ascii=False, indent=2)
+
     set_active_project_dir(new_dir)
     return {
         "ok": True,
         "name": clean_name,
         "path": new_dir,
+        "active_path": new_dir,
+        "active_name": clean_name,
     }
 
 
@@ -327,9 +367,13 @@ async def restore_drama(req: RestoreDramaRequest):
 
 
 @router.get("/api/project/hub-data", response_model=HubData)
-async def get_hub_data(drama: Optional[str] = Query(None), project: Optional[str] = Query(None)):
+async def get_hub_data(
+    drama: Optional[str] = Query(None),
+    project: Optional[str] = Query(None),
+    include_contents: bool = Query(False),
+):
     target = get_active_project_dir(drama or project)
-    return build_hub_data(target)
+    return build_hub_data(target, include_contents=include_contents)
 
 
 @router.post("/api/style/set", response_model=StyleSetResponse)

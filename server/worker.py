@@ -1,13 +1,22 @@
 # -*- coding: utf-8 -*-
-"""Out-of-process job worker.
+"""Out-of-process job worker with a category-aware concurrency pool.
 
 The API process only writes a job row and returns.  This worker claims a job
-with a short lease, executes a registered handler and renews the lease while it
-runs.  If the process dies the lease expires and another worker can reclaim the
-job, which is the crash-recovery property the old in-process threads lacked.
+with a lease, runs a registered runner, streams its frames into ``job_events``
+and renews the lease while it runs.  If the process dies the lease expires and
+the reaper either requeues a safe job or fails a paid one (``max_attempts=1``)
+so a crash can never silently charge twice.
 
-Handlers are registered by name in ``HANDLERS``.  They receive the decoded
-payload plus a small context object and return a JSON-serialisable dict.
+Scheduling pools keep one slow LLM job from starving image or video work:
+
+===========  ==============================  =======
+pool          env                             default
+===========  ==============================  =======
+llm           STUDIO_WORKER_LLM_CONCURRENCY     2
+image         STUDIO_WORKER_IMAGE_CONCURRENCY   3
+video         STUDIO_WORKER_VIDEO_CONCURRENCY   2
+default       STUDIO_WORKER_DEFAULT_CONCURRENCY 4
+===========  ==============================  =======
 """
 
 from __future__ import annotations
@@ -20,51 +29,48 @@ import signal
 import socket
 import time
 import uuid
-from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Dict, Optional
+from typing import Any, Dict, Optional
 
 from server.core.db import (
+    cancel_job_record,
     claim_job,
     complete_job,
     fail_job,
-    get_job,
     heartbeat_lease,
     is_cancel_requested,
     release_lease,
-    update_job_progress,
+    upsert_worker_heartbeat,
 )
+from server.job_runners import HANDLERS, JobContext, register_handler
 
 logger = logging.getLogger("studio.worker")
 
 LEASE_SECONDS = float(os.environ.get("STUDIO_WORKER_LEASE_SECONDS", "60"))
 HEARTBEAT_SECONDS = max(5.0, LEASE_SECONDS / 3)
+CANCEL_POLL_SECONDS = 0.5
+WORKER_HEARTBEAT_SECONDS = 5.0
+POOL_NAMES = ("llm", "image", "video", "default")
 
 
-@dataclass
-class JobContext:
-    job_id: str
-    worker_id: str
-    payload: Dict[str, Any]
-    db_path: Optional[str] = None
-
-    @property
-    def cancelled(self) -> bool:
-        return is_cancel_requested(self.job_id, db_path=self.db_path)
-
-    def progress(self, value: float, message: Optional[str] = None) -> None:
-        update_job_progress(self.job_id, value, message, db_path=self.db_path)
+def _env_int(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.environ.get(name, str(default))))
+    except ValueError:
+        return default
 
 
-Handler = Callable[[JobContext], Awaitable[Dict[str, Any]]]
-HANDLERS: Dict[str, Handler] = {}
+def _pool_limits() -> Dict[str, int]:
+    return {
+        "llm": _env_int("STUDIO_WORKER_LLM_CONCURRENCY", 2),
+        "image": _env_int("STUDIO_WORKER_IMAGE_CONCURRENCY", 3),
+        "video": _env_int("STUDIO_WORKER_VIDEO_CONCURRENCY", 2),
+        "default": _env_int("STUDIO_WORKER_DEFAULT_CONCURRENCY", 4),
+    }
 
 
-def register_handler(name: str) -> Callable[[Handler], Handler]:
-    def decorator(func: Handler) -> Handler:
-        HANDLERS[name] = func
-        return func
-
-    return decorator
+# ---------------------------------------------------------------------------
+# Built-in maintenance handlers
+# ---------------------------------------------------------------------------
 
 
 @register_handler("system.echo")
@@ -82,6 +88,11 @@ async def _cleanup(ctx: JobContext) -> Dict[str, Any]:
     return {"removed": removed}
 
 
+# ---------------------------------------------------------------------------
+# Execution
+# ---------------------------------------------------------------------------
+
+
 async def _lease_heartbeat(ctx: JobContext, stop: asyncio.Event) -> None:
     while not stop.is_set():
         try:
@@ -90,6 +101,18 @@ async def _lease_heartbeat(ctx: JobContext, stop: asyncio.Event) -> None:
             if not heartbeat_lease(ctx.job_id, ctx.worker_id, LEASE_SECONDS, db_path=ctx.db_path):
                 logger.warning("lease lost for %s", ctx.job_id)
                 return
+
+
+async def _cancel_watcher(ctx: JobContext, handler_task: asyncio.Task[Any]) -> None:
+    """Cooperative stop: the DB flag flips within 0.5 s of the user's click."""
+    while not handler_task.done():
+        await asyncio.sleep(CANCEL_POLL_SECONDS)
+        try:
+            if is_cancel_requested(ctx.job_id, db_path=ctx.db_path):
+                handler_task.cancel()
+                return
+        except Exception:  # noqa: BLE001 - a transient DB error must not stop watching
+            continue
 
 
 async def execute_job(job: Dict[str, Any], worker_id: str, db_path: Optional[str] = None) -> bool:
@@ -102,7 +125,7 @@ async def execute_job(job: Dict[str, Any], worker_id: str, db_path: Optional[str
             payload = json.loads(payload)
         except Exception:
             payload = {}
-    handler_name = payload.get("handler")
+    handler_name = payload.get("handler") or job.get("type")
     handler = HANDLERS.get(handler_name) if handler_name else None
     if not handler:
         fail_job(
@@ -113,35 +136,83 @@ async def execute_job(job: Dict[str, Any], worker_id: str, db_path: Optional[str
         )
         return False
 
-    ctx = JobContext(job_id=job_id, worker_id=worker_id, payload=payload, db_path=db_path)
+    ctx = JobContext(
+        job_id=job_id,
+        worker_id=worker_id,
+        payload=payload,
+        db_path=db_path,
+        job_type=str(job.get("type") or handler_name),
+        project=job.get("project"),
+        ep=job.get("ep"),
+    )
     stop = asyncio.Event()
     beat = asyncio.create_task(_lease_heartbeat(ctx, stop))
+    handler_task = asyncio.create_task(handler(ctx))
+    watcher = asyncio.create_task(_cancel_watcher(ctx, handler_task))
+
+    # 留痕上下文：任务内所有 LLM 调用归档到 <trace_root>/<job_id>/ 目录，
+    # finally 配对复位。
+    trace_token: Any = None
     try:
-        result = await handler(ctx)
+        from studio_core import llm_trace
+    except Exception:  # pragma: no cover - trace is optional
+        llm_trace = None  # type: ignore[assignment]
+    if llm_trace is not None:
+        try:
+            trace_token = llm_trace.set_context(job_id=job_id)
+        except Exception:
+            trace_token = None
+
+    try:
+        result = await handler_task
         stop.set()
         await beat
+        watcher.cancel()
+        ctx.close()
         if ctx.cancelled:
-            from server.core.db import cancel_job_record
-
             cancel_job_record(job_id, "任务被用户主动取消", db_path=db_path)
             return True
-        complete_job(job_id, result, "任务执行完成", db_path=db_path)
+        ok = not (isinstance(result, dict) and result.get("ok") is False)
+        if not ok:
+            err = str((result or {}).get("error") or "任务内部报告失败")
+            if not ctx.terminal_emitted:
+                ctx.emit("error", {"ok": False, "error": err, "stage": result.get("stage") or ""},
+                         message=err)
+            fail_job(job_id, err, "任务执行失败", db_path=db_path, emit_event=False)
+            return False
+        complete_job(
+            job_id, result, "任务执行完成", db_path=db_path,
+            emit_event=not ctx.terminal_emitted,
+        )
         return True
     except asyncio.CancelledError:
         stop.set()
         await beat
-        from server.core.db import cancel_job_record
-
+        watcher.cancel()
+        ctx.close()
         cancel_job_record(job_id, "任务被取消", db_path=db_path)
-        raise
+        return True
     except Exception as exc:
         stop.set()
         await beat
+        watcher.cancel()
         logger.exception("job %s failed", job_id)
-        fail_job(job_id, str(exc) or type(exc).__name__, "任务执行失败", db_path=db_path)
+        try:
+            ctx.close()
+            if not ctx.terminal_emitted:
+                ctx.emit("error", {"ok": False, "error": str(exc) or type(exc).__name__, "stage": ""},
+                         message=str(exc) or type(exc).__name__)
+        except Exception:  # noqa: BLE001 - never mask the original failure
+            pass
+        fail_job(job_id, str(exc) or type(exc).__name__, "任务执行失败", db_path=db_path, emit_event=False)
         return False
     finally:
         stop.set()
+        if trace_token is not None and llm_trace is not None:
+            try:
+                llm_trace.reset_context(trace_token)
+            except Exception:
+                pass
 
 
 async def run_once(worker_id: str, db_path: Optional[str] = None) -> bool:
@@ -156,8 +227,26 @@ async def run_once(worker_id: str, db_path: Optional[str] = None) -> bool:
     return True
 
 
-async def run_forever(worker_id: str, poll_interval: float = 1.0, db_path: Optional[str] = None) -> None:
-    stop = asyncio.Event()
+async def _run_claimed(job: Dict[str, Any], worker_id: str, db_path: Optional[str]) -> None:
+    try:
+        await execute_job(job, worker_id, db_path=db_path)
+    finally:
+        release_lease(job["id"], worker_id, requeue=False, db_path=db_path)
+
+
+async def run_pool(
+    worker_id: str,
+    poll_interval: float = 1.0,
+    db_path: Optional[str] = None,
+    limits: Optional[Dict[str, int]] = None,
+    stop_event: Optional[asyncio.Event] = None,
+) -> None:
+    """Concurrent scheduling loop; one asyncio task per claimed job."""
+    limits = limits or _pool_limits()
+    total_slots = sum(limits.values())
+    in_flight: Dict[str, asyncio.Task[Any]] = {}
+    kinds: Dict[str, str] = {}
+    stop = stop_event or asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
@@ -165,15 +254,58 @@ async def run_forever(worker_id: str, poll_interval: float = 1.0, db_path: Optio
         except (NotImplementedError, RuntimeError):
             pass
 
-    logger.info("worker %s started", worker_id)
+    logger.info("worker %s started (pools=%s)", worker_id, limits)
+    last_worker_beat = 0.0
     while not stop.is_set():
-        did_work = await run_once(worker_id, db_path=db_path)
-        if not did_work:
+        now = time.time()
+        if now - last_worker_beat >= WORKER_HEARTBEAT_SECONDS:
+            last_worker_beat = now
+            try:
+                upsert_worker_heartbeat(
+                    worker_id,
+                    pid=os.getpid(),
+                    hostname=socket.gethostname(),
+                    concurrency=total_slots,
+                    active_count=len(in_flight),
+                    db_path=db_path,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("worker heartbeat failed: %s", exc)
+
+        # Drop finished tasks and free their slots.
+        for job_id, task in list(in_flight.items()):
+            if task.done():
+                in_flight.pop(job_id, None)
+                kinds.pop(job_id, None)
+
+        for kind, limit in limits.items():
+            active = sum(1 for value in kinds.values() if value == kind)
+            while active < limit:
+                job = claim_job(worker_id, LEASE_SECONDS, db_path=db_path, kinds=[kind])
+                if not job:
+                    break
+                task = asyncio.create_task(_run_claimed(job, worker_id, db_path))
+                in_flight[job["id"]] = task
+                kinds[job["id"]] = kind
+                active += 1
+
+        if not in_flight:
             try:
                 await asyncio.wait_for(stop.wait(), timeout=poll_interval)
             except asyncio.TimeoutError:
                 pass
+        else:
+            await asyncio.sleep(0.2)
+
+    if in_flight:
+        logger.info("worker %s draining %d running jobs", worker_id, len(in_flight))
+        await asyncio.gather(*in_flight.values(), return_exceptions=True)
     logger.info("worker %s stopped", worker_id)
+
+
+async def run_forever(worker_id: str, poll_interval: float = 1.0, db_path: Optional[str] = None) -> None:
+    """Backward-compatible name for the pool scheduler."""
+    await run_pool(worker_id, poll_interval=poll_interval, db_path=db_path)
 
 
 def _default_worker_id() -> str:
@@ -186,6 +318,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--poll", type=float, default=1.0)
     parser.add_argument("--db", default=None, help="override SQLite path (tests)")
     parser.add_argument("--worker-id", default=None)
+    parser.add_argument("--concurrency", type=int, default=None,
+                        help="total slot budget across pools (informational)")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")

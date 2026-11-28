@@ -5,27 +5,50 @@
 
 
 export interface paths {
+  "/api/assets/check": {
+    /** Check Asset Media */
+    get: operations["check_asset_media_api_assets_check_get"];
+  };
+  "/api/assets/extract/jobs": {
+    /**
+     * Submit Asset Extract Jobs
+     * @description 投递资产提取任务（多章一次性提取也只产生一个 durable job）。
+     */
+    post: operations["submit_asset_extract_jobs_api_assets_extract_jobs_post"];
+  };
+  "/api/assets/gc": {
+    /** Asset Gc */
+    post: operations["asset_gc_api_assets_gc_post"];
+  };
+  "/api/assets/gc-report": {
+    /** Asset Gc Report */
+    get: operations["asset_gc_report_api_assets_gc_report_get"];
+  };
   "/api/assets/generate-image": {
     /**
      * Generate Asset Image
-     * @description 【生图轨道 A】调用 FLUX.1 / SD3.5 等 API 生成资产图并持久化，挂载统一任务总线。
+     * @description 【生图轨道 A】校验付费确认后只入队 `asset_image` job；供应商调用与入库由 worker 执行。
+     *
+     * Fail-Before-Spend：参数校验与 Worker 存活检查都在 `confirm_gate.consume`
+     * 之前——校验失败 / Worker 离线绝不核销一次性付费令牌。
      */
     post: operations["generate_asset_image_api_assets_generate_image_post"];
   };
   "/api/assets/generate-prompt": {
-    /** Generate Asset Prompt */
+    /**
+     * Generate Asset Prompt
+     * @deprecated
+     * @description 【deprecated 旧同步路由】前端已改走任务总线；保留兼容旧调用方，不再演进。
+     *
+     * 前端工作台没有任何调用方（生图走 /api/assets/generate-image durable job），
+     * 也无测试依赖其同步返回。请求内大模型调用缺少 durable 任务的可取消语义，
+     * 新功能一律不要接入这里。
+     */
     post: operations["generate_asset_prompt_api_assets_generate_prompt_post"];
   };
   "/api/assets/list": {
     /** Get Assets List */
     get: operations["get_assets_list_api_assets_list_get"];
-  };
-  "/api/assets/list/extract": {
-    /**
-     * Extract Assets Stream
-     * @description 流式提取资产清单 (SSE 格式符合 AssetListResponse / AssetExtractResult)。
-     */
-    post: operations["extract_assets_stream_api_assets_list_extract_post"];
   };
   "/api/assets/list/lock": {
     /** Lock Asset */
@@ -35,9 +58,13 @@ export interface paths {
     /** Unlock Asset */
     post: operations["unlock_asset_api_assets_list_unlock_post"];
   };
-  "/api/assets/list/update": {
-    /** Update Asset List */
-    post: operations["update_asset_list_api_assets_list_update_post"];
+  "/api/assets/merge-cast": {
+    /** Merge Cast Media */
+    post: operations["merge_cast_media_api_assets_merge_cast_post"];
+  };
+  "/api/assets/mutate": {
+    /** Mutate Assets */
+    post: operations["mutate_assets_api_assets_mutate_post"];
   };
   "/api/assets/prompts/export": {
     /** Export Asset Prompts */
@@ -47,21 +74,44 @@ export interface paths {
     /** Import Asset Prompts */
     post: operations["import_asset_prompts_api_assets_prompts_import_post"];
   };
+  "/api/assets/proposals/resolve": {
+    /** Resolve Proposals */
+    post: operations["resolve_proposals_api_assets_proposals_resolve_post"];
+  };
+  "/api/assets/repair": {
+    /** Repair Asset Media */
+    post: operations["repair_asset_media_api_assets_repair_post"];
+  };
+  "/api/assets/review": {
+    /** Review Asset Media */
+    post: operations["review_asset_media_api_assets_review_post"];
+  };
+  "/api/assets/set-hero": {
+    /** Set Asset Hero */
+    post: operations["set_asset_hero_api_assets_set_hero_post"];
+  };
+  "/api/assets/split": {
+    /** Split Asset Media */
+    post: operations["split_asset_media_api_assets_split_post"];
+  };
   "/api/assets/update_prompt": {
-    /** Update Asset Prompt */
+    /**
+     * Update Asset Prompt
+     * @description 把生成正文 upsert 到 `## 角色：X` 里的提示词小节（不再追加 `### CHR-`）。
+     */
     post: operations["update_asset_prompt_api_assets_update_prompt_post"];
   };
   "/api/assets/upload": {
     /**
      * Upload Asset Image
-     * @description 【生图轨道 B】支持用户直接拖拽/上传本地参考图，无需走 API 计费。
+     * @description 【生图轨道 B】用户直接上传参考图，统一经 `asset_media.ingest` 内容寻址入库。
      */
     post: operations["upload_asset_image_api_assets_upload_post"];
   };
   "/api/assets/upload-replace": {
     /**
      * Upload Asset Image
-     * @description 【生图轨道 B】支持用户直接拖拽/上传本地参考图，无需走 API 计费。
+     * @description 【生图轨道 B】用户直接上传参考图，统一经 `asset_media.ingest` 内容寻址入库。
      */
     post: operations["upload_asset_image_api_assets_upload_replace_post"];
   };
@@ -87,12 +137,58 @@ export interface paths {
     /** Me */
     get: operations["me_api_auth_me_get"];
   };
+  "/api/chapter-plan": {
+    /** Get Chapter Plan */
+    get: operations["get_chapter_plan_api_chapter_plan_get"];
+  };
+  "/api/chapter-plan/export-messages": {
+    /** Export Chapter Plan Messages */
+    get: operations["export_chapter_plan_messages_api_chapter_plan_export_messages_get"];
+  };
+  "/api/chapter-plan/jobs": {
+    /**
+     * Generate Chapter Plan Job
+     * @description 真实入队章节规划任务（旧实现返回的是永远查不到的 ``plan-job-<ts>`` 假 id）。
+     */
+    post: operations["generate_chapter_plan_job_api_chapter_plan_jobs_post"];
+  };
+  "/api/chapter-plan/jobs/{job_id}/cancel": {
+    /** Cancel Chapter Plan Job */
+    post: operations["cancel_chapter_plan_job_api_chapter_plan_jobs__job_id__cancel_post"];
+  };
+  "/api/chapter-plan/jobs/{job_id}/events": {
+    /**
+     * Stream Chapter Plan Events
+     * @description 旧路径兼容：语义与 ``/api/tasks/{id}/events`` 完全一致（同一账本、同一游标）。
+     */
+    get: operations["stream_chapter_plan_events_api_chapter_plan_jobs__job_id__events_get"];
+    /**
+     * Stream Chapter Plan Events
+     * @deprecated
+     * @description 旧路径兼容：语义与 ``/api/tasks/{id}/events`` 完全一致（同一账本、同一游标）。
+     */
+    post: operations["stream_chapter_plan_events_api_chapter_plan_jobs__job_id__events_post"];
+  };
+  "/api/chapter-plan/save": {
+    /** Save Chapter Plan */
+    post: operations["save_chapter_plan_api_chapter_plan_save_post"];
+  };
+  "/api/chapter-plan/source": {
+    /** Get Chapter Plan Source */
+    get: operations["get_chapter_plan_source_api_chapter_plan_source_get"];
+  };
   "/api/comfy/status": {
-    /** Test Comfy Status */
+    /**
+     * Test Comfy Status
+     * @description Probe the configured ComfyUI instead of returning a hard-coded offline flag.
+     */
     get: operations["test_comfy_status_api_comfy_status_get"];
   };
   "/api/comfy/test": {
-    /** Test Comfy Status */
+    /**
+     * Test Comfy Status
+     * @description Probe the configured ComfyUI instead of returning a hard-coded offline flag.
+     */
     post: operations["test_comfy_status_api_comfy_test_post"];
   };
   "/api/config/get-settings": {
@@ -106,6 +202,16 @@ export interface paths {
   "/api/config/test-llm": {
     /** Test Llm Connection */
     post: operations["test_llm_connection_api_config_test_llm_post"];
+  };
+  "/api/delivery/preflight": {
+    /**
+     * Delivery Preflight
+     * @description Web 交付页的唯一交付报告：`delivery_report.build()`。
+     *
+     * 返回结构就是交付页「预检」卡展示的同一份 report；`write=true` 时也走
+     * 同一个 `delivery_report.write()`，落 `.studio/gate_report.json`。
+     */
+    post: operations["delivery_preflight_api_delivery_preflight_post"];
   };
   "/api/dictionaries": {
     /**
@@ -142,26 +248,22 @@ export interface paths {
     /** Initialize Drama */
     post: operations["initialize_drama_api_drama_initialize_post"];
   };
-  "/api/drama/initialize/stream": {
+  "/api/drama/initialize/jobs": {
     /**
-     * Initialize Drama Stream
-     * @description 核心：流式生成短剧剧本 (SSE 协议对齐前端 contract)。
+     * Submit Drama Initialize Jobs
+     * @description 投递「第 ep 章剧本生成」任务：立即返回 job_id + SSE 端点。
+     *
+     * 同一剧目同一章并发提交只会有一次真实付费调用（active_dedupe_key 去重），
+     * 页面刷新 / 换标签页只会重新订阅同一条任务。
      */
-    post: operations["initialize_drama_stream_api_drama_initialize_stream_post"];
+    post: operations["submit_drama_initialize_jobs_api_drama_initialize_jobs_post"];
   };
-  "/api/drama/storyboard": {
+  "/api/drama/storyboard/jobs": {
     /**
-     * Generate Storyboard Stream
-     * @description 流式生成分镜并编译提示词 (SSE)。真实调用大模型并实时组装提示词与分段。
+     * Submit Storyboard Jobs
+     * @description 投递整章分镜任务；API 侧先跑剧本就绪门，避免把注定失败的任务塞进队列。
      */
-    post: operations["generate_storyboard_stream_api_drama_storyboard_post"];
-  };
-  "/api/drama/storyboard/stream": {
-    /**
-     * Generate Storyboard Stream
-     * @description 流式生成分镜并编译提示词 (SSE)。真实调用大模型并实时组装提示词与分段。
-     */
-    post: operations["generate_storyboard_stream_api_drama_storyboard_stream_post"];
+    post: operations["submit_storyboard_jobs_api_drama_storyboard_jobs_post"];
   };
   "/api/dramas/create": {
     /** Create Drama */
@@ -183,36 +285,6 @@ export interface paths {
     /** Switch Drama */
     post: operations["switch_drama_api_dramas_switch_post"];
   };
-  "/api/episode-plan": {
-    /** Get Episode Plan */
-    get: operations["get_episode_plan_api_episode_plan_get"];
-  };
-  "/api/episode-plan/export-messages": {
-    /** Export Episode Plan Messages */
-    get: operations["export_episode_plan_messages_api_episode_plan_export_messages_get"];
-  };
-  "/api/episode-plan/jobs": {
-    /** Generate Episode Plan Job */
-    post: operations["generate_episode_plan_job_api_episode_plan_jobs_post"];
-  };
-  "/api/episode-plan/jobs/{job_id}/cancel": {
-    /** Cancel Episode Plan Job */
-    post: operations["cancel_episode_plan_job_api_episode_plan_jobs__job_id__cancel_post"];
-  };
-  "/api/episode-plan/jobs/{job_id}/events": {
-    /** Stream Episode Plan Events */
-    get: operations["stream_episode_plan_events_api_episode_plan_jobs__job_id__events_get"];
-    /** Stream Episode Plan Events */
-    post: operations["stream_episode_plan_events_api_episode_plan_jobs__job_id__events_post"];
-  };
-  "/api/episode-plan/save": {
-    /** Save Episode Plan */
-    post: operations["save_episode_plan_api_episode_plan_save_post"];
-  };
-  "/api/episode-plan/source": {
-    /** Get Episode Plan Source */
-    get: operations["get_episode_plan_source_api_episode_plan_source_get"];
-  };
   "/api/export/jianying": {
     /**
      * Export Jianying Draft
@@ -223,17 +295,56 @@ export interface paths {
      */
     post: operations["export_jianying_draft_api_export_jianying_post"];
   };
+  "/api/export/jianying/download": {
+    /**
+     * Download Jianying Draft
+     * @description Generate the draft and stream one zip so the browser saves it directly.
+     */
+    post: operations["download_jianying_draft_api_export_jianying_download_post"];
+  };
+  "/api/export/script": {
+    /**
+     * Export Script Format
+     * @description 工作稿 → 行业标准剧本格式（C-BIBLE-FE@1 导出端点）。
+     *
+     * 内部走 export_script.convert 纯格式转换：chapter 给定转换单章
+     * （scripts/ch-NNN.md），缺省按既有 CLI 口径 glob 全章；结果以
+     * text/plain; charset=utf-8 流式返回，浏览器直接下载。
+     */
+    post: operations["export_script_format_api_export_script_post"];
+  };
   "/api/llm/cancel": {
-    /** Cancel Llm Request */
+    /**
+     * Cancel Llm Request
+     * @description 真实取消：按 job_id 或 client_request_id 定位账本任务。
+     *
+     * - queued → 立即终态 cancelled（永远不会被 worker 取走）
+     * - running → 写 cancel_requested，worker 0.5s 内打断协程并落终态
+     * - 找不到 → 记为 pending_cancel，随后到达的同 request_id 任务出生即取消
+     *   （停止键与提交请求竞态时不再谎报成功）
+     */
     post: operations["cancel_llm_request_api_llm_cancel_post"];
   };
+  "/api/novel/chapters": {
+    /**
+     * Get Chapter Index
+     * @description 章节列表读路径：物化目录 + ETag/304，不再每次全量解析原著。
+     */
+    get: operations["get_chapter_index_api_novel_chapters_get"];
+  };
   "/api/novel/parse-chapters": {
-    /** Parse Chapters */
+    /**
+     * Parse Chapters
+     * @description 显式重建章节目录（导入/换书时调用），不是读路径。
+     */
     post: operations["parse_chapters_api_novel_parse_chapters_post"];
   };
   "/api/novel/plan": {
-    /** Generate Episode Plan Job */
-    post: operations["generate_episode_plan_job_api_novel_plan_post"];
+    /**
+     * Generate Chapter Plan Job
+     * @description 真实入队章节规划任务（旧实现返回的是永远查不到的 ``plan-job-<ts>`` 假 id）。
+     */
+    post: operations["generate_chapter_plan_job_api_novel_plan_post"];
   };
   "/api/novel/source": {
     /** Get Novel Source */
@@ -251,10 +362,6 @@ export interface paths {
     /** Get Pipeline Manifest */
     get: operations["get_pipeline_manifest_api_pipeline_manifest_get"];
   };
-  "/api/pipeline/runs": {
-    /** Get Pipeline Runs */
-    get: operations["get_pipeline_runs_api_pipeline_runs_get"];
-  };
   "/api/project/format": {
     /** Get Project Format */
     get: operations["get_project_format_api_project_format_get"];
@@ -266,9 +373,17 @@ export interface paths {
     get: operations["get_hub_data_api_project_hub_data_get"];
   };
   "/api/project/video-model": {
-    /** Get Video Model */
+    /**
+     * Get Video Model
+     * @description 项目当前视频模型：只认 ``drama_meta.video_model``，三档不折叠。
+     *
+     * 旧项目首次读取时把 ``studio_config`` 的旧值迁移一次；没有旧值则返回默认 2.0。
+     */
     get: operations["get_video_model_api_project_video_model_get"];
-    /** Set Video Model */
+    /**
+     * Set Video Model
+     * @description 写入 ``drama_meta.video_model``；三档原样保存，不再折叠成 2.0。
+     */
     post: operations["set_video_model_api_project_video_model_post"];
   };
   "/api/prompts": {
@@ -316,9 +431,17 @@ export interface paths {
      */
     post: operations["reset_prompt_override_api_prompts__prompt_id__reset_post"];
   };
+  "/api/script/chapters": {
+    /** Get Script Chapters */
+    get: operations["get_script_chapters_api_script_chapters_get"];
+  };
   "/api/script/draft/export-messages": {
     /** Export Script Draft Messages */
     get: operations["export_script_draft_messages_api_script_draft_export_messages_get"];
+  };
+  "/api/script/draft/gate": {
+    /** Gate Script Draft */
+    post: operations["gate_script_draft_api_script_draft_gate_post"];
   };
   "/api/script/draft/import": {
     /** Save Script Draft */
@@ -328,30 +451,47 @@ export interface paths {
     /** Save Script Draft */
     post: operations["save_script_draft_api_script_draft_save_post"];
   };
-  "/api/script/episodes": {
-    /** Get Script Episodes */
-    get: operations["get_script_episodes_api_script_episodes_get"];
+  "/api/script/draft/status": {
+    /** Get Script Draft Status */
+    get: operations["get_script_draft_status_api_script_draft_status_get"];
   };
   "/api/script/get": {
     /** Get Script Content */
     get: operations["get_script_content_api_script_get_get"];
   };
-  "/api/script/pipeline": {
-    /** Get Script Pipeline */
-    get: operations["get_script_pipeline_api_script_pipeline_get"];
-    /** Post Script Pipeline */
-    post: operations["post_script_pipeline_api_script_pipeline_post"];
-  };
   "/api/script/refine-log": {
     /** Get Script Refine Log */
     get: operations["get_script_refine_log_api_script_refine_log_get"];
   };
-  "/api/script/refine/stream": {
+  "/api/script/refine/jobs": {
     /**
-     * Refine Script Stream
-     * @description 流式精修剧本。
+     * Submit Script Refine Jobs
+     * @description 投递「按修改意见精修」任务（付费模型调用，max_attempts=1）。
      */
-    post: operations["refine_script_stream_api_script_refine_stream_post"];
+    post: operations["submit_script_refine_jobs_api_script_refine_jobs_post"];
+  };
+  "/api/script/repeat-check": {
+    /**
+     * Repeat Check Script
+     * @description 动作拍重复与语料单一检测（C-BIBLE-INJECT@1；无状态、非流式）。
+     *
+     * analysis 字段契约（action_repeat._scene_entries 的消费面，固化）：
+     * {"scenes": [{"beats": [{"type": "action", "text": "动作文本"}]}]}。
+     * 只统计 type=="action" 的节拍，text 为动作描述原文；scenes/beats 缺失
+     * 或结构非法时 action_repeat_report 返回空报告（window_repeats/
+     * verb_share/flat_runs/budget 四键），不抛错。
+     */
+    post: operations["repeat_check_script_api_script_repeat_check_post"];
+  };
+  "/api/script/source-map": {
+    /**
+     * Get Script Source Map
+     * @description 剧本场景 ↔ 原文段落映射：只读、确定性、零模型调用。
+     *
+     * 锚点 = 保真清单里逐字核验过的 source_quote + 台词行逐字回原文命中；
+     * 转述/改写的场景如实 mapped=false（判据在 studio_core.script_source_map）。
+     */
+    get: operations["get_script_source_map_api_script_source_map_get"];
   };
   "/api/storyboard/ensure-prompts": {
     /**
@@ -406,23 +546,24 @@ export interface paths {
   "/api/storyboard/regenerate-segment": {
     /**
      * Regenerate Segment
-     * @description 单段重新规划分镜（中文分镜卡），真实请求大模型生成并重编译该段双语提示词。
+     * @deprecated
+     * @description 【deprecated 旧同步路由】单段重新规划分镜（中文分镜卡）。
+     *
+     * C-SEG-MIGRATE@1：生成经 PydanticAI 通用通道（build_text_agent + run_agent_text），
+     * 单段卡校验进 output_validator（校验失败自动回喂重试），校验通过后一次落盘编译。
+     *
+     * 前端已改走 durable 任务总线（POST /api/storyboard/regenerate-segment/jobs +
+     * GET /api/tasks/{id}/events），可断线续传、可取消；本路由保留兼容旧调用方，
+     * 无测试依赖其同步返回。请求内执行缺少台账与取消语义，新功能不要接入这里。
      */
     post: operations["regenerate_segment_api_storyboard_regenerate_segment_post"];
   };
-  "/api/storyboard/regenerate-segment-stream": {
+  "/api/storyboard/regenerate-segment/jobs": {
     /**
-     * Regenerate Segment Stream
-     * @description 单段重新规划分镜（中文分镜卡流式输出 + [EN] 槽位静默收集），完成后重编译该段。
+     * Submit Regenerate Segment Jobs
+     * @description 投递单段重出任务（付费模型调用，max_attempts=1）。
      */
-    post: operations["storyboard_regenerate_segment_stream"];
-  };
-  "/api/storyboard/regenerate-segment/stream": {
-    /**
-     * Regenerate Segment Stream
-     * @description 单段重新规划分镜（中文分镜卡流式输出 + [EN] 槽位静默收集），完成后重编译该段。
-     */
-    post: operations["regenerate_segment_stream_api_storyboard_regenerate_segment_stream_post"];
+    post: operations["submit_regenerate_segment_jobs_api_storyboard_regenerate_segment_jobs_post"];
   };
   "/api/storyboard/segment-assets": {
     /** Get Segment Assets */
@@ -454,8 +595,7 @@ export interface paths {
      * Get Storyboard View
      * @description 分镜 tab 的统一只读视图（对齐前端 StoryboardView 契约，字段按真源实态填诚实值）。
      *
-     * artifacts.model 指向新真源 storyboard/ep-NNN.json（旧 model/ep-NNN.json 判断位已退役）；
-     * can_complete / can_rebuild_model 恒 False——新链路无 TODO 槽补全、无旧引擎重建。
+     * artifacts.storyboard 指向新真源 storyboard/ch-NNN.json（旧 model/ep-NNN.json 判断位已退役）。
      */
     get: operations["get_storyboard_view_api_storyboard_view_get"];
   };
@@ -511,6 +651,16 @@ export interface paths {
     /** Health */
     get: operations["health_api_system_health_get"];
   };
+  "/api/system/restart": {
+    /**
+     * Restart System
+     * @description 请求 API 进程退出并由启动器重启。
+     *
+     * 本地 `start_web.ps1` 捕获 75 退出码后重新拉起；Docker Compose 用
+     * `restart: unless-stopped` 重启容器。worker 是独立进程，不会因本端点中断。
+     */
+    post: operations["restart_system_api_system_restart_post"];
+  };
   "/api/tasks": {
     /**
      * Query Tasks
@@ -531,12 +681,33 @@ export interface paths {
      */
     post: operations["enqueue_task_api_tasks_enqueue_post"];
   };
+  "/api/tasks/events": {
+    /**
+     * Stream Global Task Events
+     * @description 全局任务生命周期流：snapshot + status-level ``task_update`` frames.
+     *
+     * Deliberately excludes ``thinking`` / ``text`` prose; the batch/task lists only
+     * need state changes.  The cursor is the global ``job_events.id``, so a
+     * reconnect with ``Last-Event-ID`` replays exactly what was missed.
+     *
+     * NOTE: declared before ``/{job_id}`` so ``/api/tasks/events`` is not swallowed
+     * by the detail route.
+     */
+    get: operations["stream_global_task_events_api_tasks_events_get"];
+  };
   "/api/tasks/list": {
     /**
      * Get Tasks List Legacy
      * @description 适配前端 StudioTaskListResponse 结构的台账查询。
      */
     get: operations["get_tasks_list_legacy_api_tasks_list_get"];
+  };
+  "/api/tasks/llm-traces/{trace_id}": {
+    /**
+     * Get Llm Trace Detail
+     * @description 获取单条模型调用留痕全文。
+     */
+    get: operations["get_llm_trace_detail_api_tasks_llm_traces__trace_id__get"];
   };
   "/api/tasks/{job_id}": {
     /**
@@ -548,16 +719,26 @@ export interface paths {
   "/api/tasks/{job_id}/cancel": {
     /**
      * Cancel Task Endpoint
-     * @description 请求取消指定任务。
+     * @description 请求取消指定任务（queued 立即终态，running 交给 Worker 协程打断）。
      */
     post: operations["cancel_task_endpoint_api_tasks__job_id__cancel_post"];
   };
   "/api/tasks/{job_id}/events": {
     /**
      * Stream Task Events
-     * @description 通过 SSE 实时订阅任务事件流。
+     * @description Resumable per-job SSE stream (WHATWG ``id:`` + ``Last-Event-ID``).
+     *
+     * Closing this connection only ends the subscription; the Worker keeps running
+     * the paid job.
      */
     get: operations["stream_task_events_api_tasks__job_id__events_get"];
+  };
+  "/api/tasks/{job_id}/llm-traces": {
+    /**
+     * Get Task Llm Traces
+     * @description 列出指定任务的模型调用留痕摘要（llm_trace 内 started_at 降序）。
+     */
+    get: operations["get_task_llm_traces_api_tasks__job_id__llm_traces_get"];
   };
   "/api/video/import-segment": {
     /**
@@ -566,9 +747,9 @@ export interface paths {
      */
     post: operations["import_segment_video_api_video_import_segment_post"];
   };
-  "/assets/ref/{filename}": {
-    /** Serve Ref Asset */
-    get: operations["serve_ref_asset_assets_ref__filename__get"];
+  "/assets/objects/{filename}": {
+    /** Serve Object Asset */
+    get: operations["serve_object_asset_assets_objects__filename__get"];
   };
   "/deliver/{file_path}": {
     /** Serve Deliver Asset */
@@ -587,6 +768,236 @@ export interface components {
       /** Path */
       path: string;
       [key: string]: unknown;
+    };
+    /** AddIdentityOp */
+    AddIdentityOp: {
+      /** Base Code */
+      base_code: string;
+      /** Canonical Name */
+      canonical_name: string;
+      /** Cast Ref */
+      cast_ref?: string | null;
+      /** Client Ref */
+      client_ref?: string | null;
+      /** Distinct From */
+      distinct_from?: string[];
+      /** Entity Id */
+      entity_id: string;
+      group_count?: components["schemas"]["GroupCount"] | null;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "character" | "scene" | "prop" | "group" | "voice";
+      /** Names */
+      names?: components["schemas"]["NameEntry"][];
+      /**
+       * No Portrait
+       * @default false
+       */
+      no_portrait?: boolean;
+      /**
+       * Op
+       * @constant
+       */
+      op: "add_identity";
+      prompt_locks?: components["schemas"]["PromptLocks"] | null;
+    };
+    /** AddLookOp */
+    AddLookOp: {
+      /** Client Ref */
+      client_ref?: string | null;
+      /**
+       * Conceal
+       * @default false
+       */
+      conceal?: boolean;
+      /** Concealed Marks */
+      concealed_marks?: string[];
+      /**
+       * Design Text
+       * @default
+       */
+      design_text?: string;
+      /** Entity Id */
+      entity_id: string;
+      /** Era */
+      era?: ("child" | "teen" | "adult" | "elder" | "past_life" | "other") | null;
+      /** Face Ref Uid */
+      face_ref_uid?: string | null;
+      /**
+       * Fact Status
+       * @default script
+       * @enum {string}
+       */
+      fact_status?: "script" | "proposal" | "confirmed";
+      from: components["schemas"]["FromPoint"];
+      /** Label */
+      label: string;
+      /** Look Id */
+      look_id?: string | null;
+      /** Marks Added */
+      marks_added?: string[];
+      /**
+       * Op
+       * @constant
+       */
+      op: "add_look";
+      /** Parent Uid */
+      parent_uid?: string | null;
+      /** Uid */
+      uid?: null;
+      /**
+       * Variant Type
+       * @enum {string}
+       */
+      variant_type: "base" | "outfit" | "state" | "disguise" | "form";
+      /**
+       * Variation Text
+       * @default
+       */
+      variation_text?: string;
+    };
+    /** AddMarkOp */
+    AddMarkOp: {
+      /** Entity Id */
+      entity_id: string;
+      mark: components["schemas"]["Mark"];
+      /**
+       * Op
+       * @constant
+       */
+      op: "add_mark";
+    };
+    /** AddNameOp */
+    AddNameOp: {
+      /** Entity Id */
+      entity_id: string;
+      name: components["schemas"]["NameEntry"];
+      /**
+       * Op
+       * @constant
+       */
+      op: "add_name";
+    };
+    /** AssetBatchMutationRequest */
+    AssetBatchMutationRequest: {
+      /** Expected Revision */
+      expected_revision: number;
+      /** Ops */
+      ops: (components["schemas"]["AddIdentityOp"] | components["schemas"]["UpdateIdentityOp"] | components["schemas"]["AddLookOp"] | components["schemas"]["UpdateLookOp"] | components["schemas"]["RekeyLookOp"] | components["schemas"]["RetireLookOp"] | components["schemas"]["AddNameOp"] | components["schemas"]["ConfirmNameOp"] | components["schemas"]["AddMarkOp"] | components["schemas"]["ClearMarkOp"] | components["schemas"]["MergeIdentityOp"] | components["schemas"]["SplitIdentityOp"] | components["schemas"]["SetProposalOp"])[];
+      /** Plan Hash */
+      plan_hash?: string | null;
+    };
+    /** AssetBatchMutationResponse */
+    AssetBatchMutationResponse: {
+      /** Created */
+      created?: {
+          [key: string]: unknown;
+        }[];
+      /** Findings */
+      findings?: {
+          [key: string]: unknown;
+        }[];
+      /** Revision */
+      revision: number;
+    };
+    /** AssetGcRequest */
+    AssetGcRequest: {
+      /**
+       * Confirm
+       * @default false
+       */
+      confirm?: boolean;
+      /** Drama */
+      drama?: string | null;
+      /**
+       * Include Orphans
+       * @default false
+       */
+      include_orphans?: boolean;
+      /** Project */
+      project?: string | null;
+    };
+    /** AssetListResponse */
+    AssetListResponse: {
+      /** Diagnostics */
+      diagnostics?: {
+        [key: string]: unknown;
+      };
+      /** Identities */
+      identities: components["schemas"]["Identity"][];
+      /** Looks */
+      looks: components["schemas"]["Look"][];
+      /** Media Index */
+      media_index: {
+        [key: string]: {
+          [key: string]: components["schemas"]["AssetMediaItemResponse"][];
+        };
+      };
+      /** Proposals */
+      proposals: components["schemas"]["Proposal"][];
+      /** Revision */
+      revision: number;
+    };
+    /** AssetMediaItemResponse */
+    AssetMediaItemResponse: {
+      /**
+       * Aspect Ratio
+       * @default
+       */
+      aspect_ratio?: string;
+      /** File */
+      file: string;
+      frame_key?: components["schemas"]["FrameKey"] | null;
+      /**
+       * Integrity
+       * @enum {string}
+       */
+      integrity: "ok" | "missing" | "orphaned";
+      /** Look Uid */
+      look_uid: string;
+      /** Media Id */
+      media_id: string;
+      /** Object Id */
+      object_id: string;
+      /**
+       * Provider Policy
+       * @default unknown
+       * @enum {string}
+       */
+      provider_policy?: "unknown" | "anime" | "real_face_authorized" | "real_face_unauthorized" | "trusted_model_output";
+      /**
+       * Role
+       * @enum {string}
+       */
+      role: "appearance" | "state_view" | "location" | "location_reverse" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet";
+      /** Sha256 */
+      sha256: string;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "needs_review" | "approved" | "rejected" | "superseded" | "stale";
+      /** Version */
+      version: number;
+      /**
+       * Video Ready
+       * @default false
+       */
+      video_ready?: boolean;
+    };
+    /** AssetRepairRequest */
+    AssetRepairRequest: {
+      /** Drama */
+      drama?: string | null;
+      /**
+       * Dry Run
+       * @default false
+       */
+      dry_run?: boolean;
+      /** Project */
+      project?: string | null;
     };
     /** AuthMeResponse */
     AuthMeResponse: {
@@ -613,35 +1024,49 @@ export interface components {
     };
     /** Body_upload_asset_image_api_assets_upload_post */
     Body_upload_asset_image_api_assets_upload_post: {
-      /** Code */
-      code: string;
       /** Drama */
       drama?: string | null;
       /** File */
       file: string;
+      /** Frame Key */
+      frame_key?: string | null;
+      /** Look Uid */
+      look_uid: string;
       /** Project */
       project?: string | null;
       /**
-       * Sub Type
-       * @default master
+       * Provider Policy
+       * @default unknown
        */
-      sub_type?: string | null;
+      provider_policy?: string;
+      /**
+       * Role
+       * @enum {string}
+       */
+      role: "appearance" | "state_view" | "location" | "location_reverse" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet";
     };
     /** Body_upload_asset_image_api_assets_upload_replace_post */
     Body_upload_asset_image_api_assets_upload_replace_post: {
-      /** Code */
-      code: string;
       /** Drama */
       drama?: string | null;
       /** File */
       file: string;
+      /** Frame Key */
+      frame_key?: string | null;
+      /** Look Uid */
+      look_uid: string;
       /** Project */
       project?: string | null;
       /**
-       * Sub Type
-       * @default master
+       * Provider Policy
+       * @default unknown
        */
-      sub_type?: string | null;
+      provider_policy?: string;
+      /**
+       * Role
+       * @enum {string}
+       */
+      role: "appearance" | "state_view" | "location" | "location_reverse" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet";
     };
     /** Body_upload_novel_api_novel_upload_post */
     Body_upload_novel_api_novel_upload_post: {
@@ -663,6 +1088,109 @@ export interface components {
       /** Request Id */
       request_id: string;
     };
+    /** ChapterIndexItem */
+    ChapterIndexItem: {
+      /** Chapter */
+      chapter?: number | null;
+      /**
+       * Chapter Count
+       * @default 0
+       */
+      chapter_count?: number;
+      /**
+       * Chapter Source
+       * @default unmapped
+       */
+      chapter_source?: string;
+      /** Chapters */
+      chapters?: number[];
+      /**
+       * Chars
+       * @default 0
+       */
+      chars?: number;
+      /** Done Chapters */
+      done_chapters?: number[];
+      /**
+       * Has Script
+       * @default false
+       */
+      has_script?: boolean;
+      /** Line Count */
+      line_count?: number | null;
+      /** Num */
+      num: number;
+      /**
+       * Status
+       * @default pending
+       */
+      status?: string;
+      /** Title */
+      title: string;
+      [key: string]: unknown;
+    };
+    /** ChapterIndexResponse */
+    ChapterIndexResponse: {
+      /** Chapters */
+      chapters: components["schemas"]["ChapterIndexItem"][];
+      /** Chapters Count */
+      chapters_count: number;
+      /**
+       * Ok
+       * @default true
+       */
+      ok?: boolean;
+      /** Planning Method */
+      planning_method?: string | null;
+      /** Recommended Chapter */
+      recommended_chapter: number;
+      /** Schema Version */
+      schema_version: number;
+      /**
+       * Stale
+       * @default false
+       */
+      stale?: boolean;
+      /** Stats */
+      stats?: {
+        [key: string]: unknown;
+      };
+      /** Total Chars */
+      total_chars: number;
+      [key: string]: unknown;
+    };
+    /** ChapterMatrixItem */
+    ChapterMatrixItem: {
+      /** Chapter */
+      chapter: number;
+      /** Has Prompts */
+      has_prompts: boolean;
+      /** Has Script */
+      has_script: boolean;
+      /**
+       * Has Script Draft
+       * @default false
+       */
+      has_script_draft?: boolean;
+      /** Status */
+      status: string;
+      /** Videos Count */
+      videos_count: number;
+      [key: string]: unknown;
+    };
+    /** ClearMarkOp */
+    ClearMarkOp: {
+      clear: components["schemas"]["MarkPoint"];
+      /** Entity Id */
+      entity_id: string;
+      /** Mark Id */
+      mark_id: string;
+      /**
+       * Op
+       * @constant
+       */
+      op: "clear_mark";
+    };
     /** ComfyTestRequest */
     ComfyTestRequest: {
       /**
@@ -670,6 +1198,18 @@ export interface components {
        * @default http://127.0.0.1:8188
        */
       comfy_url?: string | null;
+    };
+    /** ConfirmNameOp */
+    ConfirmNameOp: {
+      /** Entity Id */
+      entity_id: string;
+      /**
+       * Op
+       * @constant
+       */
+      op: "confirm_name";
+      /** Text */
+      text: string;
     };
     /** CreateDramaRequest */
     CreateDramaRequest: {
@@ -687,6 +1227,37 @@ export interface components {
       path?: string | null;
       /** Paths */
       paths?: string[] | null;
+    };
+    /** DeliveryPreflightRequest */
+    DeliveryPreflightRequest: {
+      /**
+       * Chapter
+       * @description 章号
+       * @default 1
+       */
+      chapter?: number;
+      /** Drama */
+      drama?: string | null;
+      /**
+       * Fresh
+       * @description 跳过硬缓存，按当前源重算
+       * @default false
+       */
+      fresh?: boolean;
+      /**
+       * No Preflight
+       * @description 只跑交付门，不跑 preflight
+       * @default false
+       */
+      no_preflight?: boolean;
+      /** Project */
+      project?: string | null;
+      /**
+       * Write
+       * @description 同时写 .studio/gate_report.json
+       * @default false
+       */
+      write?: boolean;
     };
     /** DictionaryDetailResponse */
     DictionaryDetailResponse: {
@@ -723,6 +1294,10 @@ export interface components {
     };
     /** DramaCreateResponse */
     DramaCreateResponse: {
+      /** Active Name */
+      active_name?: string | null;
+      /** Active Path */
+      active_path?: string | null;
       /** Name */
       name: string;
       /** Ok */
@@ -743,14 +1318,12 @@ export interface components {
     DramaInfo: {
       /** Assets Count */
       assets_count?: number | null;
+      /** Chapter Count */
+      chapter_count?: number | null;
       /** Description */
       description?: string | null;
-      /** Episodes Count */
-      episodes_count?: number | null;
       /** Id */
       id?: string | null;
-      /** Is Running */
-      is_running?: boolean | null;
       /** Label */
       label?: string | null;
       /** Name */
@@ -774,12 +1347,12 @@ export interface components {
       active_name: string;
       /** Active Path */
       active_path: string;
-      /** Dramas */
-      dramas: components["schemas"]["DramaInfo"][];
-      /** Episodes Status */
-      episodes_status?: {
+      /** Chapters Status */
+      chapters_status?: {
         [key: string]: unknown;
       };
+      /** Dramas */
+      dramas: components["schemas"]["DramaInfo"][];
       /** Ok */
       ok: boolean;
       [key: string]: unknown;
@@ -831,13 +1404,13 @@ export interface components {
     };
     /** EnsurePromptsRequest */
     EnsurePromptsRequest: {
-      /** Drama */
-      drama?: string | null;
       /**
-       * Ep
+       * Chapter
        * @default 1
        */
-      ep?: number;
+      chapter?: number;
+      /** Drama */
+      drama?: string | null;
       /**
        * Force
        * @default false
@@ -846,32 +1419,28 @@ export interface components {
       /** Project */
       project?: string | null;
     };
-    /** EpisodeMatrixItem */
-    EpisodeMatrixItem: {
-      /** Ep */
-      ep: number;
-      /** Has Prompts */
-      has_prompts: boolean;
-      /** Has Script */
-      has_script: boolean;
-      /** Status */
-      status: string;
-      /** Videos Count */
-      videos_count: number;
-      [key: string]: unknown;
-    };
     /** ExportJianyingRequest */
     ExportJianyingRequest: {
-      /** Drama */
-      drama?: string | null;
       /**
-       * Ep
-       * @description 集号
+       * Chapter
+       * @description 章号
        * @default 1
        */
-      ep?: number;
+      chapter?: number;
+      /** Drama */
+      drama?: string | null;
       /** Project */
       project?: string | null;
+    };
+    /** ExportScriptRequest */
+    ExportScriptRequest: {
+      /**
+       * Chapter
+       * @description 章号：给定导出单章，缺省导出全章
+       */
+      chapter?: number | null;
+      /** Drama */
+      drama?: string | null;
     };
     /** FormatRequest */
     FormatRequest: {
@@ -891,21 +1460,119 @@ export interface components {
        */
       resolution?: string;
     };
+    /** FrameKey */
+    FrameKey: {
+      /** Chapter */
+      chapter: number;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "first_frame" | "last_frame";
+      /** Segment */
+      segment: number;
+    };
+    /** FromPoint */
+    FromPoint: {
+      /** Chapter */
+      chapter: number;
+      /** Segment */
+      segment?: number | null;
+    };
+    /** GateIssue */
+    GateIssue: {
+      /** Code */
+      code?: string | null;
+      /**
+       * Expired
+       * @default false
+       */
+      expired?: boolean;
+      /**
+       * Fix Action
+       * @default
+       */
+      fix_action?: string;
+      /** Gate */
+      gate: string;
+      /** Hint */
+      hint?: string | null;
+      /** Level */
+      level: string;
+      /** Location */
+      location?: {
+        [key: string]: unknown;
+      };
+      /** Message */
+      message: string;
+      /**
+       * Namespace
+       * @default
+       */
+      namespace?: string;
+      /**
+       * Rule Id
+       * @default
+       */
+      rule_id?: string;
+      /**
+       * Severity
+       * @default advisory
+       */
+      severity?: string;
+      /**
+       * Waivable
+       * @default true
+       */
+      waivable?: boolean;
+      [key: string]: unknown;
+    };
     /** GenerateAssetImageRequest */
     GenerateAssetImageRequest: {
+      /**
+       * Attempt
+       * @default 1
+       */
+      attempt?: number;
+      /** Client Request Id */
+      client_request_id?: string | null;
       /** Code */
-      code: string;
+      code?: string | null;
+      /** Confirm Token */
+      confirm_token?: string | null;
       /** Drama */
       drama?: string | null;
+      /** Look Uid */
+      look_uid?: string | null;
+      /**
+       * Model
+       * @default
+       */
+      model?: string;
       /** Project */
       project?: string | null;
-      /** Prompt */
-      prompt?: string | null;
       /**
-       * Sub Type
+       * Prompt
+       * @default
+       */
+      prompt?: string;
+      /**
+       * Prompt Sha
+       * @default
+       */
+      prompt_sha?: string;
+      /**
+       * Provider Policy
+       * @default trusted_model_output
+       */
+      provider_policy?: string;
+      /** Role */
+      role?: ("appearance" | "state_view" | "location" | "location_reverse" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet") | null;
+      /**
+       * View
        * @default master
        */
-      sub_type?: string;
+      view?: string;
     };
     /** GenerateAssetPromptRequest */
     GenerateAssetPromptRequest: {
@@ -964,6 +1631,16 @@ export interface components {
        */
       segment_id?: number;
     };
+    /** GroupCount */
+    GroupCount: {
+      /**
+       * Sample
+       * @default
+       */
+      sample?: string;
+      /** Script */
+      script: number;
+    };
     /** HTTPValidationError */
     HTTPValidationError: {
       /** Detail */
@@ -973,24 +1650,44 @@ export interface components {
     HealthResponse: {
       /** Auth Enabled */
       auth_enabled: boolean;
+      /**
+       * Instance Id
+       * @default
+       */
+      instance_id?: string;
       /** Ok */
       ok: boolean;
+      /**
+       * Restarting
+       * @default false
+       */
+      restarting?: boolean;
+      /**
+       * Worker Count
+       * @default 0
+       */
+      worker_count?: number;
+      /**
+       * Worker Online
+       * @default false
+       */
+      worker_online?: boolean;
       [key: string]: unknown;
     };
     /** HubData */
     HubData: {
-      /** Active Episode */
-      active_episode: number;
+      /** Active Chapter */
+      active_chapter: number;
+      /** Chapter Matrix */
+      chapter_matrix: components["schemas"]["ChapterMatrixItem"][];
+      /** Chapters */
+      chapters: number[];
       /** Contents */
-      contents: {
+      contents?: {
         [key: string]: string;
-      };
+      } | null;
       /** Docs */
       docs: components["schemas"]["HubDocMeta"][];
-      /** Episode Matrix */
-      episode_matrix: components["schemas"]["EpisodeMatrixItem"][];
-      /** Episodes */
-      episodes: number[];
       /** Meta */
       meta: {
         [key: string]: unknown;
@@ -1016,15 +1713,54 @@ export interface components {
       size: number;
       [key: string]: unknown;
     };
+    /** Identity */
+    Identity: {
+      /** Base Code */
+      base_code: string;
+      /** Canonical Name */
+      canonical_name: string;
+      /** Cast Ref */
+      cast_ref?: string | null;
+      /** Distinct From */
+      distinct_from?: string[];
+      /** Entity Id */
+      entity_id: string;
+      group_count?: components["schemas"]["GroupCount"] | null;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "character" | "scene" | "prop" | "group" | "voice";
+      /** Marks */
+      marks?: components["schemas"]["Mark"][];
+      /** Merged Into */
+      merged_into?: string | null;
+      /** Names */
+      names?: components["schemas"]["NameEntry"][];
+      /**
+       * No Portrait
+       * @default false
+       */
+      no_portrait?: boolean;
+      prompt_locks?: components["schemas"]["PromptLocks"] | null;
+      /** Retired At Chapter */
+      retired_at_chapter?: number | null;
+      /**
+       * Status
+       * @default active
+       * @enum {string}
+       */
+      status?: "active" | "retired";
+    };
     /** ImportAssetPromptRequest */
     ImportAssetPromptRequest: {
-      /** Drama */
-      drama?: string | null;
       /**
-       * Ep
+       * Chapter
        * @default 1
        */
-      ep?: number;
+      chapter?: number;
+      /** Drama */
+      drama?: string | null;
       /** Project */
       project?: string | null;
       /** Raw */
@@ -1032,15 +1768,15 @@ export interface components {
     };
     /** ImportStoryboardRequest */
     ImportStoryboardRequest: {
+      /**
+       * Chapter
+       * @default 1
+       */
+      chapter?: number;
       /** Content */
       content?: string | null;
       /** Drama */
       drama?: string | null;
-      /**
-       * Ep
-       * @default 1
-       */
-      ep?: number;
       /** Project */
       project?: string | null;
       /** Raw */
@@ -1048,6 +1784,8 @@ export interface components {
     };
     /** InitializeDramaRequest */
     InitializeDramaRequest: {
+      /** Client Request Id */
+      client_request_id?: string | null;
       /** Drama */
       drama?: string | null;
       /**
@@ -1111,14 +1849,157 @@ export interface components {
       updated_at: number;
       [key: string]: unknown;
     };
+    /**
+     * JobSubmitResponse
+     * @description Durable submit contract: the browser only needs the id + stream URL.
+     */
+    JobSubmitResponse: {
+      /** Events Url */
+      events_url: string;
+      job: components["schemas"]["JobRecord"];
+      /** Job Id */
+      job_id: string;
+      /**
+       * Ok
+       * @default true
+       */
+      ok?: boolean;
+      /**
+       * Reused
+       * @default false
+       */
+      reused?: boolean;
+      [key: string]: unknown;
+    };
+    /**
+     * LlmTraceDetail
+     * @description 单条调用留痕全文，字段与 llm_trace 记录 JSON 一一对应。
+     */
+    LlmTraceDetail: {
+      /** Attempts */
+      attempts: number;
+      /** Base Url */
+      base_url: string;
+      /** Cache Hit */
+      cache_hit: boolean;
+      /** Completed At */
+      completed_at: number;
+      /**
+       * Completion Tokens
+       * @default 0
+       */
+      completion_tokens?: number;
+      /** Duration Ms */
+      duration_ms: number;
+      /** Error */
+      error: string;
+      /** Finish Reason */
+      finish_reason: string;
+      /** Gate */
+      gate: unknown;
+      /** Job Id */
+      job_id: string;
+      /** Messages */
+      messages: unknown;
+      /** Model */
+      model: string;
+      /**
+       * Prompt Tokens
+       * @default 0
+       */
+      prompt_tokens?: number;
+      /** Raw Output */
+      raw_output: string;
+      /** Run Id */
+      run_id: string;
+      /** Schema Name */
+      schema_name: string;
+      /** Stage */
+      stage: string;
+      /** Started At */
+      started_at: number;
+      /** Status */
+      status: string;
+      /** Temperature */
+      temperature: unknown;
+      /**
+       * Total Tokens
+       * @default 0
+       */
+      total_tokens?: number;
+      /** Trace Id */
+      trace_id: string;
+      [key: string]: unknown;
+    };
+    /** LlmTraceDetailResponse */
+    LlmTraceDetailResponse: {
+      /** Ok */
+      ok: boolean;
+      trace: components["schemas"]["LlmTraceDetail"];
+      [key: string]: unknown;
+    };
+    /** LlmTraceListResponse */
+    LlmTraceListResponse: {
+      /** Items */
+      items: components["schemas"]["LlmTraceSummary"][];
+      /** Job Id */
+      job_id: string;
+      /** Ok */
+      ok: boolean;
+      /** Total */
+      total: number;
+      [key: string]: unknown;
+    };
+    /**
+     * LlmTraceSummary
+     * @description 任务详情「模型调用」列表行（轻字段，无 messages / raw_output 大字段）。
+     */
+    LlmTraceSummary: {
+      /** Completed At */
+      completed_at: number;
+      /**
+       * Completion Tokens
+       * @default 0
+       */
+      completion_tokens?: number;
+      /** Duration Ms */
+      duration_ms: number;
+      /** Error */
+      error: string;
+      /** Gate Ok */
+      gate_ok: boolean | null;
+      /** Has Messages */
+      has_messages: boolean;
+      /** Model */
+      model: string;
+      /**
+       * Prompt Tokens
+       * @default 0
+       */
+      prompt_tokens?: number;
+      /** Raw Chars */
+      raw_chars: number;
+      /** Stage */
+      stage: string;
+      /** Started At */
+      started_at: number;
+      /** Status */
+      status: string;
+      /**
+       * Total Tokens
+       * @default 0
+       */
+      total_tokens?: number;
+      /** Trace Id */
+      trace_id: string;
+      [key: string]: unknown;
+    };
     /** LockAssetRequest */
     LockAssetRequest: {
-      /** Code */
-      code?: string | null;
+      /** Chapter */
+      chapter: number;
       /** Drama */
       drama?: string | null;
-      /** Ep */
-      ep?: number | null;
       /** Project */
       project?: string | null;
     };
@@ -1128,6 +2009,160 @@ export interface components {
       password: string;
       /** Username */
       username: string;
+    };
+    /** Look */
+    Look: {
+      /**
+       * Conceal
+       * @default false
+       */
+      conceal?: boolean;
+      /** Concealed Marks */
+      concealed_marks?: string[];
+      /**
+       * Design Text
+       * @default
+       */
+      design_text?: string;
+      /** Entity Id */
+      entity_id: string;
+      /** Era */
+      era?: ("child" | "teen" | "adult" | "elder" | "past_life" | "other") | null;
+      /** Face Ref Uid */
+      face_ref_uid?: string | null;
+      /**
+       * Fact Status
+       * @default script
+       * @enum {string}
+       */
+      fact_status?: "script" | "proposal" | "confirmed";
+      from: components["schemas"]["FromPoint"];
+      /** Label */
+      label: string;
+      /** Look Id */
+      look_id: string;
+      /** Marks Added */
+      marks_added?: string[];
+      /** Parent Uid */
+      parent_uid?: string | null;
+      /** Retired At Chapter */
+      retired_at_chapter?: number | null;
+      /**
+       * Status
+       * @default active
+       * @enum {string}
+       */
+      status?: "active" | "retired";
+      /** Uid */
+      uid: string;
+      /**
+       * Variant Type
+       * @enum {string}
+       */
+      variant_type: "base" | "outfit" | "state" | "disguise" | "form";
+      /**
+       * Variation Text
+       * @default
+       */
+      variation_text?: string;
+    };
+    /** Mark */
+    Mark: {
+      clear?: components["schemas"]["MarkPoint"] | null;
+      /** Kind */
+      kind: string;
+      /** Label */
+      label: string;
+      /** Mark Id */
+      mark_id: string;
+      /**
+       * Severity
+       * @enum {string}
+       */
+      severity: "light" | "medium" | "heavy";
+      since: components["schemas"]["FromPoint"];
+      /**
+       * Target
+       * @enum {string}
+       */
+      target: "body" | "outfit";
+      /** Zone */
+      zone: string;
+    };
+    /** MarkPoint */
+    MarkPoint: {
+      /** Chapter */
+      chapter: number;
+      /** Event */
+      event: string;
+      /**
+       * Evidence
+       * @default
+       */
+      evidence?: string;
+      /** Segment */
+      segment?: number | null;
+    };
+    /** MergeCastRequest */
+    MergeCastRequest: {
+      /** Drama */
+      drama?: string | null;
+      /** Merge Id */
+      merge_id: string;
+      /** Project */
+      project?: string | null;
+      /** Target Look Uids */
+      target_look_uids?: string[];
+    };
+    /** MergeIdentityOp */
+    MergeIdentityOp: {
+      /**
+       * Cast Choice
+       * @default target
+       * @enum {string}
+       */
+      cast_choice?: "target" | "source";
+      /**
+       * Op
+       * @constant
+       */
+      op: "merge_identity";
+      /** Source Entity Id */
+      source_entity_id: string;
+      /** Target Entity Id */
+      target_entity_id: string;
+    };
+    /** NameEntry */
+    NameEntry: {
+      /** Chapter */
+      chapter: number;
+      /**
+       * Confidence
+       * @default 0
+       */
+      confidence?: number;
+      /**
+       * Confirmed
+       * @default false
+       */
+      confirmed?: boolean;
+      /**
+       * Evidence
+       * @default
+       */
+      evidence?: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "canonical" | "alias" | "disguise" | "title";
+      /**
+       * Source
+       * @default script
+       */
+      source?: string;
+      /** Text */
+      text: string;
     };
     /** OkResponse */
     OkResponse: {
@@ -1194,31 +2229,14 @@ export interface components {
       };
       [key: string]: unknown;
     };
-    /** PipelineRunsResponse */
-    PipelineRunsResponse: {
-      /** Count */
-      count: number;
-      /** Ok */
-      ok: boolean;
-      /** Runs */
-      runs: unknown[];
-      [key: string]: unknown;
-    };
     /** PlanJobRequest */
     PlanJobRequest: {
-      /** Confirm Capacity Override */
-      confirm_capacity_override?: boolean | null;
+      /** Client Request Id */
+      client_request_id?: string | null;
       /** Drama */
       drama?: string | null;
       /** Dramapath */
       dramaPath?: string | null;
-      /** Episode Count */
-      episode_count?: number | null;
-      /**
-       * Plan Mode
-       * @default faithful
-       */
-      plan_mode?: string;
       /** Project */
       project?: string | null;
       /**
@@ -1226,32 +2244,32 @@ export interface components {
        * @default all
        */
       scope?: string | null;
-      /**
-       * Target Seconds
-       * @default 120
-       */
-      target_seconds?: number;
     };
     /** PreflightPromptsRequest */
     PreflightPromptsRequest: {
-      /** Drama */
-      drama?: string | null;
       /**
-       * Ep
+       * Chapter
        * @default 1
        */
-      ep?: number;
+      chapter?: number;
+      /** Drama */
+      drama?: string | null;
       /** Project */
       project?: string | null;
     };
     /** PreviewCompiledRequest */
     PreviewCompiledRequest: {
       /**
-       * Ep
-       * @description 真实剧目集号
+       * Asset Code
+       * @description 资产阶段预览的图号；缺省取接线单第一个资产
+       */
+      asset_code?: string | null;
+      /**
+       * Chapter
+       * @description 真实剧目章号
        * @default 1
        */
-      ep?: number;
+      chapter?: number;
       /** Project Dir */
       project_dir?: string | null;
       /** Sample Segment */
@@ -1282,8 +2300,8 @@ export interface components {
       style_group?: string | null;
       /**
        * Target Model
-       * @description 分镜目标引擎：seedance (Seedance 2.0 视听协议) | h3 (MiniMax H3 六段式)
-       * @default seedance
+       * @description 分镜目标引擎：seedance25 (Seedance 2.5) | seedance20 (Seedance 2.0) | h3 (MiniMax H3)
+       * @default seedance20
        */
       target_model?: string;
     };
@@ -1311,30 +2329,117 @@ export interface components {
       prompts: unknown[];
       [key: string]: unknown;
     };
+    /** PromptLocks */
+    PromptLocks: {
+      /**
+       * Body
+       * @default
+       */
+      body?: string;
+      /**
+       * Face
+       * @default
+       */
+      face?: string;
+      /**
+       * Fact Status
+       * @default script
+       * @enum {string}
+       */
+      fact_status?: "script" | "proposal" | "confirmed";
+      /**
+       * Hair
+       * @default
+       */
+      hair?: string;
+      /**
+       * Outfit Detail
+       * @default
+       */
+      outfit_detail?: string;
+      /**
+       * Outfit Form
+       * @default
+       */
+      outfit_form?: string;
+      /**
+       * Silhouette
+       * @default
+       */
+      silhouette?: string;
+      /** Source Lock Hash */
+      source_lock_hash?: string | null;
+      /**
+       * Voice
+       * @default
+       */
+      voice?: string;
+    };
+    /** Proposal */
+    Proposal: {
+      /**
+       * Confidence
+       * @default 0
+       */
+      confidence?: number;
+      /** Created At */
+      created_at: string;
+      /**
+       * Evidence
+       * @default
+       */
+      evidence?: string;
+      /** Group Id */
+      group_id?: string | null;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "new_identity" | "new_look" | "merge" | "name" | "kind_change";
+      /** Payload */
+      payload: {
+        [key: string]: unknown;
+      };
+      /** Proposal Id */
+      proposal_id: string;
+      /** Proposal Key */
+      proposal_key: string;
+      /** Resolved Identity Ref */
+      resolved_identity_ref?: string | null;
+      /** Resolved Into */
+      resolved_into?: string | null;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "proposed" | "accepted" | "rejected";
+    };
     /**
      * RecompilePromptsRequest
      * @description 只重编译提示词产物，不重写 storyboard 真源（画幅/画风变更用）。
      */
     RecompilePromptsRequest: {
-      /** Drama */
-      drama?: string | null;
       /**
-       * Ep
+       * Chapter
        * @default 1
        */
-      ep?: number;
+      chapter?: number;
+      /** Drama */
+      drama?: string | null;
       /** Project */
       project?: string | null;
     };
     /** RegenerateSegmentRequest */
     RegenerateSegmentRequest: {
-      /** Drama */
-      drama?: string | null;
       /**
-       * Ep
+       * Chapter
        * @default 1
        */
-      ep?: number;
+      chapter?: number;
+      /** Client Request Id */
+      client_request_id?: string | null;
+      /** Drama */
+      drama?: string | null;
       /** Project */
       project?: string | null;
       /**
@@ -1342,6 +2447,30 @@ export interface components {
        * @default 1
        */
       segment_id?: number | null;
+    };
+    /** RekeyLookOp */
+    RekeyLookOp: {
+      /** Look Uid */
+      look_uid: string;
+      /** New Look Id */
+      new_look_id: string;
+      /**
+       * Op
+       * @constant
+       */
+      op: "rekey_look";
+    };
+    /** RepeatCheckRequest */
+    RepeatCheckRequest: {
+      /**
+       * Analysis
+       * @description script_draft 的 analysis JSON（scenes[].beats[]）
+       */
+      analysis?: {
+        [key: string]: unknown;
+      };
+      /** Drama */
+      drama?: string | null;
     };
     /** ResetDictionaryRequest */
     ResetDictionaryRequest: {
@@ -1360,12 +2489,84 @@ export interface components {
       /** Project Dir */
       project_dir?: string | null;
     };
+    /** ResolveProposalsRequest */
+    ResolveProposalsRequest: {
+      /**
+       * Decision
+       * @default accepted
+       * @enum {string}
+       */
+      decision?: "accepted" | "rejected";
+      /** Drama */
+      drama?: string | null;
+      /** Expected Revision */
+      expected_revision: number;
+      /** Project */
+      project?: string | null;
+      /** Proposal Keys */
+      proposal_keys: string[];
+      /** Resolved Identity Ref */
+      resolved_identity_ref?: string | null;
+    };
+    /** RestartResponse */
+    RestartResponse: {
+      /** Instance Id */
+      instance_id: string;
+      /** Message */
+      message: string;
+      /** Ok */
+      ok: boolean;
+      /** Restarting */
+      restarting: boolean;
+      [key: string]: unknown;
+    };
     /** RestoreDramaRequest */
     RestoreDramaRequest: {
       /** Path */
       path?: string | null;
       /** Trash Id */
       trash_id?: string | null;
+    };
+    /** RetireLookOp */
+    RetireLookOp: {
+      /** Look Uid */
+      look_uid: string;
+      /**
+       * Op
+       * @constant
+       */
+      op: "retire_look";
+      /** Retired At Chapter */
+      retired_at_chapter?: number | null;
+    };
+    /** ReviewAssetMediaRequest */
+    ReviewAssetMediaRequest: {
+      /**
+       * Decision
+       * @enum {string}
+       */
+      decision: "approve" | "reject" | "approved" | "rejected";
+      /** Drama */
+      drama?: string | null;
+      /** Expected Media Revision */
+      expected_media_revision?: number | null;
+      /** Expected Registry Revision */
+      expected_registry_revision?: number | null;
+      /** Expected Sha256 */
+      expected_sha256?: string | null;
+      /** Look Uid */
+      look_uid: string;
+      /** Media Id */
+      media_id: string;
+      /** Project */
+      project?: string | null;
+      /**
+       * Reason
+       * @default
+       */
+      reason?: string;
+      /** Role */
+      role?: ("appearance" | "state_view" | "location" | "location_reverse" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet") | null;
     };
     /** SaveDictionaryRequest */
     SaveDictionaryRequest: {
@@ -1407,10 +2608,16 @@ export interface components {
       drama?: string | null;
       /**
        * Ep
-       * @description 集号
+       * @description 章号
        * @default 1
        */
       ep?: number;
+      /**
+       * Gate
+       * @description 保存后是否同步跑剧本门；大项目可关掉
+       * @default true
+       */
+      gate?: boolean;
       /** Project */
       project?: string | null;
       /**
@@ -1434,14 +2641,8 @@ export interface components {
         [key: string]: string;
       } | null;
     };
-    /** ScriptPipelineRequest */
-    ScriptPipelineRequest: {
-      /**
-       * Action
-       * @description 管线动作 (draft, breakdown, refine, status)
-       * @default draft
-       */
-      action?: string;
+    /** ScriptGateRequest */
+    ScriptGateRequest: {
       /** Drama */
       drama?: string | null;
       /**
@@ -1449,10 +2650,269 @@ export interface components {
        * @default 1
        */
       ep?: number;
-      /** Instruction */
-      instruction?: string | null;
       /** Project */
       project?: string | null;
+      /**
+       * Use Cache
+       * @default true
+       */
+      use_cache?: boolean;
+      [key: string]: unknown;
+    };
+    /** ScriptGateResult */
+    ScriptGateResult: {
+      /** Counts */
+      counts?: {
+        [key: string]: number;
+      };
+      /** Enforcement */
+      enforcement?: {
+        [key: string]: string;
+      };
+      /**
+       * Gate At
+       * @default
+       */
+      gate_at?: string;
+      /** Issues */
+      issues?: components["schemas"]["GateIssue"][];
+      /**
+       * Ok
+       * @default true
+       */
+      ok?: boolean;
+      /**
+       * Source Hash
+       * @default
+       */
+      source_hash?: string;
+      /**
+       * Stale
+       * @default false
+       */
+      stale?: boolean;
+      /** Status */
+      status: string;
+      [key: string]: unknown;
+    };
+    /** ScriptSaveResponse */
+    ScriptSaveResponse: {
+      /** Chars */
+      chars: number;
+      /** Ep */
+      ep: number;
+      /** File */
+      file: string;
+      /**
+       * Gate At
+       * @default
+       */
+      gate_at?: string;
+      /** Gate Status */
+      gate_status: string;
+      /** Issues */
+      issues?: components["schemas"]["GateIssue"][];
+      /**
+       * Message
+       * @default
+       */
+      message?: string;
+      /**
+       * Ok
+       * @default true
+       */
+      ok?: boolean;
+      /**
+       * Source Hash
+       * @default
+       */
+      source_hash?: string;
+      [key: string]: unknown;
+    };
+    /**
+     * ScriptSourceMapAnchor
+     * @description 一条逐字锚点：para/para_end 为对照栏段落区间（split_paragraphs 口径，0 起始）。
+     */
+    ScriptSourceMapAnchor: {
+      /** Kind */
+      kind: string;
+      /** Para */
+      para: number;
+      /** Para End */
+      para_end: number;
+      /**
+       * Quote
+       * @default
+       */
+      quote?: string;
+      /**
+       * Speaker
+       * @default
+       */
+      speaker?: string;
+      [key: string]: unknown;
+    };
+    /**
+     * ScriptSourceMapResponse
+     * @description 剧本场景 ↔ 原文段落映射（studio_core.script_source_map.build_source_map 产物）。
+     *
+     * 锚点只收逐字核验过的证据（保真清单 quote / 台词行逐字命中），转述不猜。
+     */
+    ScriptSourceMapResponse: {
+      /** Chapter */
+      chapter: number;
+      /** Ep */
+      ep: number;
+      /**
+       * Has Script
+       * @default false
+       */
+      has_script?: boolean;
+      /**
+       * Has Source
+       * @default false
+       */
+      has_source?: boolean;
+      /**
+       * Manifest Filled
+       * @default false
+       */
+      manifest_filled?: boolean;
+      /**
+       * Manifest Found
+       * @default false
+       */
+      manifest_found?: boolean;
+      /**
+       * Mapped Scenes
+       * @default 0
+       */
+      mapped_scenes?: number;
+      /**
+       * Message
+       * @default
+       */
+      message?: string;
+      /**
+       * Ok
+       * @default true
+       */
+      ok?: boolean;
+      /**
+       * Paragraphs Count
+       * @default 0
+       */
+      paragraphs_count?: number;
+      /** Scenes */
+      scenes?: components["schemas"]["ScriptSourceMapScene"][];
+      /**
+       * Schema Version
+       * @default 1
+       */
+      schema_version?: number;
+      /** Stats */
+      stats?: {
+        [key: string]: number;
+      };
+      /**
+       * Total Scenes
+       * @default 0
+       */
+      total_scenes?: number;
+      [key: string]: unknown;
+    };
+    /** ScriptSourceMapScene */
+    ScriptSourceMapScene: {
+      /** Anchors */
+      anchors?: components["schemas"]["ScriptSourceMapAnchor"][];
+      /**
+       * Mapped
+       * @default false
+       */
+      mapped?: boolean;
+      /** Para End */
+      para_end?: number | null;
+      /** Para Start */
+      para_start?: number | null;
+      /**
+       * Scene Name
+       * @default
+       */
+      scene_name?: string;
+      /** Scene No */
+      scene_no: number;
+      [key: string]: unknown;
+    };
+    /** ScriptStatusResponse */
+    ScriptStatusResponse: {
+      /** Counts */
+      counts?: {
+        [key: string]: number;
+      };
+      /** Enforcement */
+      enforcement?: {
+        [key: string]: string;
+      };
+      /**
+       * Gate At
+       * @default
+       */
+      gate_at?: string;
+      /** Issues */
+      issues?: components["schemas"]["GateIssue"][];
+      /**
+       * Ok
+       * @default true
+       */
+      ok?: boolean;
+      /**
+       * Previous Status
+       * @default
+       */
+      previous_status?: string;
+      /**
+       * Source Hash
+       * @default
+       */
+      source_hash?: string;
+      /**
+       * Stale
+       * @default false
+       */
+      stale?: boolean;
+      /** Status */
+      status: string;
+      [key: string]: unknown;
+    };
+    /** SetAssetHeroRequest */
+    SetAssetHeroRequest: {
+      /** Drama */
+      drama?: string | null;
+      /** Expected Media Revision */
+      expected_media_revision?: number | null;
+      /** Look Uid */
+      look_uid: string;
+      /** Media Id */
+      media_id: string;
+      /** Project */
+      project?: string | null;
+    };
+    /** SetProposalOp */
+    SetProposalOp: {
+      /**
+       * Op
+       * @constant
+       */
+      op: "set_proposal";
+      /** Proposal Key */
+      proposal_key: string;
+      /** Resolved Identity Ref */
+      resolved_identity_ref?: string | null;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "proposed" | "accepted" | "rejected";
     };
     /** SetStyleRequest */
     SetStyleRequest: {
@@ -1492,6 +2952,52 @@ export interface components {
       /** Provider */
       provider?: string | null;
       [key: string]: unknown;
+    };
+    /**
+     * ShotCastOverride
+     * @description 分镜内单镜的 look 覆盖。
+     */
+    ShotCastOverride: {
+      /** Entity Id */
+      entity_id: string;
+      /**
+       * Evidence
+       * @default
+       */
+      evidence?: string;
+      /** Look Id */
+      look_id?: string | null;
+      /** Look Uid */
+      look_uid: string;
+    };
+    /** SplitAssetRequest */
+    SplitAssetRequest: {
+      /** Clone Look Uids */
+      clone_look_uids?: string[];
+      /** Drama */
+      drama?: string | null;
+      /** New Canonical */
+      new_canonical: string;
+      /** Plan Hash */
+      plan_hash?: string | null;
+      /** Project */
+      project?: string | null;
+      /** Source Entity Id */
+      source_entity_id: string;
+    };
+    /** SplitIdentityOp */
+    SplitIdentityOp: {
+      /** Look Uids */
+      look_uids: string[];
+      /** New Canonical */
+      new_canonical: string;
+      /**
+       * Op
+       * @constant
+       */
+      op: "split_identity";
+      /** Source Entity Id */
+      source_entity_id: string;
     };
     /** StudioTask */
     StudioTask: {
@@ -1567,6 +3073,16 @@ export interface components {
       server_time: number;
       /** Tasks */
       tasks: components["schemas"]["StudioTask"][];
+      /**
+       * Worker Count
+       * @default 0
+       */
+      worker_count?: number;
+      /**
+       * Worker Online
+       * @default false
+       */
+      worker_online?: boolean;
       [key: string]: unknown;
     };
     /** StyleDetailResponse */
@@ -1615,6 +3131,34 @@ export interface components {
         [key: string]: unknown;
       };
       [key: string]: unknown;
+    };
+    /**
+     * SubjectSlotModel
+     * @description 分镜段内绑定的参考主体槽位。
+     */
+    SubjectSlotModel: {
+      /** Casting Evidence */
+      casting_evidence?: {
+        [key: string]: unknown;
+      } | null;
+      /** Entity Id */
+      entity_id: string;
+      /** Look Id */
+      look_id?: string | null;
+      /** Look Uid */
+      look_uid?: string | null;
+      /**
+       * Name
+       * @default
+       */
+      name?: string;
+      /** Slot */
+      slot: number;
+      /**
+       * Text Only
+       * @default false
+       */
+      text_only?: boolean;
     };
     /** SwitchDramaRequest */
     SwitchDramaRequest: {
@@ -1730,25 +3274,6 @@ export interface components {
        */
       shot_action?: string | null;
     };
-    /** UpdateAssetListRequest */
-    UpdateAssetListRequest: {
-      /** Drama */
-      drama?: string | null;
-      /**
-       * Ep
-       * @default 1
-       */
-      ep?: number;
-      /**
-       * Items
-       * @default []
-       */
-      items?: {
-          [key: string]: unknown;
-        }[];
-      /** Project */
-      project?: string | null;
-    };
     /** UpdateAssetPromptRequest */
     UpdateAssetPromptRequest: {
       /** Character Spec Prompt */
@@ -1757,8 +3282,15 @@ export interface components {
       code: string;
       /** Drama */
       drama?: string | null;
+      /**
+       * Force Fields
+       * @description 显式确认覆盖的 needs_input 字段
+       */
+      force_fields?: string[];
       /** Four Panel Prompt */
       four_panel_prompt?: string | null;
+      /** Kind */
+      kind?: string | null;
       /** Master Prompt */
       master_prompt?: string | null;
       /** Name */
@@ -1768,20 +3300,50 @@ export interface components {
       /** Prompt */
       prompt?: string | null;
     };
+    /** UpdateIdentityOp */
+    UpdateIdentityOp: {
+      /** Entity Id */
+      entity_id: string;
+      /**
+       * Op
+       * @constant
+       */
+      op: "update_identity";
+      /** Patch */
+      patch: {
+        [key: string]: unknown;
+      };
+    };
+    /** UpdateLookOp */
+    UpdateLookOp: {
+      /** Look Uid */
+      look_uid: string;
+      /**
+       * Op
+       * @constant
+       */
+      op: "update_look";
+      /** Patch */
+      patch: {
+        [key: string]: unknown;
+      };
+    };
     /** UpdateSegmentCardRequest */
     UpdateSegmentCardRequest: {
-      /** Drama */
-      drama?: string | null;
       /**
-       * Ep
+       * Chapter
        * @default 1
        */
-      ep?: number;
+      chapter?: number;
+      /** Drama */
+      drama?: string | null;
       /**
        * Force Clear Override
        * @default false
        */
       force_clear_override?: boolean;
+      /** Frame Mode */
+      frame_mode?: ("reference" | "first_last") | null;
       /** Music Cn */
       music_cn?: string | null;
       /** Project */
@@ -1795,10 +3357,13 @@ export interface components {
       shots?: components["schemas"]["UpdateSegmentCardShot"][] | null;
       /** Soundscape Cn */
       soundscape_cn?: string | null;
+      /**
+       * Strict New
+       * @default true
+       */
+      strict_new?: boolean;
       /** Subjects */
-      subjects?: {
-          [key: string]: unknown;
-        }[] | null;
+      subjects?: components["schemas"]["SubjectSlotModel"][] | null;
       /** Summary Cn */
       summary_cn?: string | null;
     };
@@ -1806,6 +3371,8 @@ export interface components {
     UpdateSegmentCardShot: {
       /** Action Cn */
       action_cn?: string | null;
+      /** Cast Overrides */
+      cast_overrides?: components["schemas"]["ShotCastOverride"][] | null;
       /** Dialogue */
       dialogue?: {
           [key: string]: unknown;
@@ -1821,13 +3388,13 @@ export interface components {
     };
     /** UpdateSegmentPromptRequest */
     UpdateSegmentPromptRequest: {
-      /** Drama */
-      drama?: string | null;
       /**
-       * Ep
+       * Chapter
        * @default 1
        */
-      ep?: number;
+      chapter?: number;
+      /** Drama */
+      drama?: string | null;
       /** Project */
       project?: string | null;
       /**
@@ -1867,7 +3434,7 @@ export interface components {
       project?: string | null;
       /**
        * Video Model
-       * @description 视频模型标识: seedance20 或 h3
+       * @description 视频模型标识: seedance25 / seedance20 / h3
        */
       video_model: string;
     };
@@ -1885,14 +3452,12 @@ export type external = Record<string, never>;
 
 export interface operations {
 
-  /**
-   * Generate Asset Image
-   * @description 【生图轨道 A】调用 FLUX.1 / SD3.5 等 API 生成资产图并持久化，挂载统一任务总线。
-   */
-  generate_asset_image_api_assets_generate_image_post: {
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["GenerateAssetImageRequest"];
+  /** Check Asset Media */
+  check_asset_media_api_assets_check_get: {
+    parameters: {
+      query?: {
+        project?: string | null;
+        drama?: string | null;
       };
     };
     responses: {
@@ -1912,7 +3477,119 @@ export interface operations {
       };
     };
   };
-  /** Generate Asset Prompt */
+  /**
+   * Submit Asset Extract Jobs
+   * @description 投递资产提取任务（多章一次性提取也只产生一个 durable job）。
+   */
+  submit_asset_extract_jobs_api_assets_extract_jobs_post: {
+    requestBody: {
+      content: {
+        "application/json": {
+          [key: string]: unknown;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["JobSubmitResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /** Asset Gc */
+  asset_gc_api_assets_gc_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AssetGcRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /** Asset Gc Report */
+  asset_gc_report_api_assets_gc_report_get: {
+    parameters: {
+      query?: {
+        project?: string | null;
+        drama?: string | null;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Generate Asset Image
+   * @description 【生图轨道 A】校验付费确认后只入队 `asset_image` job；供应商调用与入库由 worker 执行。
+   *
+   * Fail-Before-Spend：参数校验与 Worker 存活检查都在 `confirm_gate.consume`
+   * 之前——校验失败 / Worker 离线绝不核销一次性付费令牌。
+   */
+  generate_asset_image_api_assets_generate_image_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["GenerateAssetImageRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["EnqueueResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Generate Asset Prompt
+   * @deprecated
+   * @description 【deprecated 旧同步路由】前端已改走任务总线；保留兼容旧调用方，不再演进。
+   *
+   * 前端工作台没有任何调用方（生图走 /api/assets/generate-image durable job），
+   * 也无测试依赖其同步返回。请求内大模型调用缺少 durable 任务的可取消语义，
+   * 新功能一律不要接入这里。
+   */
   generate_asset_prompt_api_assets_generate_prompt_post: {
     requestBody: {
       content: {
@@ -1940,6 +3617,7 @@ export interface operations {
   get_assets_list_api_assets_list_get: {
     parameters: {
       query?: {
+        chapter?: number | null;
         ep?: number | null;
         project?: string | null;
         drama?: string | null;
@@ -1949,38 +3627,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /**
-   * Extract Assets Stream
-   * @description 流式提取资产清单 (SSE 格式符合 AssetListResponse / AssetExtractResult)。
-   */
-  extract_assets_stream_api_assets_list_extract_post: {
-    requestBody: {
-      content: {
-        "application/json": {
-          [key: string]: unknown;
-        };
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["AssetListResponse"];
         };
       };
       /** @description Validation Error */
@@ -2039,11 +3686,11 @@ export interface operations {
       };
     };
   };
-  /** Update Asset List */
-  update_asset_list_api_assets_list_update_post: {
+  /** Merge Cast Media */
+  merge_cast_media_api_assets_merge_cast_post: {
     requestBody: {
       content: {
-        "application/json": components["schemas"]["UpdateAssetListRequest"];
+        "application/json": components["schemas"]["MergeCastRequest"];
       };
     };
     responses: {
@@ -2063,11 +3710,39 @@ export interface operations {
       };
     };
   };
+  /** Mutate Assets */
+  mutate_assets_api_assets_mutate_post: {
+    parameters: {
+      query?: {
+        project?: string | null;
+        drama?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AssetBatchMutationRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["AssetBatchMutationResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   /** Export Asset Prompts */
   export_asset_prompts_api_assets_prompts_export_get: {
     parameters: {
       query?: {
-        ep?: number;
+        chapter?: number;
         stage?: string;
         project?: string | null;
         drama?: string | null;
@@ -2114,7 +3789,130 @@ export interface operations {
       };
     };
   };
-  /** Update Asset Prompt */
+  /** Resolve Proposals */
+  resolve_proposals_api_assets_proposals_resolve_post: {
+    parameters: {
+      query?: {
+        project?: string | null;
+        drama?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ResolveProposalsRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["AssetBatchMutationResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /** Repair Asset Media */
+  repair_asset_media_api_assets_repair_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AssetRepairRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /** Review Asset Media */
+  review_asset_media_api_assets_review_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ReviewAssetMediaRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["AssetMediaItemResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /** Set Asset Hero */
+  set_asset_hero_api_assets_set_hero_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SetAssetHeroRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["AssetMediaItemResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /** Split Asset Media */
+  split_asset_media_api_assets_split_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SplitAssetRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Update Asset Prompt
+   * @description 把生成正文 upsert 到 `## 角色：X` 里的提示词小节（不再追加 `### CHR-`）。
+   */
   update_asset_prompt_api_assets_update_prompt_post: {
     requestBody: {
       content: {
@@ -2140,7 +3938,7 @@ export interface operations {
   };
   /**
    * Upload Asset Image
-   * @description 【生图轨道 B】支持用户直接拖拽/上传本地参考图，无需走 API 计费。
+   * @description 【生图轨道 B】用户直接上传参考图，统一经 `asset_media.ingest` 内容寻址入库。
    */
   upload_asset_image_api_assets_upload_post: {
     requestBody: {
@@ -2152,9 +3950,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["AssetMediaItemResponse"];
         };
       };
       /** @description Validation Error */
@@ -2167,7 +3963,7 @@ export interface operations {
   };
   /**
    * Upload Asset Image
-   * @description 【生图轨道 B】支持用户直接拖拽/上传本地参考图，无需走 API 计费。
+   * @description 【生图轨道 B】用户直接上传参考图，统一经 `asset_media.ingest` 内容寻址入库。
    */
   upload_asset_image_api_assets_upload_replace_post: {
     requestBody: {
@@ -2179,9 +3975,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["AssetMediaItemResponse"];
         };
       };
       /** @description Validation Error */
@@ -2266,7 +4060,224 @@ export interface operations {
       };
     };
   };
-  /** Test Comfy Status */
+  /** Get Chapter Plan */
+  get_chapter_plan_api_chapter_plan_get: {
+    parameters: {
+      query?: {
+        project?: string | null;
+        drama?: string | null;
+        summary?: boolean;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /** Export Chapter Plan Messages */
+  export_chapter_plan_messages_api_chapter_plan_export_messages_get: {
+    parameters: {
+      query?: {
+        project?: string | null;
+        chapter?: number;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Generate Chapter Plan Job
+   * @description 真实入队章节规划任务（旧实现返回的是永远查不到的 ``plan-job-<ts>`` 假 id）。
+   */
+  generate_chapter_plan_job_api_chapter_plan_jobs_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PlanJobRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /** Cancel Chapter Plan Job */
+  cancel_chapter_plan_job_api_chapter_plan_jobs__job_id__cancel_post: {
+    parameters: {
+      path: {
+        job_id: string;
+      };
+    };
+    requestBody?: {
+      content: {
+        "application/json": {
+          [key: string]: unknown;
+        } | null;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Stream Chapter Plan Events
+   * @description 旧路径兼容：语义与 ``/api/tasks/{id}/events`` 完全一致（同一账本、同一游标）。
+   */
+  stream_chapter_plan_events_api_chapter_plan_jobs__job_id__events_get: {
+    parameters: {
+      query?: {
+        project?: string | null;
+        after?: number;
+      };
+      path: {
+        job_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Stream Chapter Plan Events
+   * @deprecated
+   * @description 旧路径兼容：语义与 ``/api/tasks/{id}/events`` 完全一致（同一账本、同一游标）。
+   */
+  stream_chapter_plan_events_api_chapter_plan_jobs__job_id__events_post: {
+    parameters: {
+      query?: {
+        project?: string | null;
+        after?: number;
+      };
+      path: {
+        job_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /** Save Chapter Plan */
+  save_chapter_plan_api_chapter_plan_save_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SavePlanRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /** Get Chapter Plan Source */
+  get_chapter_plan_source_api_chapter_plan_source_get: {
+    parameters: {
+      query?: {
+        chapter?: number;
+        project?: string | null;
+        drama?: string | null;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Test Comfy Status
+   * @description Probe the configured ComfyUI instead of returning a hard-coded offline flag.
+   */
   test_comfy_status_api_comfy_status_get: {
     requestBody?: {
       content: {
@@ -2290,7 +4301,10 @@ export interface operations {
       };
     };
   };
-  /** Test Comfy Status */
+  /**
+   * Test Comfy Status
+   * @description Probe the configured ComfyUI instead of returning a hard-coded offline flag.
+   */
   test_comfy_status_api_comfy_test_post: {
     requestBody?: {
       content: {
@@ -2370,6 +4384,36 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["TestLLMRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Delivery Preflight
+   * @description Web 交付页的唯一交付报告：`delivery_report.build()`。
+   *
+   * 返回结构就是交付页「预检」卡展示的同一份 report；`write=true` 时也走
+   * 同一个 `delivery_report.write()`，落 `.studio/gate_report.json`。
+   */
+  delivery_preflight_api_delivery_preflight_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DeliveryPreflightRequest"];
       };
     };
     responses: {
@@ -2557,49 +4601,23 @@ export interface operations {
     };
   };
   /**
-   * Initialize Drama Stream
-   * @description 核心：流式生成短剧剧本 (SSE 协议对齐前端 contract)。
+   * Submit Drama Initialize Jobs
+   * @description 投递「第 ep 章剧本生成」任务：立即返回 job_id + SSE 端点。
+   *
+   * 同一剧目同一章并发提交只会有一次真实付费调用（active_dedupe_key 去重），
+   * 页面刷新 / 换标签页只会重新订阅同一条任务。
    */
-  initialize_drama_stream_api_drama_initialize_stream_post: {
+  submit_drama_initialize_jobs_api_drama_initialize_jobs_post: {
     requestBody: {
       content: {
-        "application/json": {
-          [key: string]: unknown;
-        };
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: never;
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /**
-   * Generate Storyboard Stream
-   * @description 流式生成分镜并编译提示词 (SSE)。真实调用大模型并实时组装提示词与分段。
-   */
-  generate_storyboard_stream_api_drama_storyboard_post: {
-    requestBody: {
-      content: {
-        "application/json": {
-          [key: string]: unknown;
-        };
+        "application/json": components["schemas"]["InitializeDramaRequest"];
       };
     };
     responses: {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["JobSubmitResponse"];
         };
       };
       /** @description Validation Error */
@@ -2611,10 +4629,10 @@ export interface operations {
     };
   };
   /**
-   * Generate Storyboard Stream
-   * @description 流式生成分镜并编译提示词 (SSE)。真实调用大模型并实时组装提示词与分段。
+   * Submit Storyboard Jobs
+   * @description 投递整章分镜任务；API 侧先跑剧本就绪门，避免把注定失败的任务塞进队列。
    */
-  generate_storyboard_stream_api_drama_storyboard_stream_post: {
+  submit_storyboard_jobs_api_drama_storyboard_jobs_post: {
     requestBody: {
       content: {
         "application/json": {
@@ -2625,7 +4643,9 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       200: {
-        content: never;
+        content: {
+          "application/json": components["schemas"]["JobSubmitResponse"];
+        };
       };
       /** @description Validation Error */
       422: {
@@ -2734,218 +4754,6 @@ export interface operations {
       };
     };
   };
-  /** Get Episode Plan */
-  get_episode_plan_api_episode_plan_get: {
-    parameters: {
-      query?: {
-        project?: string | null;
-        drama?: string | null;
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /** Export Episode Plan Messages */
-  export_episode_plan_messages_api_episode_plan_export_messages_get: {
-    parameters: {
-      query?: {
-        project?: string | null;
-        batch?: number | null;
-        target_seconds?: number | null;
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /** Generate Episode Plan Job */
-  generate_episode_plan_job_api_episode_plan_jobs_post: {
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["PlanJobRequest"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /** Cancel Episode Plan Job */
-  cancel_episode_plan_job_api_episode_plan_jobs__job_id__cancel_post: {
-    parameters: {
-      path: {
-        job_id: string;
-      };
-    };
-    requestBody?: {
-      content: {
-        "application/json": {
-          [key: string]: unknown;
-        } | null;
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /** Stream Episode Plan Events */
-  stream_episode_plan_events_api_episode_plan_jobs__job_id__events_get: {
-    parameters: {
-      query?: {
-        project?: string | null;
-        after?: number;
-      };
-      path: {
-        job_id: string;
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /** Stream Episode Plan Events */
-  stream_episode_plan_events_api_episode_plan_jobs__job_id__events_post: {
-    parameters: {
-      query?: {
-        project?: string | null;
-        after?: number;
-      };
-      path: {
-        job_id: string;
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /** Save Episode Plan */
-  save_episode_plan_api_episode_plan_save_post: {
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["SavePlanRequest"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /** Get Episode Plan Source */
-  get_episode_plan_source_api_episode_plan_source_get: {
-    parameters: {
-      query?: {
-        ep?: number;
-        project?: string | null;
-        drama?: string | null;
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
   /**
    * Export Jianying Draft
    * @description Build a Jianying draft inside the project deliver/ directory.
@@ -2976,7 +4784,65 @@ export interface operations {
       };
     };
   };
-  /** Cancel Llm Request */
+  /**
+   * Download Jianying Draft
+   * @description Generate the draft and stream one zip so the browser saves it directly.
+   */
+  download_jianying_draft_api_export_jianying_download_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ExportJianyingRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Export Script Format
+   * @description 工作稿 → 行业标准剧本格式（C-BIBLE-FE@1 导出端点）。
+   *
+   * 内部走 export_script.convert 纯格式转换：chapter 给定转换单章
+   * （scripts/ch-NNN.md），缺省按既有 CLI 口径 glob 全章；结果以
+   * text/plain; charset=utf-8 流式返回，浏览器直接下载。
+   */
+  export_script_format_api_export_script_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ExportScriptRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Cancel Llm Request
+   * @description 真实取消：按 job_id 或 client_request_id 定位账本任务。
+   *
+   * - queued → 立即终态 cancelled（永远不会被 worker 取走）
+   * - running → 写 cancel_requested，worker 0.5s 内打断协程并落终态
+   * - 找不到 → 记为 pending_cancel，随后到达的同 request_id 任务出生即取消
+   *   （停止键与提交请求竞态时不再谎报成功）
+   */
   cancel_llm_request_api_llm_cancel_post: {
     requestBody: {
       content: {
@@ -3000,7 +4866,36 @@ export interface operations {
       };
     };
   };
-  /** Parse Chapters */
+  /**
+   * Get Chapter Index
+   * @description 章节列表读路径：物化目录 + ETag/304，不再每次全量解析原著。
+   */
+  get_chapter_index_api_novel_chapters_get: {
+    parameters: {
+      query?: {
+        project?: string | null;
+        drama?: string | null;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ChapterIndexResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Parse Chapters
+   * @description 显式重建章节目录（导入/换书时调用），不是读路径。
+   */
   parse_chapters_api_novel_parse_chapters_post: {
     requestBody: {
       content: {
@@ -3026,8 +4921,11 @@ export interface operations {
       };
     };
   };
-  /** Generate Episode Plan Job */
-  generate_episode_plan_job_api_novel_plan_post: {
+  /**
+   * Generate Chapter Plan Job
+   * @description 真实入队章节规划任务（旧实现返回的是永远查不到的 ``plan-job-<ts>`` 假 id）。
+   */
+  generate_chapter_plan_job_api_novel_plan_post: {
     requestBody: {
       content: {
         "application/json": components["schemas"]["PlanJobRequest"];
@@ -3150,28 +5048,6 @@ export interface operations {
       };
     };
   };
-  /** Get Pipeline Runs */
-  get_pipeline_runs_api_pipeline_runs_get: {
-    parameters: {
-      query?: {
-        limit?: number;
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": components["schemas"]["PipelineRunsResponse"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
   /** Get Project Format */
   get_project_format_api_project_format_get: {
     parameters: {
@@ -3227,6 +5103,7 @@ export interface operations {
       query?: {
         drama?: string | null;
         project?: string | null;
+        include_contents?: boolean;
       };
     };
     responses: {
@@ -3244,7 +5121,12 @@ export interface operations {
       };
     };
   };
-  /** Get Video Model */
+  /**
+   * Get Video Model
+   * @description 项目当前视频模型：只认 ``drama_meta.video_model``，三档不折叠。
+   *
+   * 旧项目首次读取时把 ``studio_config`` 的旧值迁移一次；没有旧值则返回默认 2.0。
+   */
   get_video_model_api_project_video_model_get: {
     parameters: {
       query?: {
@@ -3269,7 +5151,10 @@ export interface operations {
       };
     };
   };
-  /** Set Video Model */
+  /**
+   * Set Video Model
+   * @description 写入 ``drama_meta.video_model``；三档原样保存，不再折叠成 2.0。
+   */
   set_video_model_api_project_video_model_post: {
     requestBody: {
       content: {
@@ -3491,6 +5376,31 @@ export interface operations {
       };
     };
   };
+  /** Get Script Chapters */
+  get_script_chapters_api_script_chapters_get: {
+    parameters: {
+      query?: {
+        project?: string | null;
+        drama?: string | null;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   /** Export Script Draft Messages */
   export_script_draft_messages_api_script_draft_export_messages_get: {
     parameters: {
@@ -3517,6 +5427,28 @@ export interface operations {
       };
     };
   };
+  /** Gate Script Draft */
+  gate_script_draft_api_script_draft_gate_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ScriptGateRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ScriptGateResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   /** Save Script Draft */
   save_script_draft_api_script_draft_import_post: {
     requestBody: {
@@ -3528,9 +5460,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["ScriptSaveResponse"];
         };
       };
       /** @description Validation Error */
@@ -3552,9 +5482,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["ScriptSaveResponse"];
         };
       };
       /** @description Validation Error */
@@ -3565,10 +5493,11 @@ export interface operations {
       };
     };
   };
-  /** Get Script Episodes */
-  get_script_episodes_api_script_episodes_get: {
+  /** Get Script Draft Status */
+  get_script_draft_status_api_script_draft_status_get: {
     parameters: {
       query?: {
+        ep?: number;
         project?: string | null;
         drama?: string | null;
       };
@@ -3577,9 +5506,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["ScriptStatusResponse"];
         };
       };
       /** @description Validation Error */
@@ -3597,56 +5524,6 @@ export interface operations {
         ep?: number;
         project?: string | null;
         drama?: string | null;
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /** Get Script Pipeline */
-  get_script_pipeline_api_script_pipeline_get: {
-    parameters: {
-      query?: {
-        ep?: number;
-        project?: string | null;
-        drama?: string | null;
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /** Post Script Pipeline */
-  post_script_pipeline_api_script_pipeline_post: {
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["ScriptPipelineRequest"];
       };
     };
     responses: {
@@ -3693,10 +5570,10 @@ export interface operations {
     };
   };
   /**
-   * Refine Script Stream
-   * @description 流式精修剧本。
+   * Submit Script Refine Jobs
+   * @description 投递「按修改意见精修」任务（付费模型调用，max_attempts=1）。
    */
-  refine_script_stream_api_script_refine_stream_post: {
+  submit_script_refine_jobs_api_script_refine_jobs_post: {
     requestBody: {
       content: {
         "application/json": {
@@ -3707,7 +5584,72 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       200: {
-        content: never;
+        content: {
+          "application/json": components["schemas"]["JobSubmitResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Repeat Check Script
+   * @description 动作拍重复与语料单一检测（C-BIBLE-INJECT@1；无状态、非流式）。
+   *
+   * analysis 字段契约（action_repeat._scene_entries 的消费面，固化）：
+   * {"scenes": [{"beats": [{"type": "action", "text": "动作文本"}]}]}。
+   * 只统计 type=="action" 的节拍，text 为动作描述原文；scenes/beats 缺失
+   * 或结构非法时 action_repeat_report 返回空报告（window_repeats/
+   * verb_share/flat_runs/budget 四键），不抛错。
+   */
+  repeat_check_script_api_script_repeat_check_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RepeatCheckRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Get Script Source Map
+   * @description 剧本场景 ↔ 原文段落映射：只读、确定性、零模型调用。
+   *
+   * 锚点 = 保真清单里逐字核验过的 source_quote + 台词行逐字回原文命中；
+   * 转述/改写的场景如实 mapped=false（判据在 studio_core.script_source_map）。
+   */
+  get_script_source_map_api_script_source_map_get: {
+    parameters: {
+      query?: {
+        ep?: number;
+        project?: string | null;
+        drama?: string | null;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ScriptSourceMapResponse"];
+        };
       };
       /** @description Validation Error */
       422: {
@@ -3751,7 +5693,7 @@ export interface operations {
   export_storyboard_messages_api_storyboard_export_messages_get: {
     parameters: {
       query?: {
-        ep?: number;
+        chapter?: number;
         project?: string | null;
         drama?: string | null;
       };
@@ -3780,7 +5722,7 @@ export interface operations {
   export_segment_assets_zip_api_storyboard_export_segment_assets_get: {
     parameters: {
       query?: {
-        ep?: number;
+        chapter?: number;
         segment_id?: number;
         project?: string | null;
         drama?: string | null;
@@ -3803,7 +5745,7 @@ export interface operations {
   get_h3_segments_api_storyboard_h3_segments_get: {
     parameters: {
       query?: {
-        ep?: number;
+        chapter?: number;
         project?: string | null;
         drama?: string | null;
       };
@@ -3883,7 +5825,7 @@ export interface operations {
   get_prompts_status_api_storyboard_prompts_status_get: {
     parameters: {
       query?: {
-        ep?: number | null;
+        chapter?: number | null;
         project?: string | null;
         drama?: string | null;
       };
@@ -3934,7 +5876,15 @@ export interface operations {
   };
   /**
    * Regenerate Segment
-   * @description 单段重新规划分镜（中文分镜卡），真实请求大模型生成并重编译该段双语提示词。
+   * @deprecated
+   * @description 【deprecated 旧同步路由】单段重新规划分镜（中文分镜卡）。
+   *
+   * C-SEG-MIGRATE@1：生成经 PydanticAI 通用通道（build_text_agent + run_agent_text），
+   * 单段卡校验进 output_validator（校验失败自动回喂重试），校验通过后一次落盘编译。
+   *
+   * 前端已改走 durable 任务总线（POST /api/storyboard/regenerate-segment/jobs +
+   * GET /api/tasks/{id}/events），可断线续传、可取消；本路由保留兼容旧调用方，
+   * 无测试依赖其同步返回。请求内执行缺少台账与取消语义，新功能不要接入这里。
    */
   regenerate_segment_api_storyboard_regenerate_segment_post: {
     requestBody: {
@@ -3960,10 +5910,10 @@ export interface operations {
     };
   };
   /**
-   * Regenerate Segment Stream
-   * @description 单段重新规划分镜（中文分镜卡流式输出 + [EN] 槽位静默收集），完成后重编译该段。
+   * Submit Regenerate Segment Jobs
+   * @description 投递单段重出任务（付费模型调用，max_attempts=1）。
    */
-  storyboard_regenerate_segment_stream: {
+  submit_regenerate_segment_jobs_api_storyboard_regenerate_segment_jobs_post: {
     requestBody: {
       content: {
         "application/json": components["schemas"]["RegenerateSegmentRequest"];
@@ -3972,30 +5922,9 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       200: {
-        content: never;
-      };
-      /** @description Validation Error */
-      422: {
         content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
+          "application/json": components["schemas"]["JobSubmitResponse"];
         };
-      };
-    };
-  };
-  /**
-   * Regenerate Segment Stream
-   * @description 单段重新规划分镜（中文分镜卡流式输出 + [EN] 槽位静默收集），完成后重编译该段。
-   */
-  regenerate_segment_stream_api_storyboard_regenerate_segment_stream_post: {
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["RegenerateSegmentRequest"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: never;
       };
       /** @description Validation Error */
       422: {
@@ -4009,7 +5938,7 @@ export interface operations {
   get_segment_assets_api_storyboard_segment_assets_get: {
     parameters: {
       query?: {
-        ep?: number;
+        chapter?: number;
         segment_id?: number;
         project?: string | null;
         drama?: string | null;
@@ -4097,13 +6026,12 @@ export interface operations {
    * Get Storyboard View
    * @description 分镜 tab 的统一只读视图（对齐前端 StoryboardView 契约，字段按真源实态填诚实值）。
    *
-   * artifacts.model 指向新真源 storyboard/ep-NNN.json（旧 model/ep-NNN.json 判断位已退役）；
-   * can_complete / can_rebuild_model 恒 False——新链路无 TODO 槽补全、无旧引擎重建。
+   * artifacts.storyboard 指向新真源 storyboard/ch-NNN.json（旧 model/ep-NNN.json 判断位已退役）。
    */
   get_storyboard_view_api_storyboard_view_get: {
     parameters: {
       query?: {
-        ep?: number;
+        chapter?: number;
         project?: string | null;
         drama?: string | null;
       };
@@ -4336,6 +6264,23 @@ export interface operations {
     };
   };
   /**
+   * Restart System
+   * @description 请求 API 进程退出并由启动器重启。
+   *
+   * 本地 `start_web.ps1` 捕获 75 退出码后重新拉起；Docker Compose 用
+   * `restart: unless-stopped` 重启容器。worker 是独立进程，不会因本端点中断。
+   */
+  restart_system_api_system_restart_post: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["RestartResponse"];
+        };
+      };
+    };
+  };
+  /**
    * Query Tasks
    * @description 查询任务列表。
    */
@@ -4344,7 +6289,7 @@ export interface operations {
       query?: {
         /** @description 剧目名称或路径 */
         project?: string | null;
-        /** @description 集数 */
+        /** @description 章号 */
         ep?: number | null;
         /** @description 任务类型 */
         type?: string | null;
@@ -4408,6 +6353,37 @@ export interface operations {
     };
   };
   /**
+   * Stream Global Task Events
+   * @description 全局任务生命周期流：snapshot + status-level ``task_update`` frames.
+   *
+   * Deliberately excludes ``thinking`` / ``text`` prose; the batch/task lists only
+   * need state changes.  The cursor is the global ``job_events.id``, so a
+   * reconnect with ``Last-Event-ID`` replays exactly what was missed.
+   *
+   * NOTE: declared before ``/{job_id}`` so ``/api/tasks/events`` is not swallowed
+   * by the detail route.
+   */
+  stream_global_task_events_api_tasks_events_get: {
+    parameters: {
+      query?: {
+        project?: string | null;
+        after?: number;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
    * Get Tasks List Legacy
    * @description 适配前端 StudioTaskListResponse 结构的台账查询。
    */
@@ -4423,6 +6399,31 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["StudioTaskListResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Get Llm Trace Detail
+   * @description 获取单条模型调用留痕全文。
+   */
+  get_llm_trace_detail_api_tasks_llm_traces__trace_id__get: {
+    parameters: {
+      path: {
+        trace_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["LlmTraceDetailResponse"];
         };
       };
       /** @description Validation Error */
@@ -4460,7 +6461,7 @@ export interface operations {
   };
   /**
    * Cancel Task Endpoint
-   * @description 请求取消指定任务。
+   * @description 请求取消指定任务（queued 立即终态，running 交给 Worker 协程打断）。
    */
   cancel_task_endpoint_api_tasks__job_id__cancel_post: {
     parameters: {
@@ -4485,9 +6486,38 @@ export interface operations {
   };
   /**
    * Stream Task Events
-   * @description 通过 SSE 实时订阅任务事件流。
+   * @description Resumable per-job SSE stream (WHATWG ``id:`` + ``Last-Event-ID``).
+   *
+   * Closing this connection only ends the subscription; the Worker keeps running
+   * the paid job.
    */
   stream_task_events_api_tasks__job_id__events_get: {
+    parameters: {
+      query?: {
+        after?: number;
+      };
+      path: {
+        job_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Get Task Llm Traces
+   * @description 列出指定任务的模型调用留痕摘要（llm_trace 内 started_at 降序）。
+   */
+  get_task_llm_traces_api_tasks__job_id__llm_traces_get: {
     parameters: {
       path: {
         job_id: string;
@@ -4497,9 +6527,7 @@ export interface operations {
       /** @description Successful Response */
       200: {
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["LlmTraceListResponse"];
         };
       };
       /** @description Validation Error */
@@ -4537,8 +6565,8 @@ export interface operations {
       };
     };
   };
-  /** Serve Ref Asset */
-  serve_ref_asset_assets_ref__filename__get: {
+  /** Serve Object Asset */
+  serve_object_asset_assets_objects__filename__get: {
     parameters: {
       path: {
         filename: string;

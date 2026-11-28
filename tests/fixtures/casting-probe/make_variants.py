@@ -4,7 +4,7 @@
     python tests/fixtures/casting-probe/make_variants.py
 
 为什么放在 tests/ 而不是 scripts/：这是建标用的夹具生成器，不进流水线，
-也不需要 `--self-test`（`scripts/` 那份口径由 release.py 的 glob 决定）。
+也不需要 `--self-test`（`scripts/` 那份口径由 pytest 的 glob 决定）。
 
 四个变体各自只动一处，跑完对着 `references/casting-evidence.md` 打分：
 

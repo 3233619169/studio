@@ -35,11 +35,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const [theme, setThemeState] = React.useState<Theme>(() => {
-    if (typeof window === "undefined") return "system"
+    if (typeof window === "undefined") return "dark"
     const saved = window.localStorage.getItem(STORAGE_KEY) as Theme | null
     return saved === "light" || saved === "dark" || saved === "system"
       ? saved
-      : "system"
+      : "dark"
   })
 
   const [resolved, setResolved] = React.useState<"light" | "dark">(() =>

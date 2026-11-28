@@ -409,7 +409,7 @@ describe("defaultFetchChapterCount：请求形状与文本口径", () => {
     vi.unstubAllGlobals()
   })
 
-  it("POST parse-chapters，project 透传且 text 留空（读已落盘原著）", async () => {
+  it("GET 物化目录接口，project 走 query，绝不触发 parse-chapters 写路径", async () => {
     const fetchMock = vi.fn<(input: string, init: RequestInit) => Promise<Response>>()
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ chapters_count: 42 }), { status: 200 }),
@@ -420,13 +420,11 @@ describe("defaultFetchChapterCount：请求形状与文本口径", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0]
-    expect(url).toBe(CHAPTER_ENDPOINT)
-    expect(init.method).toBe("POST")
-    expect(init.headers).toEqual({
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    })
-    expect(JSON.parse(String(init.body))).toEqual({ project: "D:/Novel/A.txt", text: "" })
+    expect(url).toBe(`${CHAPTER_ENDPOINT}?project=${encodeURIComponent("D:/Novel/A.txt")}`)
+    expect(url).not.toContain("parse-chapters")
+    expect(init.method).toBe("GET")
+    expect(init.headers).toEqual({ Accept: "application/json" })
+    expect(init.body).toBeUndefined()
   })
 
   it("非 2xx 时直接返回 null，不解析 body", async () => {

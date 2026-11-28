@@ -1,7 +1,7 @@
 import * as React from "react"
 import { ClipboardCopy, ClipboardPaste, Loader2 } from "lucide-react"
 
-import { api } from "@/api/client"
+import { api, normalizeRepeatReport, type ScriptRepeatReport } from "@/api/actions"
 import type {
   ExternalAssetExport,
   ExternalImportResult,
@@ -9,7 +9,7 @@ import type {
   ExternalPromptMessage,
   ExternalScriptExport,
   ExternalStoryboardExport,
-} from "@/api/client"
+} from "@/api/streaming"
 import { ApiError } from "@/api/http"
 import { Button } from "@/components/ui/button"
 import {
@@ -24,27 +24,27 @@ import { FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 
-export type ExternalResultKind = "asset" | "episode-plan" | "script-draft" | "storyboard"
+export type ExternalResultKind = "asset" | "chapter-plan" | "script-draft" | "storyboard"
 
 const KIND_TEXT: Record<ExternalResultKind, { title: string; exportHint: string; importHint: string }> = {
   asset: {
     title: "外部资产结果",
-    exportHint: "先选「清单」或「提示词」，再复制给外部模型。清单阶段会带上本集剧本，提示词阶段只带清单内容。",
+    exportHint: "先选「清单」或「提示词」，再复制给外部模型。清单阶段会带上本章剧本，提示词阶段只带清单内容。",
     importHint: "把外部模型返回的 JSONL 原样贴回来，一行一条；坏行会单独报出来，不影响其它条。",
   },
-  "episode-plan": {
-    title: "外部分集计划",
-    exportHint: "按批次复制给外部模型。第 1 批直接可用；第 2 批起请先填前面批次已产出的集数。",
-    importHint: "把外部模型返回的 JSON 贴回来（只需 schema_version 与 episodes）。逐集校验，缺来源区间会报错。",
+  "chapter-plan": {
+    title: "外部章节计划",
+    exportHint: "按批次复制给外部模型。第 1 批直接可用；第 2 批起请先填前面批次已产出的章数。",
+    importHint: "把外部模型返回的 JSON 贴回来（只需 schema_version 与 chapters）。逐章校验，字段缺失会报错。",
   },
   "script-draft": {
     title: "外部剧本结果",
-    exportHint: "复制的是本集剧本的完整 system + user，与引擎生成用的是同一份。粘贴出去的原文会一并带走，请注意场合。",
-    importHint: "把外部模型返回的剧本 JSON 原样贴回来。引文必须逐字来自本集原文，缺字段或错字都会逐条报出，不会自动补。",
+    exportHint: "复制的是本章剧本的完整 system + user，与引擎生成用的是同一份。粘贴出去的原文会一并带走，请注意场合。",
+    importHint: "把外部模型返回的剧本 JSON 原样贴回来。引文必须逐字来自本章原文，缺字段或错字都会逐条报出，不会自动补。",
   },
   storyboard: {
     title: "外部分镜结果",
-    exportHint: "复制的是本集分镜的完整 system + user，与引擎生成同一份，末尾额外说明镜头卡三键。剧本原文会一并带走，请注意场合。",
+    exportHint: "复制的是本章分镜的完整 system + user，与引擎生成同一份，末尾额外说明镜头卡三键。剧本原文会一并带走，请注意场合。",
     importHint: "把外部模型返回的分镜 JSON 原样贴回来。镜号、时长、台词逐字、cast/is_combat/combat 三键都会逐条校验，不会自动补。",
   },
 }
@@ -54,8 +54,34 @@ function messagesText(messages?: ExternalPromptMessage[]): string {
 }
 
 /**
+ * 从刚保存的剧本 JSON 里取动作拍判据的输入（repeat-check 的 analysis）：
+ * 顶层含 scenes 就用顶层；有 analysis 子对象且含 scenes 就用子对象。
+ * 解析不出（粘贴的不是 JSON）返回 null，调用方跳过这次检查——保存链路绝不因此报错。
+ */
+function scriptAnalysisOfRaw(raw: string): Record<string, unknown> | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null
+  const record = parsed as Record<string, unknown>
+  const candidate = record.analysis
+  if (
+    typeof candidate === "object" &&
+    candidate !== null &&
+    !Array.isArray(candidate) &&
+    Array.isArray((candidate as Record<string, unknown>).scenes)
+  ) {
+    return candidate as Record<string, unknown>
+  }
+  return Array.isArray(record.scenes) ? record : null
+}
+
+/**
  * 从失败响应里取出「逐条问题」：issues 数组、单条定位（position）、
- * 以及分集校验的 validation.errors。三类都可能同时出现，按序合并。
+ * 以及计划校验的 validation.errors。三类都可能同时出现，按序合并。
  */
 export function issuesOf(error: unknown): string[] {
   if (!(error instanceof ApiError) || !error.body || typeof error.body !== "object") return []
@@ -104,7 +130,7 @@ export interface ExternalResultDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   dramaPath: string
-  /** 资产 / 剧本阶段按集导入导出；分集阶段不用 */
+  /** 资产 / 剧本阶段按章导入导出；计划阶段不用 */
   ep?: number
   /**
    * 打开时滚到哪一段：上段复制提示词 / 下段粘贴结果。
@@ -142,9 +168,11 @@ export function ExternalResultDialog({
   const [scriptExport, setScriptExport] = React.useState<ExternalScriptExport | null>(null)
   const [storyboardExport, setStoryboardExport] = React.useState<ExternalStoryboardExport | null>(null)
   const [repairPrompt, setRepairPrompt] = React.useState("")
-  const [planBatch, setPlanBatch] = React.useState(1)
+
   const [scriptEp, setScriptEp] = React.useState(ep ?? 1)
   const [result, setResult] = React.useState<ExternalImportResult | null>(null)
+  /** 剧本保存后的动作拍检查结果：非阻断提示条展示；失败静默（绝不干扰保存） */
+  const [repeatReport, setRepeatReport] = React.useState<ScriptRepeatReport | null>(null)
 
   React.useEffect(() => {
     if (!open) return
@@ -160,8 +188,9 @@ export function ExternalResultDialog({
     setScriptExport(null)
     setStoryboardExport(null)
     setRepairPrompt("")
-    setPlanBatch(1)
+
     setScriptEp(ep ?? 1)
+    setRepeatReport(null)
   }, [open, ep])
 
   // initialMode 只决定初始滚动位置：从「粘贴结果」入口点开时直接落到下段。
@@ -175,20 +204,20 @@ export function ExternalResultDialog({
     setLoading(true)
     setError("")
     try {
-      if (kind === "episode-plan") {
-        setPlanExport(await api.exportEpisodePlanMessages({
+      if (kind === "chapter-plan") {
+        setPlanExport(await api.exportChapterPlanMessages({
           dramaPath,
-          batch: planBatch,
+
         }))
       } else if (kind === "script-draft") {
         setScriptExport(await api.exportScriptDraftMessages({
           dramaPath,
-          ep: scriptEp,
+          chapter: scriptEp,
         }))
       } else if (kind === "storyboard") {
         setStoryboardExport(await api.exportStoryboardMessages({
           dramaPath,
-          ep: scriptEp,
+          chapter: scriptEp,
         }))
       } else {
         setAssetExport(await api.exportAssetPrompt(dramaPath, ep ?? 1, assetStage))
@@ -198,7 +227,7 @@ export function ExternalResultDialog({
     } finally {
       setLoading(false)
     }
-  }, [open, kind, dramaPath, ep, assetStage, planBatch, scriptEp])
+  }, [open, kind, dramaPath, ep, assetStage, scriptEp])
 
   React.useEffect(() => {
     void loadExport()
@@ -226,15 +255,15 @@ export function ExternalResultDialog({
     setResult(null)
     setRepairPrompt("")
     try {
-      const response = kind === "episode-plan"
-        ? await api.importEpisodePlan(dramaPath, raw)
+      const response = kind === "chapter-plan"
+        ? await api.importChapterPlan(dramaPath, raw)
         : kind === "script-draft"
-          ? await api.importScriptDraft({ project: dramaPath, ep: scriptEp, raw })
+          ? await api.importScriptDraft({ project: dramaPath, chapter: scriptEp, raw })
           : kind === "storyboard"
-            ? await api.importStoryboardResult({ project: dramaPath, ep: scriptEp, raw })
+            ? await api.importStoryboardResult({ project: dramaPath, chapter: scriptEp, raw })
             : await api.importAssetResult({
                 project: dramaPath,
-                ep: ep ?? 1,
+                chapter: ep ?? 1,
                 stage: assetStage,
                 raw,
               })
@@ -242,6 +271,20 @@ export function ExternalResultDialog({
       setIssues(response.issues || [])
       setNotes(response.notes || [])
       onImported?.(response)
+      // 剧本保存成功的顺路批（C-BIBLE-INJECT@1）：把刚保存的剧本 JSON 喂给动作拍
+      // 重复判据。解析不出或请求失败都静默——检查是增强，绝不干扰已经成功的保存。
+      if (kind === "script-draft") {
+        setRepeatReport(null)
+        const analysis = scriptAnalysisOfRaw(raw)
+        if (analysis) {
+          void api.checkScriptRepeat(dramaPath, analysis)
+            .then((check) => {
+              const report = check.ok ? normalizeRepeatReport(check.report) : null
+              if (report) setRepeatReport(report)
+            })
+            .catch(() => undefined)
+        }
+      }
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : "导入失败")
       setIssues(issuesOf(exc))
@@ -252,7 +295,7 @@ export function ExternalResultDialog({
     }
   }
 
-  const exportEmpty = kind === "episode-plan"
+  const exportEmpty = kind === "chapter-plan"
     ? !planExport?.batches?.length
     : kind === "script-draft"
       ? !scriptExport?.messages?.length
@@ -321,29 +364,13 @@ export function ExternalResultDialog({
             <div className="text-ui-label text-muted-foreground">{text.exportHint}</div>
 
             <div className="space-y-3">
-            {kind === "episode-plan" && planExport ? (
+            {kind === "chapter-plan" && planExport ? (
               <div className="flex flex-wrap items-end gap-3">
-                <div className="text-ui-label">
-                  <div className="mb-1 text-muted-foreground">
-                    {`共 ${planExport.batch_total} 批`}
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {Array.from({ length: planExport.batch_total }, (_, index) => index + 1).map((index) => (
-                      <Button
-                        key={index}
-                        size="xs"
-                        variant={index === planBatch ? "default" : "outline"}
-                        onClick={() => setPlanBatch(index)}
-                      >
-                        {`第 ${index} 批`}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
+
                 <div className="text-ui-label text-muted-foreground">
-                  {planExport.batches[0]?.prior_episodes
-                    ? `前 ${planExport.batches[0].prior_episodes} 集已按已保存计划计入（上一集出口：${planExport.batches[0].prior_exit || "未填"}）`
-                    : "从第 1 集起（无前面批次）"}
+                  {planExport.batches[0]?.prior_chapters
+                    ? `前 ${planExport.batches[0].prior_chapters} 章已按已保存计划计入（上一章出口：${planExport.batches[0].prior_exit || "未填"}）`
+                    : "从第 1 章起（无前面批次）"}
                 </div>
               </div>
             ) : null}
@@ -351,7 +378,7 @@ export function ExternalResultDialog({
             {kind === "script-draft" || kind === "storyboard" ? (
               <div className="text-ui-label">
                 <FieldLabel htmlFor="external-export-ep" className="mb-1 text-ui-label leading-normal text-muted-foreground">
-                  集号
+                  章号
                 </FieldLabel>
                 <Input
                   id="external-export-ep"
@@ -416,10 +443,10 @@ export function ExternalResultDialog({
               </div>
             ) : null}
 
-            {kind === "episode-plan" && planExport?.batches?.length ? (
+            {kind === "chapter-plan" && planExport?.batches?.length ? (
               <div className="space-y-2">
                 <div className="text-ui-label text-muted-foreground">
-                  {`第 ${planBatch}/${planExport.batch_total} 批 · 本批预计从 EP-${String(planExport.batches[0].first_ep).padStart(3, "0")} 起 · 合计 ${planExport.batches[0].chars.total} 字`}
+                  {`本章提示词消息 · 预计从 CH-${String(planExport.batches[0].first_chapter).padStart(3, "0")} 起 · 合计 ${planExport.batches[0].chars.total} 字`}
                 </div>
                 <div className="max-h-[42dvh] overflow-y-auto rounded-md border border-border bg-muted/30 p-3">
                   {planExport.batches[0].messages.map((message, index) => (
@@ -440,10 +467,10 @@ export function ExternalResultDialog({
             {kind === "script-draft" && scriptExport?.messages?.length ? (
               <div className="space-y-2">
                 <div className="text-ui-label text-muted-foreground">
-                  {`第 ${scriptExport.ep} 集 · system ${scriptExport.chars?.system ?? 0} 字 · user ${scriptExport.chars?.user ?? 0} 字 · 合计 ${scriptExport.chars?.total ?? 0} 字`}
+                  {`第 ${scriptExport.chapter} 章 · system ${scriptExport.chars?.system ?? 0} 字 · user ${scriptExport.chars?.user ?? 0} 字 · 合计 ${scriptExport.chars?.total ?? 0} 字`}
                 </div>
                 <div className="text-ui-label text-muted-foreground">
-                  {`含原著原文 ${scriptExport.source_included_chars ?? 0} 字（本集原文共 ${scriptExport.source_chars ?? 0} 字${scriptExport.source_truncated ? "，中段已压缩" : ""}）`}
+                  {`含原著原文 ${scriptExport.source_included_chars ?? 0} 字（本章原文共 ${scriptExport.source_chars ?? 0} 字${scriptExport.source_truncated ? "，中段已压缩" : ""}）`}
                 </div>
                 <div className="max-h-[42dvh] space-y-2 overflow-y-auto rounded-md border border-border bg-muted/30 p-3">
                   {scriptExport.messages.map((message, index) => (
@@ -464,10 +491,10 @@ export function ExternalResultDialog({
             {kind === "storyboard" && storyboardExport?.messages?.length ? (
               <div className="space-y-2">
                 <div className="text-ui-label text-muted-foreground">
-                  {`第 ${storyboardExport.ep} 集 · system ${storyboardExport.chars?.system ?? 0} 字 · user ${storyboardExport.chars?.user ?? 0} 字 · 合计 ${storyboardExport.chars?.total ?? 0} 字`}
+                  {`第 ${storyboardExport.chapter} 章 · system ${storyboardExport.chars?.system ?? 0} 字 · user ${storyboardExport.chars?.user ?? 0} 字 · 合计 ${storyboardExport.chars?.total ?? 0} 字`}
                 </div>
                 <div className="text-ui-label text-muted-foreground">
-                  {`剧本原文 ${storyboardExport.source_included_chars ?? 0} 字（本集剧本共 ${storyboardExport.source_chars ?? 0} 字${storyboardExport.source_truncated ? "，已截断到 16000 字" : ""}；占 user 提示词 ${Math.round((storyboardExport.source_ratio ?? 0) * 100)}%）`}
+                  {`剧本原文 ${storyboardExport.source_included_chars ?? 0} 字（本章剧本共 ${storyboardExport.source_chars ?? 0} 字${storyboardExport.source_truncated ? "，已截断到 16000 字" : ""}；占 user 提示词 ${Math.round((storyboardExport.source_ratio ?? 0) * 100)}%）`}
                 </div>
                 <div className="max-h-[42dvh] space-y-2 overflow-y-auto rounded-md border border-border bg-muted/30 p-3">
                   {storyboardExport.messages.map((message, index) => (
@@ -488,7 +515,7 @@ export function ExternalResultDialog({
             {!loading && exportEmpty ? (
               <div className="text-ui-label text-muted-foreground">
                 {kind === "asset" && assetStage === "prompt"
-                  ? "本集没有待填的提示词字段：清单里的资产块都已有内容，这一步跳过，不是失败。"
+                  ? "本章没有待填的提示词字段：清单里的资产块都已有内容，这一步跳过，不是失败。"
                   : "没有可导出的内容。"}
               </div>
             ) : null}
@@ -506,7 +533,7 @@ export function ExternalResultDialog({
             {kind === "script-draft" || kind === "storyboard" ? (
               <div className="flex items-center gap-2 text-ui-label">
                 <FieldLabel htmlFor="external-import-ep" className="text-ui-label leading-normal text-muted-foreground">
-                  集号
+                  章号
                 </FieldLabel>
                 <Input
                   id="external-import-ep"
@@ -524,8 +551,8 @@ export function ExternalResultDialog({
               aria-invalid={issues.length > 0}
               aria-describedby={issues.length > 0 ? "external-import-issues" : undefined}
               className="min-h-[220px] resize-y font-mono text-ui-label"
-              placeholder={kind === "episode-plan"
-                ? '{"schema_version":2,"episodes":[...]}'
+              placeholder={kind === "chapter-plan"
+                ? '{"schema_version":4,"chapters":[...]}'
                 : kind === "script-draft"
                   ? '{"schema_version":2,"title":"...","source_map":[...],"characters":[...],"scenes":[...]}'
                   : kind === "storyboard"
@@ -536,31 +563,58 @@ export function ExternalResultDialog({
             />
             {result ? (
               <div className="space-y-1 rounded-md border border-border bg-muted/30 px-3 py-2 text-ui-label">
-                {kind === "episode-plan" ? (
+                {kind === "chapter-plan" ? (
                   <div>
                     {`计划已保存并通过校验（共 ${
-                      Array.isArray((result.plan as { episodes?: unknown[] } | undefined)?.episodes)
-                        ? ((result.plan as { episodes: unknown[] }).episodes.length)
+                      Array.isArray((result.plan as { chapters?: unknown[] } | undefined)?.chapters)
+                        ? ((result.plan as { chapters: unknown[] }).chapters.length)
                         : 0
-                    } 集）`}
+                    } 章）`}
                   </div>
                 ) : kind === "script-draft" ? (
                   <div>
-                    {`第 ${result.ep ?? scriptEp} 集剧本已导入 · ${result.chars?.script ?? 0} 字`}
+                    {`第 ${result.chapter ?? scriptEp} 章剧本已导入 · ${result.chars?.script ?? 0} 字`}
                   </div>
                 ) : kind === "storyboard" ? (
-                  <div>{`第 ${result.ep ?? scriptEp} 集分镜已写入 ${result.written_shots ?? result.written ?? 0} 镜 · model 已更新`}</div>
+                  <div>{`第 ${result.chapter ?? scriptEp} 章分镜已写入 ${result.written_shots ?? result.written ?? 0} 镜 · model 已更新`}</div>
                 ) : (
                   <div>{`写入 ${result.written ?? 0} 条 · 失败 ${result.skipped ?? 0} 条`}</div>
                 )}
                 {markerHash ? (
-                  <div className="text-muted-foreground">{`来源标记：${result.marker?.ledger || "分集计划 _meta"} · ${markerHash.slice(0, 12)}…`}</div>
+                  <div className="text-muted-foreground">{`来源标记：${result.marker?.ledger || "章节计划 _meta"} · ${markerHash.slice(0, 12)}…`}</div>
                 ) : null}
                 {kind === "script-draft" && result.warnings?.length
                   ? result.warnings.slice(0, 5).map((warning, index) => (
                       <div key={`warning-${index}`} className="text-muted-foreground">{`已自动规范化：${warning}`}</div>
                     ))
                   : null}
+              </div>
+            ) : null}
+            {kind === "script-draft" && repeatReport ? (
+              <div className="space-y-1 rounded-md border border-border bg-muted/30 px-3 py-2 text-ui-label">
+                <div>
+                  {repeatReport.window_repeats.length + repeatReport.flat_runs.length > 0
+                    ? `动作拍检查：${repeatReport.window_repeats.length} 处重复、${repeatReport.flat_runs.length} 段单一语料（共 ${repeatReport.budget.action_beats} 个动作拍，约 ${Math.round(repeatReport.budget.estimated_seconds)} 秒）`
+                    : `动作拍检查：共 ${repeatReport.budget.action_beats} 个动作拍，没有发现重复或单一语料`}
+                </div>
+                {repeatReport.window_repeats.length + repeatReport.flat_runs.length > 0 ? (
+                  <details>
+                    <summary className="cursor-pointer text-muted-foreground">展开明细</summary>
+                    <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto text-muted-foreground">
+                      {repeatReport.window_repeats.map((item, index) => (
+                        <li key={`repeat-${index}`}>
+                          {`第 ${item.scene} 场第 ${item.index} 拍：动词「${item.verb}」在近 3 拍内重复${item.text ? `——${item.text}` : ""}`}
+                        </li>
+                      ))}
+                      {repeatReport.flat_runs.map((item, index) => (
+                        <li key={`flat-${index}`}>
+                          {`第 ${item.scene} 场第 ${item.start} 拍起连续 ${item.length} 拍同一${item.dimension === "verb" ? "动词" : "宾语"}（单一语料）`}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : null}
+                <div className="text-muted-foreground">这只是提示，不影响已保存的剧本；要改动作拍回到剧本再调整。</div>
               </div>
             ) : null}
             {issues.length ? (

@@ -2,9 +2,10 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { toast } from 'sonner'
 import { QueryClientProvider } from '@tanstack/react-query'
+import { RouterProvider } from '@tanstack/react-router'
 import '@fontsource-variable/inter'
 import './index.css'
-import App from './App.tsx'
+import { router } from './router'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ThemeProvider } from './components/theme-provider'
 import { describeRequestError, isAbortError } from './api/http'
@@ -26,7 +27,7 @@ createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <ErrorBoundary>
-          <App />
+          <RouterProvider router={router} />
         </ErrorBoundary>
       </ThemeProvider>
     </QueryClientProvider>

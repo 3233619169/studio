@@ -6,9 +6,9 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import type { ChapterItem } from "@/types"
-import type { FlowMessage, FlowRequestState } from "@/lib/novelFlow"
+import type { FlowMessage, FlowRequestState, ScriptOutputMode } from "@/lib/novelFlow"
 import { FLOW_SKILLS } from "@/lib/novelFlow"
-import { Square, Check, Copy, Film, Images, Sparkles, RotateCcw } from "lucide-react"
+import { Check, Copy, Film, Images, Sparkles, RotateCcw } from "lucide-react"
 import {
   ChainOfThought,
   ChainOfThoughtStep,
@@ -35,10 +35,11 @@ export interface ChapterScriptLiveCanvasProps {
   streamMessages?: readonly FlowMessage[]
   streamRequest?: FlowRequestState
   streamingActive?: boolean
-  onStop?: () => void
-  isCancelling?: boolean
+
   isAssetExtract?: boolean
   isStoryboard?: boolean
+  /** 剧本输出模式（C-STREAM@1）：tool=正文无逐字流，正文区「创作中…」占位、完成后整块渲染；缺省按 text（现状零变化） */
+  scriptOutputMode?: ScriptOutputMode
   existingAssets?: Array<LiveDramaAssetItem | { name: string; kind?: string; role?: string }>
   existingShots?: readonly string[]
   onSwitchToScript?: () => void
@@ -85,7 +86,7 @@ export interface LiveDramaReasoningState {
 
 /**
  * 实时解析大模型结构化剧作推演流：
- * 将大模型生成的真实思考过程（summary 剧情提炼、episode_intent 戏剧设计、hook 黄金卡点、场次规划）
+ * 将大模型生成的真实思考过程（summary 剧情提炼、chapter_intent 戏剧设计、hook 黄金卡点、场次规划）
  * 实时解析大模型结构化剧作推演流，抽出生图、分镜与剧本可用的结果字段，供平铺产出卡片展示。
  */
 function extractLiveDramaState(
@@ -350,46 +351,80 @@ function extractLiveDramaState(
  * 只做展示归一，不参与状态判定；匹配不上就退回原文（去掉「正在」与句末标点）。
  */
 const LIVE_STEP_RULES: ReadonlyArray<{ pattern: RegExp; label: string }> = [
-  { pattern: /按章节排队|原文交给写作模型|读取本集/, label: "读取本集原著" },
+  { pattern: /按章节排队|原文交给写作模型|剧本交给分镜模型|读取本[章集]/, label: "读取本章原著" },
   { pattern: /模型正在思考/, label: "推演剧情与冲突" },
   { pattern: /模型正在往下写|撰写正文/, label: "撰写正文" },
-  { pattern: /检查剧本|校验原文|核对每一集/, label: "校验原文覆盖" },
+  { pattern: /检查剧本|校验原文|核对每一[章集]|检查每一镜/, label: "校验原文覆盖" },
 ]
 
 function stepLabelFor(text: string): string {
+  // 1. 先清洗章节前缀（画布已处于本章视图，步骤名无需冗余携带「第 X 章·」）
+  const clean = text
+    .replace(/^第\s*\d+\s*章(?:[（(]\d+\/\d+[）)])?·\s*/, "")
+    .trim()
+
   for (const rule of LIVE_STEP_RULES) {
-    if (rule.pattern.test(text)) return rule.label
+    if (rule.pattern.test(clean) || rule.pattern.test(text)) return rule.label
   }
-  return text.replace(/^正在/, "").replace(/[…。！？]+$/, "").trim()
+  return clean.replace(/^正在/, "").replace(/[…。！？]+$/, "").trim()
 }
 
 /**
- * 运行中的思考日志：只渲染最近几行，随流推进。
- * 不做 Markdown 大段渲染——过程区只回答「现在在做什么」，不是正文预览。
+ * 思考推演流展示视窗（行业最佳实践）：
+ * 1. 完整展示：不切片、不截断，完整保留模型的推理推演过程；
+ * 2. 独立滚动：固定视口高度（max-h-72）配合 overflow-y-auto，支持自由滚动查看；
+ * 3. 智能吸底：流式推进中自动滚动到底部跟随打字机输出；用户手动向上回看时自动暂停吸底，回到底部时恢复；
+ * 4. 状态动效：流式输出带呼吸光标；首字未达前带探索提示。
  */
-function LiveThinkingLog({ text }: { text: string }) {
-  const lines = React.useMemo(() => {
-    // Array.from 按码点切块：emoji / 扩展区汉字的代理对不会被 60 字符窗口劈开
-    const chars = Array.from(text.slice(-260))
-    const lines: string[] = []
-    for (let i = 0; i < chars.length; i += 60) {
-      lines.push(chars.slice(i, i + 60).join(""))
-    }
-    return lines
-  }, [text])
+function LiveThinkingLog({
+  text,
+  isStreaming,
+}: {
+  text: string
+  isStreaming?: boolean
+}) {
+  const scrollRef = React.useRef<HTMLDivElement>(null)
+  const isAutoScrollLockedRef = React.useRef(true)
 
-  if (lines.length === 0) return null
+  const handleScroll = React.useCallback(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 36
+    isAutoScrollLockedRef.current = isNearBottom
+  }, [])
+
+  React.useEffect(() => {
+    if (isStreaming && isAutoScrollLockedRef.current && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    }
+  }, [text, isStreaming])
+
+  if (!text && !isStreaming) return null
 
   return (
-    <div className="mt-1.5 flex flex-col gap-0.5 border-t border-border/40 pt-1.5 font-sans text-ui-micro leading-relaxed text-muted-foreground">
-      {lines.map((line, index) => (
-        <div
-          key={`${index}-${line.slice(0, 8)}`}
-          className={cn("truncate", index === lines.length - 1 && "text-foreground/80")}
-        >
-          {line}
-        </div>
-      ))}
+    <div className="mt-2 w-full">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="max-h-72 w-full overflow-y-auto overscroll-contain rounded-md border border-border/50 bg-background/50 p-3 font-mono text-ui-micro leading-relaxed text-muted-foreground select-text"
+      >
+        {text ? (
+          <div className="whitespace-pre-wrap break-words">
+            {text}
+            {isStreaming && (
+              <span
+                aria-hidden="true"
+                className="inline-block h-3.5 w-1.5 translate-y-0.5 bg-primary/70 animate-pulse ml-0.5 align-baseline"
+              />
+            )}
+          </div>
+        ) : isStreaming ? (
+          <div className="flex items-center gap-2 py-1 text-muted-foreground animate-pulse select-none">
+            <Sparkles className="size-3.5 text-primary/70 shrink-0" />
+            <span>模型深度思考推演中…</span>
+          </div>
+        ) : null}
+      </div>
     </div>
   )
 }
@@ -430,7 +465,15 @@ function ResultRow({ label, text }: { label: string; text?: string }) {
   )
 }
 
-function CopyThinkingButton({ text }: { text: string }) {
+function CopyThinkingButton({
+  text,
+  label = "复制思考",
+  showCount = false,
+}: {
+  text: string
+  label?: string
+  showCount?: boolean
+}) {
   const [copied, setCopied] = React.useState(false)
   const resetTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -458,25 +501,32 @@ function CopyThinkingButton({ text }: { text: string }) {
   if (!text) return null
 
   return (
-    <TooltipHint hint="复制思考推演过程">
-      <button
-        type="button"
-        onClick={handleCopy}
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-ui-micro font-sans text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors ml-auto cursor-pointer"
-      >
-      {copied ? (
-        <>
-          <Check className="size-3 text-success-strong" />
-          <span className="text-success-strong font-medium">已复制</span>
-        </>
-      ) : (
-        <>
-          <Copy className="size-3" />
-          <span>复制思考</span>
-        </>
+    <div className="inline-flex items-center gap-2 shrink-0">
+      {showCount && (
+        <span className="font-mono text-ui-micro text-muted-foreground select-none">
+          {text.length.toLocaleString()} 字
+        </span>
       )}
-      </button>
-    </TooltipHint>
+      <TooltipHint hint={`复制${label.replace(/^复制/, "") || "内容"}`}>
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-ui-micro font-sans text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors ml-auto cursor-pointer"
+        >
+          {copied ? (
+            <>
+              <Check className="size-3 text-success-strong" />
+              <span className="text-success-strong font-medium">已复制</span>
+            </>
+          ) : (
+            <>
+              <Copy className="size-3" />
+              <span>{label}</span>
+            </>
+          )}
+        </button>
+      </TooltipHint>
+    </div>
   )
 }
 
@@ -485,12 +535,12 @@ export function ChapterScriptLiveCanvas({
   streamMessages = [],
   streamRequest,
   streamingActive = false,
-  onStop,
-  isCancelling = false,
+
   isAssetExtract: propIsAssetExtract,
   isStoryboard: propIsStoryboard,
   existingAssets,
   existingShots,
+  scriptOutputMode = "text",
   onSwitchToScript,
   onOpenAssetManage,
   onStartStoryboard: _onStartStoryboard,
@@ -498,15 +548,15 @@ export function ChapterScriptLiveCanvas({
 }: ChapterScriptLiveCanvasProps) {
   const scriptScrollEndRef = React.useRef<HTMLDivElement | null>(null)
 
-  const num = chapter.episode || chapter.num
+  const num = chapter.chapter ?? chapter.num
 
-  // 先按集切一刀：模式推断与内容呈现都只看本集，别集的消息不能改写本集画布的形态
+  // 先按章切一刀：模式推断与内容呈现都只看本章，别章的消息不能改写本章画布的形态
   const chapterMessages = React.useMemo(
-    () => streamMessages.filter((message) => (message.ep ?? num) === num),
+    () => streamMessages.filter((message) => (message.chapter ?? num) === num),
     [streamMessages, num],
   )
 
-  // 再判本集画布是哪条流：显式 prop 优先；缺省时写剧本优先，只有本集确实没有正文流才认资产/分镜。
+  // 再判本章画布是哪条流：显式 prop 优先；缺省时写剧本优先，只有本章确实没有正文流才认资产/分镜。
   // 三条真实调用路径都显式传了 isAssetExtract / isStoryboard，这里只是兜底，不能反客为主。
   const modeIsStoryboard = Boolean(
     propIsStoryboard ??
@@ -520,20 +570,20 @@ export function ChapterScriptLiveCanvas({
           !chapterMessages.some((message) => message.skill.id === "writer"))),
   )
 
-  // 画布只呈现「本集 + 本技能」这一条流：不把别的集、别的技能的思考拼进来
+  // 画布只呈现「本章 + 本技能」这一条流：不把别的章、别的技能的思考拼进来
   const scopeSkillId = modeIsStoryboard ? "storyboard" : modeIsAssetExtract ? "assets" : "writer"
   const scopedMessages = React.useMemo(() => {
     return chapterMessages.filter((message) => message.skill.id === scopeSkillId)
   }, [chapterMessages, scopeSkillId])
 
-  // 流式失败收尾消息（kind="error"，只认本集本技能）：失败必须如实显示，不洗白（C-PERSISTED-BASELINE@1）。
-  // 「重试本集剧本」按钮只挂在写剧本失败上——资产/分镜失败不挂写剧本重试（R3）。
+  // 流式失败收尾消息（kind="error"，只认本章本技能）：失败必须如实显示，不洗白（C-PERSISTED-BASELINE@1）。
+  // 「重试本章剧本」按钮只挂在写剧本失败上——资产/分镜失败不挂写剧本重试（R3）。
   const errorMessages = React.useMemo(
     () => scopedMessages.filter((message) => message.kind === "error"),
     [scopedMessages],
   )
 
-  // 一次请求只有一条连续思考流：只取本集本技能最后一段思考，多轮历史不拼成一条
+  // 一次请求只有一条连续思考流：只取本章本技能最后一段思考，多轮历史不拼成一条
   const lastReasoningMessage = React.useMemo(
     () => scopedMessages.filter((message) => message.kind === "thinking").at(-1),
     [scopedMessages],
@@ -542,15 +592,20 @@ export function ChapterScriptLiveCanvas({
 
   // 官方口径：最后一条「内容型」消息仍是 thinking，才算思考还在流。
   // 但过程区不因正文到达而结束：正文阶段本身就是「撰写正文」这一步，仍在跑。
-  // 过程区是否仍在跑：必须同时满足「有请求在跑」+「全流最后一条消息就是本集本技能」。
-  // 否则批量连写时，看第 2 集的画布会被第 5 集的流点亮，显示成「正在思考」。
+  // 过程区是否仍在跑：必须同时满足「有请求在跑」+「全流最后一条消息就是本章本技能」。
+  // 否则批量连写时，看第 2 章的画布会被第 5 章的流点亮，显示成「正在思考」。
   const lastStreamMessage = streamMessages.at(-1)
   const traceRunning = Boolean(
     streamingActive &&
       lastStreamMessage &&
       lastStreamMessage.skill.id === scopeSkillId &&
-      (lastStreamMessage.ep ?? num) === num,
+      (lastStreamMessage.chapter ?? num) === num,
   )
+
+  // C-STREAM@1：tool 模式下后端不把模型 JSON 参数增量转发为 text 事件，正文没有逐字流。
+  // 思考块流式与自动滚动沿用既有实现（thinking 事件照旧），正文区只给「创作中…」占位，
+  // 完成后正稿经既有落库刷新链路整块渲染（ScriptReader）。分镜 / 资产画布不受 mode 影响。
+  const scriptToolPending = scriptOutputMode === "tool" && !modeIsStoryboard && !modeIsAssetExtract
 
   // 后端真实过程信号：progress 是「模型正在思考 / 正在往下写 / 正在校验」这类真实阶段，
   // 不是从半截 JSON 猜出来的步骤。没有 progress 就不显示步骤，绝不编 x/y。
@@ -600,7 +655,7 @@ export function ChapterScriptLiveCanvas({
     return clause.length > 48 ? `…${clause.slice(-48)}` : clause
   }, [reasoningText])
 
-  // 从流式数据中提取真实的 AI 思考推理状态与短剧正稿（只读本集本技能）
+  // 从流式数据中提取真实的 AI 思考推理状态与短剧正稿（只读本章本技能）
   const {
     isAssetExtract,
     isStoryboard,
@@ -665,81 +720,6 @@ export function ChapterScriptLiveCanvas({
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-card">
-      {/* 顶部智能体控制栏：纯中性底色，杜绝灰蓝偏色，包含单集专属停止生成按钮 */}
-      <div className="flex items-center justify-between border-b border-border/60 bg-card px-4 py-2 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Badge
-            variant="outline"
-            size="sm"
-            className={cn(
-              "gap-1.5 font-medium shrink-0",
-              isStoryboard
-                ? "border-primary/30 bg-primary/10 text-primary"
-                : isAssetExtract
-                  ? "border-info/30 bg-info/10 text-info-strong"
-                  : "border-border bg-muted text-muted-foreground",
-            )}
-          >
-            <span
-              className={cn(
-                "size-1.5 rounded-full",
-                streamingActive
-                  ? isStoryboard
-                    ? "bg-primary/100 animate-ping"
-                    : "bg-info animate-ping"
-                  : "bg-success/100",
-              )}
-            />
-            {isStoryboard
-              ? streamingActive
-                ? "AI Agent 分镜视听规划中"
-                : "AI Agent 分镜视听已就绪"
-              : isAssetExtract
-                ? streamingActive
-                  ? "AI Agent 资产提炼与提示词生成中"
-                  : "AI Agent 核心资产与生图词已就绪"
-                : streamingActive
-                  ? "AI Agent 剧本撰写中"
-                  : "AI Agent 剧作思考已完成"}
-          </Badge>
-          <span className="text-ui-label text-foreground font-medium truncate">
-            第 {num} 集 · 《{chapter.title}》
-          </span>
-          {streamRequest?.elapsedMs ? (
-            <span className="text-ui-label text-muted-foreground font-mono shrink-0">
-              已耗时 {Math.round(streamRequest.elapsedMs / 1000)}s
-            </span>
-          ) : null}
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          {onStop && streamingActive ? (
-            <Button
-              size="xs"
-              variant="destructive"
-              disabled={isCancelling}
-              onClick={onStop}
-              className="gap-1.5 shadow-xs cursor-pointer"
-            >
-              <Square className="size-3 fill-current" />
-              {isCancelling ? "正在停止…" : "停止生成"}
-            </Button>
-          ) : null}
-          {/* 退路：画布能停在屏幕上（已停止 / 已完成而用户仍在查看）时，
-              三个阶段都必须给出明确出口，否则只能靠切 tab 离开，看着像卡在生成界面里 */}
-          {!streamingActive && onSwitchToScript ? (
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={onSwitchToScript}
-              className="gap-1.5 cursor-pointer"
-            >
-              <Film className="size-3" />
-              {isAssetExtract ? "查看资产库" : "查看剧本正文"}
-            </Button>
-          ) : null}
-        </div>
-      </div>
 
       {/* 核心工作区：单层全局顶级平滑滚动，绝无嵌套 overflow-hidden，彻底消除滚动条冲突与高度跳动 */}
       <div className="min-h-0 flex-1 overflow-y-auto bg-card">
@@ -754,10 +734,10 @@ export function ChapterScriptLiveCanvas({
               >
                 <BubbleContent className="text-ui-body">
                   {isStoryboard
-                    ? `拆解规划第 ${num} 集中文分镜卡（景别运镜、逐镜画面与对白 · 自动编译双语出片提示词）`
+                    ? `拆解规划第 ${num} 章中文分镜卡（景别运镜、逐镜画面与对白 · 自动编译双语出片提示词）`
                     : isAssetExtract
-                      ? `提炼第 ${num} 集核心资产清单并同步生成高保真生图提示词（人物外貌服制锚定、空间环境置景、关键道具特写 · 母图 Prompt 与四格三视图自动编译）`
-                      : `以此章原著转写第 ${num} 集剧本（原著第 ${chapter.num} 章 · ${chapter.chars.toLocaleString()} 字 · 逐字保留原文）`}
+                      ? `提炼第 ${num} 章核心资产清单并同步生成高保真生图提示词（人物外貌服制锚定、空间环境置景、关键道具特写 · 母图 Prompt 与四格三视图自动编译）`
+                      : `以此章原著转写第 ${num} 章剧本（原著第 ${chapter.num} 章 · ${chapter.chars.toLocaleString()} 字 · 逐字保留原文）`}
                 </BubbleContent>
               </Bubble>
             </MessageContent>
@@ -774,31 +754,35 @@ export function ChapterScriptLiveCanvas({
                   title={
                     traceRunning
                       ? currentStepLabel
-                        ? `正在${currentStepLabel}`
+                        ? currentStepLabel.startsWith("正在")
+                          ? currentStepLabel
+                          : `正在${currentStepLabel}`
                         : "正在思考"
-                      : liveSteps.length > 0
+                      : liveSteps.length > 1
                         ? `已完成 ${liveSteps.length} 步`
                         : "思考完成"
                   }
                   description={traceRunning ? reasoningTail : undefined}
                   duration={traceRunning ? undefined : reasoningDurationSeconds}
-                  action={<CopyThinkingButton text={reasoningText} />}
+                  action={<CopyThinkingButton text={reasoningText} label="复制思考" showCount />}
                 >
-                  {liveSteps.map((step) => (
-                    <ChainOfThoughtStep key={step.id} status={step.status} title={step.label} />
-                  ))}
-                  {reasoningText ? (
-                    traceRunning ? (
-                      <LiveThinkingLog text={reasoningText} />
-                    ) : (
-                      <div className="mt-1.5 whitespace-pre-wrap text-ui-label leading-relaxed text-foreground">
-                        {reasoningText.length > 2000
-                          ? `…${reasoningText.slice(-2000)}`
-                          : reasoningText}
-                      </div>
-                    )
+                  {liveSteps.length > 1
+                    ? liveSteps.map((step) => (
+                        <ChainOfThoughtStep key={step.id} status={step.status} title={step.label} />
+                      ))
+                    : null}
+                  {reasoningText || traceRunning ? (
+                    <LiveThinkingLog text={reasoningText} isStreaming={traceRunning} />
                   ) : null}
                 </ChainOfThought>
+              ) : null}
+
+              {/* C-STREAM@1 tool 模式：正文没有逐字流，正文区只给「创作中…」占位，等 job 完成后整块渲染正稿 */}
+              {scriptToolPending && streamingActive ? (
+                <div className="flex items-center gap-2 rounded-lg border border-dashed border-border/60 bg-muted/20 px-3 py-3 font-sans text-ui-label text-muted-foreground">
+                  <Spinner className="size-3.5 text-muted-foreground" />
+                  <span>剧本创作中…</span>
+                </div>
               ) : null}
 
               {/* 运行中只给阶段与思考：剧本产出（提炼/节奏/场次/镜头/资产）一律等本轮结束再渲染，
@@ -1039,10 +1023,10 @@ export function ChapterScriptLiveCanvas({
                   ) : null}
 
                   {promise || protagonistGoal || hookQuestion || characters.length > 0 ? (
-                    <ResultCard title="90 秒节奏与集末钩子">
+                    <ResultCard title="90 秒节奏与章末钩子">
                       <ResultRow label="【剧情承诺 / 情绪爽点】" text={promise} />
                       <ResultRow label="【主角 90 秒行动动机】" text={protagonistGoal} />
-                      <ResultRow label="【集末黄金悬念钩子】" text={hookQuestion} />
+                      <ResultRow label="【章末黄金悬念钩子】" text={hookQuestion} />
                       {characters.length > 0 ? (
                         <div className="flex flex-wrap items-center gap-1.5 border-t border-border/50 pt-1.5">
                           <span className="text-ui-label font-medium text-muted-foreground">
@@ -1108,10 +1092,10 @@ export function ChapterScriptLiveCanvas({
                   <Spinner className="size-3.5 text-muted-foreground" />
                   <span>
                     {isStoryboard
-                      ? `AI 正在逐镜撰写第 ${num} 集短剧分镜…`
+                      ? `AI 正在逐镜撰写第 ${num} 章短剧分镜…`
                       : isAssetExtract
-                        ? promptProgressText || `AI 正在提炼第 ${num} 集资产并编译生图提示词…`
-                        : `AI 正在撰写第 ${num} 集剧本…`}
+                        ? promptProgressText || `AI 正在提炼第 ${num} 章资产并编译生图提示词…`
+                        : `AI 正在撰写第 ${num} 章剧本…`}
                   </span>
                   <span
                     aria-hidden="true"
@@ -1129,7 +1113,7 @@ export function ChapterScriptLiveCanvas({
                           </div>
                           <div>
                             <div className="font-semibold text-ui-body text-foreground">
-                              第 {num} 集核心视听资产与生图提示词成果
+                              第 {num} 章核心视听资产与生图提示词成果
                             </div>
                             <div className="text-ui-micro text-muted-foreground">
                               基于 03-画风锁 编译高保真母图 Prompt、四格三视图板词与外观锁
@@ -1144,7 +1128,7 @@ export function ChapterScriptLiveCanvas({
                             hasPromptsReady
                               ? "bg-primary/10 text-primary border-primary/30"
                               : compiledPromptsCount > 0
-                                ? "bg-warning/10 text-warning-strong border-warning/30"
+                                ? "bg-info/10 text-info-strong border-info/30"
                                 : "bg-muted text-muted-foreground border-border/60",
                           )}
                         >
@@ -1200,7 +1184,7 @@ export function ChapterScriptLiveCanvas({
                                 <div className="rounded bg-background/80 p-2 text-ui-micro text-muted-foreground border border-border/40 space-y-1">
                                   <div className="flex items-center justify-between text-ui-micro font-medium text-foreground">
                                     <span>母图生图词 (3:4 · 柔和正面光)</span>
-                                    <CopyThinkingButton text={masterPrompt} />
+                                    <CopyThinkingButton text={masterPrompt} label="复制" />
                                   </div>
                                   <div className="line-clamp-2 leading-relaxed select-text">
                                     {masterPrompt}
@@ -1273,7 +1257,7 @@ export function ChapterScriptLiveCanvas({
                                   <div className="rounded bg-background/80 p-2 text-ui-micro text-muted-foreground border border-border/40 space-y-1">
                                     <div className="flex items-center justify-between text-ui-micro font-medium text-foreground">
                                       <span>场景母版词 (16:9 · 氛围置景)</span>
-                                      <CopyThinkingButton text={masterPrompt} />
+                                      <CopyThinkingButton text={masterPrompt} label="复制" />
                                     </div>
                                     <div className="line-clamp-2 leading-relaxed select-text">
                                       {masterPrompt}
@@ -1326,7 +1310,7 @@ export function ChapterScriptLiveCanvas({
                                 <div className="rounded bg-background/80 p-2 text-ui-micro text-muted-foreground border border-border/40 space-y-1">
                                   <div className="flex items-center justify-between text-ui-micro font-medium text-foreground">
                                     <span>特写生图词 (1:1 · 材质质感)</span>
-                                    <CopyThinkingButton text={masterPrompt} />
+                                    <CopyThinkingButton text={masterPrompt} label="复制" />
                                   </div>
                                   <div className="line-clamp-2 leading-relaxed select-text">
                                     {masterPrompt}
@@ -1349,12 +1333,12 @@ export function ChapterScriptLiveCanvas({
                       <Check className="size-4 text-success-strong" />
                       <span className="font-medium">
                         {isStoryboard
-                          ? `第 ${num} 集中文分镜卡生成完成（共 ${shots.length} 镜 · 双语出片提示词已编译落盘）`
+                          ? `第 ${num} 章中文分镜卡生成完成（共 ${shots.length} 镜 · 双语出片提示词已编译落盘）`
                           : isAssetExtract
                             ? hasPromptsReady
-                              ? `第 ${num} 集核心资产与生图提示词全部就绪（人物 ${characters.length} · 场景 ${sceneNames.length || scenePlans.length} · 道具 ${props.length} · 提示词 ${compiledPromptsCount}/${totalAssetsCount} 已就绪）`
-                              : `第 ${num} 集核心资产清单提取完成（人物 ${characters.length} · 场景 ${sceneNames.length || scenePlans.length} · 道具 ${props.length} · 提示词 ${compiledPromptsCount}/${totalAssetsCount}）`
-                            : `第 ${num} 集剧作思考推演已就绪`}
+                              ? `第 ${num} 章核心资产与生图提示词全部就绪（人物 ${characters.length} · 场景 ${sceneNames.length || scenePlans.length} · 道具 ${props.length} · 提示词 ${compiledPromptsCount}/${totalAssetsCount} 已就绪）`
+                              : `第 ${num} 章核心资产清单提取完成（人物 ${characters.length} · 场景 ${sceneNames.length || scenePlans.length} · 道具 ${props.length} · 提示词 ${compiledPromptsCount}/${totalAssetsCount}）`
+                            : `第 ${num} 章剧作思考推演已就绪`}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -1422,7 +1406,7 @@ export function ChapterScriptLiveCanvas({
                       className="gap-1.5 shrink-0 cursor-pointer"
                     >
                       <RotateCcw className="size-3" />
-                      重试本集剧本
+                      重试本章剧本
                     </Button>
                   ) : null}
                 </div>

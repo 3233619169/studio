@@ -11,11 +11,14 @@ from pydantic import BaseModel, Field
 
 class ModelsConfig(BaseModel):
     text: str = Field(default="", description="主要文本/编剧模型")
-    script: str = Field(default="", description="分集剧本专用模型 (留空沿用 text)")
-    reasoning: str = Field(default="deepseek-ai/DeepSeek-R1", description="分集规划推理模型")
+    script: str = Field(default="", description="分章剧本专用模型 (留空沿用 text)")
+    reasoning: str = Field(default="deepseek-ai/DeepSeek-R1", description="章节规划推理模型")
     image: str = Field(default="black-forest-labs/FLUX.1-dev", description="资产生图模型")
     audio: str = Field(default="native-audiovisual", description="音频生成机制 (原生音视频)")
-    video: str = Field(default="MiniMax-H3", description="视频大模型")
+    video: str = Field(
+        default="seedance20",
+        description="兼容镜像/提供商默认；项目实际选择以 drama_meta.json.video_model 为准",
+    )
 
 
 class FormatConfig(BaseModel):
@@ -51,7 +54,28 @@ class StudioConfig(BaseModel):
     reasoning_profile: str = "auto"
     reasoning_wire: str = ""
     script_reasoning_profile: str = ""
-    script_max_tokens: int = 8000
+    # 剧本生成思考深度（openai_reasoning_effort，none/low/medium/high/max）；空 = 不传沿用网关默认。
+    # 深度推理模型（spark-x2.6）思考与正文共享输出预算：Chat 通道该参数收下但不生效，
+    # Responses 通道真实生效（2026-11-24 探针实测 none→0 思考 token、low→385），长文创作建议 low 压思考
+    script_reasoning_effort: str = ""
+    # 文本通道输出预算（C-BUDGET@3 不设限语义，替换 C-BUDGET@2 的设大值路线）：
+    # None/0/负值 = 不传 max_tokens 参数（模型自然写完，不设限）；>0 = 显式传值
+    # （既有行为，保留给需要硬上限的场合：溢出护栏全部生效——正文空提档 +
+    # length 异常提档，cap 100000 封顶）。
+    # 探针实证（2026-11-24）：Responses 通道不传 max_output_tokens，真实原文创作任务
+    # 3772 token 自然完成（status=completed、incomplete_details=None）——网关无小默认值
+    # 拦截。行业主流（OpenAI Playground / LangChain / Vercel AI SDK）对长文本创作默认
+    # 不传该参数：计费按实际生成 token，上限不省成本，截断事故源恰恰是设小。
+    script_max_tokens: Optional[int] = None
+    # 文本通道协议：openai_responses（默认，讯飞 Responses 端点，reasoning.effort 真实生效）
+    # 或 openai_chat（既有 Chat Completions）；其余值按 openai_chat 处理并告警
+    script_protocol: str = "openai_responses"
+    # Responses 端点 base（空 = 由 api_base 派生：/v2 结尾 → /v1）；OpenAI SDK 在其后拼 /responses
+    script_responses_api_base: str = ""
+    # 剧本生成输出模式（C-OUTMODE@1）：tool = Responses 通道 tool-call 强制
+    # ScriptDraftSchema 结构化输出（生成期第 0 层约束，正文无逐字流）；
+    # text = 既有逐字流 + 事后校验（应急回退）。未知值按 text 处理并告警。
+    script_output_mode: str = "tool"
     comfyui: ComfyUIConfig = Field(default_factory=ComfyUIConfig)
     provider: str = "custom"
     model: str = ""

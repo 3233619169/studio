@@ -1,11 +1,35 @@
 # -*- coding: utf-8 -*-
 """tests/test_spectacle_direction.py — 奇观调度模块、路由与指令中心接入的回归测试。"""
 
+import contextlib
+import importlib
+import inspect
+import io
 import os
-import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _run_module(name, args):
+    """进程内调用领域模块 main()；产品没有 CLI，测试也不需要子进程壳。"""
+    module = importlib.import_module("studio_core." + name)
+    main = module.main
+    old_argv = sys.argv
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            try:
+                if len(inspect.signature(main).parameters) > 0:
+                    rc = main(list(args))
+                else:
+                    sys.argv = [name] + list(args)
+                    rc = main()
+            except SystemExit as exc:
+                rc = exc.code
+    finally:
+        sys.argv = old_argv
+    return int(rc or 0), buf.getvalue()
 
 
 def _read(rel):
@@ -35,12 +59,9 @@ def test_spectacle_doc_has_routable_sections():
         "references/spectacle-direction.md#五、六构图与机位配对",
         "references/spectacle-direction.md#六、空间合同",
     ):
-        proc = subprocess.run(
-            [sys.executable, os.path.join(ROOT, "scripts", "stage_plan.py"), "--section", spec],
-            cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
-        )
-        assert proc.returncode == 0, f"{spec} 切片失败：{proc.stdout}{proc.stderr}"
-        assert "——" in proc.stdout and "字符" in proc.stdout
+        rc, out = _run_module("stage_plan", ["--section", spec])
+        assert rc == 0, f"{spec} 切片失败：{out}"
+        assert "——" in out and "字符" in out
 
 
 def test_action_craft_has_afterimage_and_act_quota():
@@ -54,30 +75,25 @@ def test_combat_index_and_stage_plan_route_spectacle():
     idx = _read("references/combat-index.md")
     assert "spectacle-direction.md#一、天地异象四等存在方式" in idx
     assert "action-craft.md#五之六、残影四要素与 ACT 配额" in idx
-    plan = _read("scripts/stage_plan.py")
+    plan = _read("studio_core/stage_plan.py")
     assert "spectacle-direction.md#" in plan
     assert "残影四要素与 ACT 配额" in plan
 
 
 def test_combat_router_spectacle_card():
-    proc = subprocess.run(
-        [sys.executable, os.path.join(ROOT, "scripts", "combat_router.py"),
-         "--query", "法相降临，天地异象，神兽俯视", "--spectacle"],
-        cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+    rc, out = _run_module(
+        "combat_router", ["--query", "法相降临，天地异象，神兽俯视", "--spectacle"]
     )
-    assert proc.returncode == 0, f"combat_router --spectacle 失败：{proc.stdout}{proc.stderr}"
-    assert "[XUANHUAN]" in proc.stdout, "法相/神兽/天地异象应归入玄幻域"
+    assert rc == 0, f"combat_router --spectacle 失败：{out}"
+    assert "[XUANHUAN]" in out, "法相/神兽/天地异象应归入玄幻域"
     for label in ("异象存在方式", "强者出场三拍", "比例锁定", "六维色彩", "构图与空间锚点"):
-        assert label in proc.stdout, f"五栏奇观卡缺：{label}"
+        assert label in out, f"五栏奇观卡缺：{label}"
 
 
 def test_check_dialogue_inner_person_self_test():
-    proc = subprocess.run(
-        [sys.executable, os.path.join(ROOT, "scripts", "check_dialogue.py"), "--self-test"],
-        cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
-    )
-    assert proc.returncode == 0, f"check_dialogue --self-test 失败：{proc.stdout}{proc.stderr}"
-    assert "A/B/C/D/F" in proc.stdout and "心声第一人称" in proc.stdout, "台词探针自检未覆盖 F 类"
+    rc, out = _run_module("check_dialogue", ["--self-test"])
+    assert rc == 0, f"check_dialogue --self-test 失败：{out}"
+    assert "A/B/C/D/F" in out and "心声第一人称" in out, "台词探针自检未覆盖 F 类"
 
 
 def test_prompt_registry_exposes_spectacle_addon():

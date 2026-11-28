@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import json
 import os
 
 import pytest
@@ -13,21 +14,29 @@ from server.routers.storyboard import (
     update_segment_prompt,
     update_segment_card,
     regenerate_segment,
+    export_storyboard_messages,
+    export_segment_assets_zip,
     get_h3_segments_response,
 )
 
-MOCK_SEG_CARD = """## 段 1 · 12s
+MOCK_SEG_CARD = """## 段 1 · 15s
 
 【主体】 Image 1 = CHR-001（陆沉）
 【概括】 大模型真实生成的第 1 幕重修分镜：陆沉神色凌厉，拔剑指天。
 【镜 1】 特写｜缓推｜5s
 画面：聚焦陆沉手中利刃与坚定双眸。
 台词 陆沉（心声）：我命由我不由天！
+【镜 2】 近景｜固定｜5s
+画面：陆沉收住剑势，目光压向画面右侧。
+【镜 3】 特写｜缓拉｜5s
+画面：剑锋缓缓下压，落至画面下方。
 【声音】 狂风呼啸，利刃破空声
 【配乐】 高亢激昂的战鼓重低音卡点
 
 [EN] summary: lu chen draws his blade, eyes fixed upward.
 [EN] shot 1: A close shot of <Subject 1>. <Subject 1> grips the blade with jaw set. The camera pushes in.
+[EN] shot 2: A medium close shot of <Subject 1>. <Subject 1> lowers the blade and holds a hard gaze. The camera holds.
+[EN] shot 3: A close shot of <Subject 1>. The blade tip settles below frame. The camera pulls back.
 [EN] soundscape: howling wind, blade cutting air
 [EN] music: soaring war drums with heavy accents
 """
@@ -39,9 +48,19 @@ def tmp_project(tmp_path):
     p_dir.mkdir()
     scripts_dir = p_dir / "scripts"
     scripts_dir.mkdir()
-    (scripts_dir / "ep-001.md").write_text(
-        "## 第 1 集 · 退婚风波\n【场景】大厅\n【镜 1】远景 缓推 4s\n主角端坐。\n主角：退婚？\n【镜 2】特写 固定 3s\n配角冷笑。",
+    (scripts_dir / "ch-001.md").write_text(
+        "## 第 1 章 · 退婚风波\n【场景】大厅\n【镜 1】远景 缓推 4s\n主角端坐。\n主角：退婚？\n【镜 2】特写 固定 3s\n配角冷笑。",
         encoding="utf-8"
+    )
+    # 有效网关配置（C-TEST-MOCK-LAYER@1）：build_text_agent 配置校验必须通过；运行原语
+    # 已被各用例 patch，mock.invalid 不会发生真实网关请求。
+    (p_dir / "studio_config.json").write_text(
+        json.dumps({
+            "api_base": "https://mock.invalid/v1",
+            "api_key": "mock-gateway-key",
+            "models": {"text": "mock-text-model"},
+        }, ensure_ascii=False),
+        encoding="utf-8",
     )
     return str(p_dir)
 
@@ -80,14 +99,20 @@ async def test_update_and_regenerate_segment(tmp_project, monkeypatch):
     req = UpdateSegmentPromptRequest(
         ep=1,
         segment_id=1,
-        prompt="## 段 1 · 12s\n\n[summary]\n更新后的剧情总结\n[detailed_description]\n[Shot 1] 全景 3s\n新画面描述",
+        prompt="## 段 1 · 15s\n\n[summary]\n更新后的剧情总结\n[detailed_description]\n[Shot 1] 全景 5s\n新画面描述",
         project=tmp_project,
     )
     up_res = await update_segment_prompt(req)
     assert up_res["ok"] is True
     assert len(up_res["segments"]) >= 1
 
-    # 1. 验证未配置模型/异常时明确返回 ok: False 与错误说明，绝不静默覆盖
+    # 1. 验证大模型调用异常时明确返回 ok: False 与错误说明，绝不静默覆盖
+    from server.core import structured_llm
+
+    async def mock_run_text_fail(agent, sys_prompt, user_prompt):
+        raise RuntimeError("模拟网关不可用")
+
+    monkeypatch.setattr(structured_llm, "run_agent_text", mock_run_text_fail)
     regen_req = RegenerateSegmentRequest(
         ep=1,
         segment_id=1,
@@ -98,18 +123,17 @@ async def test_update_and_regenerate_segment(tmp_project, monkeypatch):
     assert "大模型" in fail_res["error"]
 
     # 2. 模拟真实大模型返回中文分镜卡，验证解析、真源落盘与双语编译
-    from server.core.provider_router import ProviderRouter
-    async def mock_complete(*args, **kwargs):
+    async def mock_run_text(*args, **kwargs):
         return MOCK_SEG_CARD
 
-    monkeypatch.setattr(ProviderRouter, "complete_text", mock_complete)
+    monkeypatch.setattr(structured_llm, "run_agent_text", mock_run_text)
 
     reg_res = await regenerate_segment(regen_req)
     assert reg_res["ok"] is True
     assert reg_res["segment_id"] == 1
 
     # 真源落盘 + segments 兑现中文卡契约
-    assert os.path.isfile(os.path.join(tmp_project, "storyboard", "ep-001.json"))
+    assert os.path.isfile(os.path.join(tmp_project, "storyboard", "ch-001.json"))
     assert reg_res["source"] == "storyboard_json" if "source" in reg_res else True
     seg = reg_res["segment"]
     assert seg["shots"][0]["description"] == "聚焦陆沉手中利刃与坚定双眸。"
@@ -131,76 +155,102 @@ async def test_update_and_regenerate_segment(tmp_project, monkeypatch):
     assert latest_task["kind_label"] == "大模型"
     assert latest_task["status"] == "done"
     assert latest_task["meta"]["segment_id"] == 1
-    assert "第 1 集第 1 段分镜重出" in latest_task["title"]
+    assert "第 1 章第 1 段分镜重出" in latest_task["title"]
 
 
 @pytest.mark.anyio
 async def test_override_semantics(tmp_project, monkeypatch):
-    from server.core.provider_router import ProviderRouter
-    async def mock_complete(*args, **kwargs):
+    from server.core import structured_llm
+
+    async def mock_run_text(*args, **kwargs):
         return MOCK_SEG_CARD
-    monkeypatch.setattr(ProviderRouter, "complete_text", mock_complete)
+
+    monkeypatch.setattr(structured_llm, "run_agent_text", mock_run_text)
 
     regen_req = RegenerateSegmentRequest(ep=1, segment_id=1, project=tmp_project)
     assert (await regenerate_segment(regen_req))["ok"] is True
 
-    # 手改 h3 提示词 → override 生效，prompt_state=modified
+    # 手改 h3 提示词 → override 生效，prompt_state=modified（段头仍须满足固定 15 秒门禁）
+    override = "## 段 1 · 15s\n\n手改稿内容"
     ov_res = await update_segment_prompt(UpdateSegmentPromptRequest(
-        ep=1, segment_id=1, prompt="手改稿内容", project=tmp_project))
+        ep=1, segment_id=1, prompt=override, project=tmp_project))
     assert ov_res["ok"] is True
     seg = next(s for s in ov_res["segments"] if s["segment_id"] == 1)
     assert seg["prompt_state"] == "modified"
-    assert seg["full_prompt"] == "手改稿内容"
+    assert seg["full_prompt"] == override
 
-    # 有手改稿时改卡：先拦截，确认后强制保存并清除手改稿
+    # 清除手改稿：空 prompt 回到仍新鲜的编译稿
+    clear_res = await update_segment_prompt(UpdateSegmentPromptRequest(
+        ep=1, segment_id=1, prompt="", project=tmp_project))
+    seg_clear = next(s for s in clear_res["segments"] if s["segment_id"] == 1)
+    assert seg_clear["prompt_state"] == "ready"
+
+    # 再次设置手改稿后改中文卡：确认保存，但旧英文槽位失效，只落草稿不发布提示词
+    await update_segment_prompt(UpdateSegmentPromptRequest(
+        ep=1, segment_id=1, prompt=override, project=tmp_project))
     card_res = await update_segment_card(UpdateSegmentCardRequest(
         ep=1, segment_id=1, summary_cn="新概括：陆沉掷杯而起。", project=tmp_project))
     assert card_res["ok"] is False and card_res["needs_override_clear"] is True
 
     force_res = await update_segment_card(UpdateSegmentCardRequest(
         ep=1, segment_id=1, summary_cn="新概括：陆沉掷杯而起。", force_clear_override=True, project=tmp_project))
-    assert force_res["ok"] is True
+    assert force_res["ok"] is True and force_res["recompiled"] is False
     seg2 = next(s for s in force_res["segments"] if s["segment_id"] == 1)
-    assert seg2["prompt_state"] == "ready"
+    assert seg2["prompt_state"] == "stale"
     assert seg2["summary"] == "新概括：陆沉掷杯而起。"
-    # 手改稿已被清掉，full_prompt 回到编译产物（summary_en 存在时正文保持英文槽位优先）
-    assert seg2["full_prompt"] != "手改稿内容"
-    assert "[subject_definitions]" in seg2["full_prompt"]
-
-    # 清除手改稿：空 prompt 回到编译稿
-    clear_res = await update_segment_prompt(UpdateSegmentPromptRequest(
-        ep=1, segment_id=1, prompt="", project=tmp_project))
-    seg3 = next(s for s in clear_res["segments"] if s["segment_id"] == 1)
-    assert seg3["prompt_state"] == "ready"
+    assert seg2["full_prompt"] == ""
 
 
 @pytest.mark.anyio
 async def test_update_segment_card_recompiles_segment(tmp_project, monkeypatch):
-    from server.core.provider_router import ProviderRouter
-    async def mock_complete(*args, **kwargs):
+    from server.core import structured_llm
+
+    async def mock_run_text(*args, **kwargs):
         return MOCK_SEG_CARD
-    monkeypatch.setattr(ProviderRouter, "complete_text", mock_complete)
+
+    monkeypatch.setattr(structured_llm, "run_agent_text", mock_run_text)
     regen_req = RegenerateSegmentRequest(ep=1, segment_id=1, project=tmp_project)
     assert (await regenerate_segment(regen_req))["ok"] is True
 
-    # 编辑镜时长与动作 → 真源更新 + 该段自动重编译
+    # 未改视觉内容的保存仍可重编译
     req = UpdateSegmentCardRequest(
         ep=1, segment_id=1,
-        shots=[UpdateSegmentCardShot(no=1, dur_sec=8, action_cn="全新动作：陆沉掷杯而起。")],
+        shots=[
+            UpdateSegmentCardShot(no=1, dur_sec=5),
+            UpdateSegmentCardShot(no=2, dur_sec=5),
+            UpdateSegmentCardShot(no=3, dur_sec=5),
+        ],
         project=tmp_project,
     )
     res = await update_segment_card(req)
     assert res["ok"] is True and res["recompiled"] is True
     seg = next(s for s in res["segments"] if s["segment_id"] == 1)
-    assert seg["duration_sec"] == 8
-    assert seg["shots"][0]["description"] == "全新动作：陆沉掷杯而起。"
-    assert seg["shots"][0]["dur_sec"] == 8
-    # 台词在重编译中保留
+    assert seg["duration_sec"] == 15
     assert "我命由我不由天" in seg["full_prompt"]
+
+    prompt_paths = [
+        os.path.join(tmp_project, "prompts", "ch-001.md"),
+        os.path.join(tmp_project, "prompts", "ch-001.seedance.md"),
+        os.path.join(tmp_project, "h3", "h3-prompts-ch1.md"),
+    ]
+    before = {path: open(path, "rb").read() for path in prompt_paths}
+
+    # 改中文动作会作废旧英文动作：保存草稿成功，但不发布中英错配的提示词
+    changed = await update_segment_card(UpdateSegmentCardRequest(
+        ep=1, segment_id=1,
+        shots=[UpdateSegmentCardShot(no=1, dur_sec=5, action_cn="全新动作：陆沉掷杯而起。")],
+        project=tmp_project,
+    ))
+    assert changed["ok"] is True and changed["recompiled"] is False
+    changed_seg = next(s for s in changed["segments"] if s["segment_id"] == 1)
+    assert changed_seg["prompt_state"] == "stale"
+    assert changed_seg["shots"][0]["description"] == "全新动作：陆沉掷杯而起。"
+    assert changed_seg["full_prompt"] == ""
+    assert {path: open(path, "rb").read() for path in prompt_paths} == before
     # 资产码格式不合法被拒（格式校验在资产库为空时也生效）
     bad = UpdateSegmentCardRequest(
         ep=1, segment_id=1,
-        subjects=[{"slot": 1, "code": "BADCODE", "name": "不存在"}],
+        subjects=[{"slot": 1, "entity_id": "ENT-BAD-001", "look_id": "BADCODE", "name": "不存在"}],
         project=tmp_project,
     )
     with pytest.raises(Exception):
@@ -209,34 +259,44 @@ async def test_update_segment_card_recompiles_segment(tmp_project, monkeypatch):
 
 @pytest.mark.anyio
 async def test_regenerate_segment_stream_with_thinking(tmp_project, monkeypatch):
-    from server.core.provider_router import ProviderRouter
-    async def mock_stream_reasoning_and_text(*args, **kwargs):
+    import json
+
+    from server.core import structured_llm
+    from studio_core.storyboard_compiler import ChineseStreamFilter
+    from tests._stage_runner import run_stage_events
+
+    async def mock_run_stream(agent, *args, **kwargs):
+        assert agent._text_validate_fn(MOCK_SEG_CARD)[0] is True
         yield ("thinking", "先分析主角陆沉在退婚后的情绪...")
         yield ("thinking", "景别设计先特写后环绕...")
-        yield ("text", MOCK_SEG_CARD)
+        # 通道原语对 text 事件内置中文卡过滤器（[EN] 槽位静默吞掉），mock 保持同一行为
+        flt = ChineseStreamFilter()
+        visible = flt.feed(MOCK_SEG_CARD) + flt.flush()
+        yield ("text", visible)
 
-    monkeypatch.setattr(ProviderRouter, "stream_reasoning_and_text", mock_stream_reasoning_and_text)
+    monkeypatch.setattr(structured_llm, "run_agent_stream", mock_run_stream)
 
-    from server.routers.storyboard import regenerate_segment_stream
-    req = RegenerateSegmentRequest(ep=1, segment_id=1, project=tmp_project)
-    response = await regenerate_segment_stream(req)
-    assert response.status_code == 200
-
-    events = []
-    async for chunk in response.body_iterator:
-        events.append(chunk)
-
-    full_stream = "".join(events)
-    assert "event: thinking" in full_stream
-    assert "先分析主角陆沉" in full_stream
-    assert "event: text" in full_stream
+    events, _result, job = await run_stage_events(
+        "storyboard_segment",
+        {"project": tmp_project, "ep": 1, "segment_id": 1},
+    )
+    names = [name for name, _ in events]
+    assert job["status"] == "done"
+    assert "thinking" in names
+    assert any("先分析主角陆沉" in json.dumps(data, ensure_ascii=False)
+               for name, data in events if name == "thinking")
+    assert "text" in names
+    joined_text = "".join(
+        str(data.get("text") or "") for name, data in events if name == "text"
+    )
     # 中文分镜卡流式可见
-    assert "聚焦陆沉手中利刃与坚定双眸" in full_stream
+    assert "聚焦陆沉手中利刃与坚定双眸" in joined_text
     # [EN] 槽位被过滤器吞掉，不出现在 text 事件里
-    assert "[EN] summary" not in full_stream
-    assert "event: done" in full_stream
+    assert "[EN] summary" not in joined_text
+    assert names[-1] == "done", "成功终态只能有一个 done"
     # done 里的编译产物带中文台词
-    assert "<d>[Chinese] 我命由我不由天！</d>" in full_stream
+    done = events[-1][1]
+    assert "<d>[Chinese] 我命由我不由天！</d>" in json.dumps(done, ensure_ascii=False)
 
 
 def test_fallback_extracts_real_script_shots(tmp_project):
@@ -249,89 +309,59 @@ def test_fallback_extracts_real_script_shots(tmp_project):
     assert all(sh["action_cn"] for sh in shots), "每个兜底镜头都应带剧本动作"
     assert shots[0]["dialogue"], "剧本台词行应被提取进镜头"
 
+    # C-FALLBACK-RANGE@1：段长 clamp 从档位真源派生——显式传默认档区间与缺省调用输出等价
+    ranged = build_fallback_storyboard_json(
+        script, 1, [{"code": "CHR-001", "name": "陆沉", "kind": "character"}], 4.0, 15.0)
+    assert ranged == data
+
 
 @pytest.mark.anyio
 async def test_regenerate_retries_once_with_feedback(tmp_project, monkeypatch):
-    """第一次输出格式漂移 → 带错误反馈重试一次 → 第二次成功，不再直接报错。"""
-    from server.core.provider_router import ProviderRouter
+    """第一次输出格式漂移 → 校验拒绝并回喂错误反馈重试一次 → 第二次成功，不再直接报错。"""
+    from server.core import structured_llm
     garbage = "这是一段完全无关的自由文本，没有任何段头与镜头行。"
-    calls = {"n": 0, "prompts": []}
+    calls = {"n": 0, "feedback": []}
 
-    async def mock_complete(*args, **kwargs):
+    async def mock_run_text(agent, sys_prompt, user_prompt):
+        # 模拟 pydantic-ai graph 的内建校验重试：首轮输出漂移被 output_validator
+        # （agent._text_validate_fn）拒绝，错误文案经 ModelRetry 回喂后自动重发。
+        validate = getattr(agent, "_text_validate_fn", None)
+        raw = garbage
         calls["n"] += 1
-        calls["prompts"].append(kwargs.get("prompt") or (args[1] if len(args) > 1 else ""))
-        return garbage if calls["n"] == 1 else MOCK_SEG_CARD
+        if validate is not None:
+            ok, errors = validate(raw)
+            if not ok:
+                calls["feedback"].append("\n".join(errors))
+                raw = MOCK_SEG_CARD
+                calls["n"] += 1
+                validate(raw)
+        return raw
 
-    monkeypatch.setattr(ProviderRouter, "complete_text", mock_complete)
+    monkeypatch.setattr(structured_llm, "run_agent_text", mock_run_text)
     reg_res = await regenerate_segment(RegenerateSegmentRequest(ep=1, segment_id=1, project=tmp_project))
     assert reg_res["ok"] is True
     assert calls["n"] == 2, "解析失败必须恰好重试一次"
-    # 重试 prompt 必须携带纠正反馈
-    assert "上一次输出未达格式标准" in calls["prompts"][1]
+    # 重试必须由校验错误反馈驱动：首轮被拒且错误文案非空（ModelRetry 回喂内容）
+    assert calls["feedback"] and calls["feedback"][0].strip(), "校验失败必须产出回喂反馈"
     seg = reg_res["segment"]
     assert seg["shots"][0]["description"] == "聚焦陆沉手中利刃与坚定双眸。"
 
-
-@pytest.mark.anyio
-async def test_stream_overflow_guard_retries_with_higher_budget(monkeypatch):
-    """深度推理模型把 token 吃满（有思维链无正文）→ 自动提额静默重发，正文只出一遍。"""
-    from server.core.provider_router import ProviderRouter
-
-    calls = {"budgets": []}
-
-    async def fake_once(self, prompt, system_prompt, model, temperature, max_tokens):
-        calls["budgets"].append(max_tokens)
-        if max_tokens <= 4096:
-            yield ("thinking", "思考消耗全部预算...")
-            return
-        yield ("text", "真正的分镜正文")
-
-    monkeypatch.setattr(ProviderRouter, "_stream_reasoning_once", fake_once)
-    router = ProviderRouter.__new__(ProviderRouter)
-    router.cfg = type("Cfg", (), {"api_base": "https://api.test/v1", "api_key": "k",
-                                  "models": type("M", (), {"text": "m", "script": None})(), "model": "m"})()
-
-    chunks = []
-    beats = {"n": 0}
-    async for kind, text in router.stream_reasoning_and_text(
-        prompt="p", max_tokens=4096, on_activity=lambda: beats.__setitem__("n", beats["n"] + 1),
-    ):
-        chunks.append((kind, text))
-    assert [k for k, _ in chunks] == ["thinking", "notice", "text"], chunks
-    assert "8192" in chunks[1][1], "notice 必须透出重发后的预算，不再是纯静默"
-    assert chunks[-1][1] == "真正的分镜正文"
-    assert calls["budgets"] == [4096, 8192], "溢出后预算应翻倍重发"
-    # 静默重发期间没有任何 chunk 被转发，但内部 chunk 也要喂活性（on_activity）
-    assert beats["n"] >= 2, f"on_activity 应在重发期间触发，实际 {beats['n']} 次"
-
-    # 思考后正常出正文的模型：不触发重发
-    calls["budgets"].clear()
-
-    async def fake_once_ok(self, prompt, system_prompt, model, temperature, max_tokens):
-        calls["budgets"].append(max_tokens)
-        yield ("thinking", "短思考")
-        yield ("text", "正文")
-
-    monkeypatch.setattr(ProviderRouter, "_stream_reasoning_once", fake_once_ok)
-    chunks2 = [c async for c in router.stream_reasoning_and_text(prompt="p", max_tokens=4096)]
-    assert calls["budgets"] == [4096]
-    assert [k for k, _ in chunks2] == ["thinking", "text"]
 
 
 def test_storyboard_prompts_honor_project_overrides(tmp_project):
     """验证分镜系统指令与单段指令能精准响应 prompt_registry 中的剧目自定义覆盖。"""
     from server.core.prompt_registry import prompt_registry
-    from server.routers.storyboard import _episode_card_sys_prompt, _segment_card_sys_prompt, _segment_card_user_prompt
+    from server.routers.storyboard import _chapter_card_sys_prompt, _segment_card_sys_prompt, _segment_card_user_prompt
 
     # 默认值
-    def_sys = _episode_card_sys_prompt()
+    def_sys = _chapter_card_sys_prompt()
     assert "短剧分段分镜表" in def_sys or "中文分镜卡" in def_sys
 
     # 写入剧目级自定义覆盖
     prompt_registry.save_prompt_override(
         prompt_id="storyboard_card_director",
         system_prompt="【剧目专属】顶级动作短剧导演系统指令",
-        user_template="【剧目专属】请为第 {{ep}} 集规划分镜：\n{{script_content}}",
+        user_template="【剧目专属】请为第 {{chapter}} 章规划分镜：\n{{script_content}}",
         project_dir=tmp_project,
     )
     prompt_registry.save_prompt_override(
@@ -342,7 +372,7 @@ def test_storyboard_prompts_honor_project_overrides(tmp_project):
     )
 
     # 验证读取
-    ovr_sys = _episode_card_sys_prompt(target_dir=tmp_project)
+    ovr_sys = _chapter_card_sys_prompt(target_dir=tmp_project)
     assert ovr_sys == "【剧目专属】顶级动作短剧导演系统指令"
 
     ovr_seg_sys = _segment_card_sys_prompt(1, target_dir=tmp_project)
@@ -350,4 +380,188 @@ def test_storyboard_prompts_honor_project_overrides(tmp_project):
 
     ovr_seg_user = _segment_card_user_prompt(1, "对决开始", "叶飞", "", target_dir=tmp_project)
     assert "【剧目专属】重出片段：对决开始" in ovr_seg_user
+
+
+def _storyboard_artifact_bytes(project_dir):
+    from studio_core.storyboard_compiler import storyboard_path
+
+    paths = [
+        storyboard_path(project_dir, 1),
+        os.path.join(project_dir, "prompts", "ch-001.md"),
+        os.path.join(project_dir, "h3", "h3-prompts-ch1.md"),
+        os.path.join(project_dir, "prompts", "ch-001.seedance.md"),
+    ]
+    return {path: open(path, "rb").read() for path in paths}
+
+
+def test_unready_assets_save_draft_but_block_prompt_publish(tmp_project, monkeypatch):
+    import studio_core.storyboard_compiler as compiler
+    from server.routers.storyboard import _persist_storyboard_chapter
+
+    data, issues = compiler.parse_storyboard_card(
+        MOCK_SEG_CARD, 1, {"CHR-001": "陆沉"})
+    assert issues == []
+    with open(os.path.join(tmp_project, "04-素材接线单.md"), "w", encoding="utf-8") as handle:
+        handle.write("registry")
+    monkeypatch.setattr(compiler, "asset_entry_map", lambda _project: {
+        "CHR-001": {"code": "CHR-001", "name": "陆沉", "kind": "character",
+                    "description": "完整角色定义", "video_ready": False},
+    })
+    monkeypatch.setattr(compiler, "read_anchor_sections", lambda _project: {
+        "陆沉": {"lock": "Lu Chen in a black robe."},
+    })
+
+    compile_issues, validate_issues, recompiled = _persist_storyboard_chapter(
+        tmp_project, 1, data)
+    assert recompiled is False
+    assert validate_issues == []
+    assert any("没有 approved/video_ready 参考图" in issue for issue in compile_issues)
+    assert compiler.load_storyboard(tmp_project, 1)["segments"][0]["summary_en"]
+    assert not os.path.exists(os.path.join(tmp_project, "prompts", "ch-001.md"))
+
+
+@pytest.mark.anyio
+async def test_incomplete_regeneration_saves_draft_without_overwriting_prompts(tmp_project, monkeypatch):
+    from fastapi import HTTPException
+    from server.core import structured_llm
+    from studio_core.storyboard_compiler import load_storyboard
+
+    async def mock_complete(*args, **kwargs):
+        return MOCK_SEG_CARD
+
+    monkeypatch.setattr(structured_llm, "run_agent_text", mock_complete)
+    req = RegenerateSegmentRequest(ep=1, segment_id=1, project=tmp_project)
+    assert (await regenerate_segment(req))["ok"] is True
+    before = _storyboard_artifact_bytes(tmp_project)
+
+    incomplete_card = "\n".join(
+        line for line in MOCK_SEG_CARD.splitlines() if not line.startswith("[EN]"))
+
+    async def mock_incomplete(*args, **kwargs):
+        return incomplete_card
+
+    monkeypatch.setattr(structured_llm, "run_agent_text", mock_incomplete)
+    result = await regenerate_segment(req)
+    assert result["ok"] is True
+    assert result["recompiled"] is False
+    assert result["segment"]["prompt_state"] == "stale"
+    assert result["segment"]["full_prompt"] == ""
+    assert any("summary_en 不能为空" in issue for issue in result["issues"])
+    assert load_storyboard(tmp_project, 1)["segments"][0]["summary_en"] == ""
+    after = _storyboard_artifact_bytes(tmp_project)
+    for path in (os.path.join(tmp_project, "prompts", "ch-001.md"),
+                 os.path.join(tmp_project, "h3", "h3-prompts-ch1.md"),
+                 os.path.join(tmp_project, "prompts", "ch-001.seedance.md")):
+        assert after[path] == before[path]
+
+    with pytest.raises(HTTPException) as exc_info:
+        await export_storyboard_messages(chapter=1, project=tmp_project)
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.detail["code"] == "storyboard.not_delivery_ready"
+
+    with pytest.raises(HTTPException) as exc_info:
+        await export_segment_assets_zip(chapter=1, segment_id=1, project=tmp_project)
+    assert exc_info.value.status_code == 409
+    assert any("summary_en 不能为空" in issue
+               for issue in exc_info.value.detail["issues"])
+
+
+@pytest.mark.anyio
+async def test_invalid_card_edit_does_not_overwrite_existing_artifacts(tmp_project, monkeypatch):
+    from fastapi import HTTPException
+    from server.core import structured_llm
+
+    async def mock_run_text(*args, **kwargs):
+        return MOCK_SEG_CARD
+
+    monkeypatch.setattr(structured_llm, "run_agent_text", mock_run_text)
+    assert (await regenerate_segment(RegenerateSegmentRequest(
+        ep=1, segment_id=1, project=tmp_project)))["ok"] is True
+    before = _storyboard_artifact_bytes(tmp_project)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await update_segment_card(UpdateSegmentCardRequest(
+            ep=1, segment_id=1, summary_cn="{{TODO_summary}}", project=tmp_project))
+    assert exc_info.value.status_code == 422
+    assert _storyboard_artifact_bytes(tmp_project) == before
+
+
+@pytest.mark.anyio
+async def test_publish_io_failure_rolls_back_all_artifacts(tmp_project, monkeypatch):
+    from server.core import structured_llm
+    from studio_core.storyboard_compiler import load_storyboard
+    from server.routers.storyboard import _publish_storyboard_artifacts
+
+    async def mock_run_text(*args, **kwargs):
+        return MOCK_SEG_CARD
+
+    monkeypatch.setattr(structured_llm, "run_agent_text", mock_run_text)
+    assert (await regenerate_segment(RegenerateSegmentRequest(
+        ep=1, segment_id=1, project=tmp_project)))["ok"] is True
+    before = _storyboard_artifact_bytes(tmp_project)
+    real_replace = os.replace
+    calls = {"count": 0}
+
+    def fail_third_replace(src, dst):
+        calls["count"] += 1
+        if calls["count"] == 3:
+            raise OSError("simulated publish failure")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", fail_third_replace)
+    with pytest.raises(OSError, match="simulated publish failure"):
+        _publish_storyboard_artifacts(
+            tmp_project, 1, load_storyboard(tmp_project, 1), "new h3", "new seedance")
+    assert _storyboard_artifact_bytes(tmp_project) == before
+
+
+def test_structured_validators_reject_language_fallback(tmp_project):
+    from server.routers.storyboard import make_batch_validator, validate_segment_card
+
+    bad_card = MOCK_SEG_CARD.replace(
+        "[EN] summary: lu chen draws his blade, eyes fixed upward.",
+        "[EN] summary: N/A",
+    )
+    ok, errors, _ = validate_segment_card(tmp_project, 1, 1, bad_card)
+    assert ok is False
+    assert any("summary_en 不能填写 N/A" in issue for issue in errors)
+
+    batch_validator = make_batch_validator(tmp_project, 1)
+    batch_validator.batch_script = "陆沉拔剑。"
+    ok, errors = batch_validator(bad_card)
+    assert ok is False
+    assert any("summary_en 不能填写 N/A" in issue for issue in errors)
+
+    incomplete_card = "\n".join(
+        line for line in MOCK_SEG_CARD.splitlines() if not line.startswith("[EN]"))
+    ok, errors, parsed = validate_segment_card(tmp_project, 1, 1, incomplete_card)
+    assert ok is True, errors
+    assert parsed["summary_en"] == ""
+    ok, errors = batch_validator(incomplete_card)
+    assert ok is True, errors
+
+
+@pytest.mark.anyio
+async def test_media_dialogue_edit_preserves_closed_mouth_state(tmp_project, monkeypatch):
+    from server.core import structured_llm
+
+    async def mock_run_text(*args, **kwargs):
+        return MOCK_SEG_CARD
+
+    monkeypatch.setattr(structured_llm, "run_agent_text", mock_run_text)
+    assert (await regenerate_segment(RegenerateSegmentRequest(
+        ep=1, segment_id=1, project=tmp_project)))["ok"] is True
+    result = await update_segment_card(UpdateSegmentCardRequest(
+        ep=1,
+        segment_id=1,
+        shots=[UpdateSegmentCardShot(
+            no=1,
+            dialogue=[{"speaker": "陆沉", "mode": "media", "media": "广播", "line": "通知全军集合。"}],
+        )],
+        project=tmp_project,
+    ))
+    assert result["ok"] is True
+    prompt = result["segments"][0]["full_prompt"]
+    assert "says through the radio speaker" in prompt
+    assert "while their lips remain completely closed." in prompt
 

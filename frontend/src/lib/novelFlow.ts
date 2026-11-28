@@ -1,8 +1,8 @@
 /**
  * C-FLOW@1 · 流式事件内核（novelFlow）
  *
- * 职责：把「拆分集」与「写剧本」两类流式事件归并成
- * 「消息流 + 集列表 + 阶段状态 + 一句人话」，供 NovelFlowPage（T3）直接渲染。
+ * 职责：把「按章生成」与「写剧本」两类流式事件归并成
+ * 「消息流 + 章列表 + 阶段状态 + 一句人话」，供 NovelFlowPage（T3）直接渲染。
  *
  * 边界（契约 §2.1.3）：
  * - 纯函数，无 IO：不发请求、不碰 DOM / URL / window、不读时间、不写 console。
@@ -14,19 +14,25 @@
  */
 
 /**
- * 三态类型唯一定义在 `api/client.ts`（C-FRONTEND-PROMPTS@1）。
+ * 三态类型唯一定义在 `api/streaming.ts`（C-FRONTEND-PROMPTS@1）。
  * 这里只做类型转发：保留既有调用方从本模块导入 PromptStatus 的路径，
  * 但不再复制第二份定义，避免两处漂移。
  */
 import type {
-  AssetExtractEpisodeResult,
+  AssetExtractChapterResult,
   AssetExtractSummary,
   PromptStatus,
   PromptsPreflightResponse,
-  StoryboardCompletionResponse,
-  VideoModelEpisodeNotices,
-} from "@/api/client"
-import type { AssetListItem, AssetUpdateItem, StudioTask, StyleModel } from "@/types"
+  VideoModelChapterNotices,
+} from "@/api/streaming"
+import type { MediaRole } from "@/api/actions"
+import type {
+  AssetListItem,
+  RegistryIdentity,
+  RegistryLook,
+  StudioTask,
+  StyleModel,
+} from "@/types"
 
 export type { PromptStatus }
 
@@ -37,18 +43,18 @@ export interface FlowSkill {
   /** 界面展示名，逐字固定 */
   name: "drama-planner" | "drama-writer" | "drama-assets" | "drama-storyboard"
   /** 界面展示动作，逐字固定 */
-  action: "读原著" | "拆分集" | "写剧本" | "资产清单" | "出分镜"
+  action: "读原著" | "章节规划" | "写剧本" | "资产清单" | "出分镜"
 }
 
 export const FLOW_SKILLS: {
   planner_read: FlowSkill // { id: "planner",    name: "drama-planner",    action: "读原著" }
-  planner_split: FlowSkill // { id: "planner",   name: "drama-planner",    action: "拆分集" }
+  planner_plan: FlowSkill // { id: "planner",   name: "drama-planner",    action: "章节规划" }
   writer_script: FlowSkill // { id: "writer",    name: "drama-writer",     action: "写剧本" }
   assets: FlowSkill // { id: "assets",     name: "drama-assets",     action: "资产清单" }
   storyboard: FlowSkill // { id: "storyboard",  name: "drama-storyboard", action: "出分镜" }
 } = {
   planner_read: { id: "planner", name: "drama-planner", action: "读原著" },
-  planner_split: { id: "planner", name: "drama-planner", action: "拆分集" },
+  planner_plan: { id: "planner", name: "drama-planner", action: "章节规划" },
   writer_script: { id: "writer", name: "drama-writer", action: "写剧本" },
   // 资产清单是写剧本与出分镜之间的独立一步：只登记与定号，不自动出图
   assets: { id: "assets", name: "drama-assets", action: "资产清单" },
@@ -62,32 +68,23 @@ export type FlowPhase =
   | "failed" // 某一环节失败，等用户点重试
   | "cancelled" // 用户主动停止
 
-/** 五步：读原著 → 拆分集 → 写剧本 → 资产清单 → 出分镜 */
+/** 五步：读原著 → 按章生成 → 写剧本 → 资产清单 → 出分镜 */
 export type FlowStep =
   | "read_source"
-  | "plan_episodes"
+  | "plan_chapters"
   | "write_script"
   | "asset_list"
   | "storyboard"
 
-export interface FlowEpisodePreview {
-  ep: number // 集号，>=1
+export interface FlowChapterPreview {
+  chapter: number // 章号，>=1（编号恒等式：章号 = chapter_plan.chapters 条目）
   title: string // 可为空串，禁止前端造标题
-  /** 折算时长（后端 estimated_seconds：代码按字数折算的单集事实值）；缺失/非正数/NaN → null。
-   *  与 targetSeconds 分列传递（C-UI-DURATION@1），不再用目标时长兜底合并成单值。
-   *  C-CHARS-BASIS@1 起不再是分集行展示主值：段数估算等内部消费沿用 */
-  seconds: number | null
-  /** 这一集的目标时长（后端 target_seconds）；null 表示后端未给。供密度偏差提示与按集写剧本使用 */
-  targetSeconds: number | null
-  /** 本集原料字数（C-CHARS-BASIS@1）：分集行展示主值，直取后端 chars；缺失/非数/负数 → null。
-   *  旧后端未透出时为 undefined，组件按没给处理：不推算、不编造，原料行不渲染 */
+  /** 本章剧情摘要（后端 ChapterPlanItem.summary）；后端没给就保持空串，不编造 */
+  summary: string
+  /** 本章末尾钩子（后端 ChapterPlanItem.hook）；后端没给就保持空串，不编造 */
+  hook: string
+  /** 本章原料字数（后端 chars）：直取后端；缺失/非数/负数 → null，不推算、不编造 */
   chars?: number | null
-  /** 本集原料下限（后端 chars_floor，按该集目标派生）：0 表示后端算不出对照区间，与缺失同义 */
-  charsFloor?: number | null
-  /** 本集原料上限（后端 chars_ceiling）：口径同 charsFloor */
-  charsCeiling?: number | null
-  segments: number | null // 约多少段；null 表示无法按 C-STYLE@1 规则推出
-  chapters: number[] // 来源章节号，升序去重；空数组表示未给
 }
 
 export interface FlowMessage {
@@ -96,17 +93,17 @@ export interface FlowMessage {
   /** 面向用户的一句中文，禁止技术词（见 humanProgress） */
   text: string
   /** 只有 kind==="episode" 时非空 */
-  episode?: FlowEpisodePreview
+  episode?: FlowChapterPreview
   /**
    * 场景卡标记（kind==="text" 且由 preview 事件落成）：场景卡是独立的展示块，
    * 同技能的正文流不得拼进场景卡——appendScriptText 靠它把正文流在场景卡处切开。
    */
   scene?: boolean
   /**
-   * 多集资产提取时，这条消息属于哪一集；单集消息与其它技能的消息不带。
-   * 过程区据此显示「第 X 集」徽标，并保证不同集的思考 / 正文各自合并、互不拼接。
+   * 多章资产提取时，这条消息属于哪一章；单章消息与其它技能的消息不带。
+   * 过程区据此显示「第 X 章」徽标，并保证不同章的思考 / 正文各自合并、互不拼接。
    */
-  ep?: number
+  chapter?: number
   /**
    * 资产提取细分阶段：如 "prompt" 代表资产高保真提示词与四格三视图生成阶段
    */
@@ -259,24 +256,12 @@ export function requestStatusTone(request: FlowRequestState): RequestStatusTone 
  * - stale：产物存在但源或产物已变，需要重新生成。
  *
  * 真源始终是后端按编译锁哈希判定的磁盘状态；这里只是最近一次结果的缓存。
- * 类型的唯一定义在 `api/client.ts`，本模块只转发（见文件顶部的 re-export）。
+ * 类型的唯一定义在 `api/streaming.ts`，本模块只转发（见文件顶部的 re-export）。
  */
-
-export const STORYBOARD_COMPLETION_CONFIRMATION =
-  "仅补全缺失字段，保留已有有效字段和段落；每个受影响段最多调用模型 2 次，会产生模型费用。不全文重写，不自动编译提示词，也不代表自动成片或已通过媒体验证。补全后仍需校验资产和时长，再手动编译提示词。"
-
-/** 未绑定或过期资料必须先显式刷新，不能沿用旧响应的「仅补缺」建议。 */
-export function canCompleteStoryboard(preflight?: PromptsPreflightResponse): boolean {
-  if (!preflight || preflight.can_refresh === true || (preflight.stale_fields?.length ?? 0) > 0) return false
-  if (typeof preflight.can_complete === "boolean") return preflight.can_complete
-  return preflight.model_missing === true || preflight.blockers.some((item) =>
-    /h3\.model/.test(`${item.code} ${item.message}`) && /missing|缺失|不存在/i.test(`${item.code} ${item.message}`),
-  )
-}
 
 export function promptPreflightNotices(preflight: PromptsPreflightResponse): string[] {
   const missing = [...new Set(preflight.missing_fields ?? [])]
-  const needsRefresh = preflight.can_refresh === true || (preflight.stale_fields?.length ?? 0) > 0
+  const needsRefresh = (preflight.stale_fields?.length ?? 0) > 0
   // 缺内容不再等于「不能生成」：只要 can_compile 为真，它就是提醒而不是阻断
   const blocking = preflight.can_compile === false
   const missingPreview = missing.slice(0, 6).join("、")
@@ -302,40 +287,21 @@ export function promptPreflightNotices(preflight: PromptsPreflightResponse): str
   return [...new Set(notices)]
 }
 
-/** 不把部分落盘当成成功，也不丢弃 422 的服务端结果。 */
-export function storyboardCompletionOf(body: unknown): StoryboardCompletionResponse | null {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return null
-  const value = body as Record<string, unknown>
-  if (typeof value.saved !== "boolean" || typeof value.complete !== "boolean"
-    || !Array.isArray(value.missing_fields) || !isPromptStatus(value.prompts_status)) return null
-  return body as StoryboardCompletionResponse
-}
-
-export function storyboardCompletionNotices(result: StoryboardCompletionResponse): string[] {
-  return [
-    result.saved
-      ? result.complete ? "缺失内容已保存；尚未编译提示词。" : "部分补全已保存；内容待补全，尚未编译提示词。"
-      : "本次没有保存新的补全内容。",
-    // 这里只保留本次操作结果；当前缺项由操作后重新读取的预检唯一负责。
-    ...[...new Set([result.message, result.error].filter((text): text is string => Boolean(text)))],
-  ]
-}
-
 /** 内容就绪与提示词编译分开表述；编译锁有效不代表已经可出片。 */
 export function promptStateLabel(status: PromptStatus, preflight?: PromptsPreflightResponse): {
   label: string
   tone: "muted" | "success" | "destructive"
 } {
-  if (preflight?.can_refresh === true || (preflight?.stale_fields?.length ?? 0) > 0) {
+  if ((preflight?.stale_fields?.length ?? 0) > 0) {
     return { label: "分段资料待刷新", tone: "destructive" }
   }
   if (preflight?.readiness === "draft") {
     return {
-      label: preflight.can_rebuild_model ? "分镜模型未生成（可免费重建）" : "分镜模型未生成",
+      label: "分镜真源未生成",
       tone: "muted",
     }
   }
-  if (canCompleteStoryboard(preflight) || preflight?.readiness === "needs_completion") {
+  if (preflight?.readiness === "needs_completion") {
     return { label: "内容待补全", tone: "muted" }
   }
   if (preflight?.readiness === "blocked") {
@@ -380,18 +346,16 @@ const FLOW_THINKING_OMITTED_TAIL = /…（思考内容过长，已省略约 \d+ 
 export interface FlowPlanSummary {
   planId: string
   revision: number
-  episodeCount: number
-  episodes: FlowEpisodePreview[]
-  /** 后端 planning_method；chapter_direct 是「一章一集」快速草稿，不是语义分集。 */
-  planningMethod?: string
+  chapterCount: number
+  chapters: FlowChapterPreview[]
 }
 
 /**
- * 每一集「写剧本」这件事的状态：
+ * 每一章「写剧本」这件事的状态：
  * running（正在写）→ done（写成）/ failed（没写成，可重试）。
- * 只记录本轮会话里真正发起过的集；没记录 = 还没写。
+ * 只记录本轮会话里真正发起过的章；没记录 = 还没写。
  */
-export type FlowEpisodeScriptStatus = "running" | "done" | "failed"
+export type FlowChapterScriptStatus = "running" | "done" | "failed"
 
 /**
  * 一次出分镜失败时后端带回的资产清单计数（资产门禁的只读观测字段）。
@@ -420,7 +384,7 @@ export interface FlowState {
   phase: FlowPhase
   step: FlowStep | null
   messages: FlowMessage[]
-  episodes: FlowEpisodePreview[]
+  episodes: FlowChapterPreview[]
   plan: FlowPlanSummary | null
   /** 剧本已接收的正文字数（用于"已经写了多少字"），不保存全文 */
   scriptChars: number
@@ -435,42 +399,42 @@ export interface FlowState {
   errorDetail: string
   /** 当前这一轮「请大模型」的状态；与 phase 各管一段，互不覆盖 */
   request: FlowRequestState
-  /** 每集写剧本状态，key 为集号；reducer 只做纯记录，时序由页面层编排 */
-  scriptStatus: Record<number, FlowEpisodeScriptStatus>
-  /** 每集没写成时的逐条原因（后端最多给 20 条，这里原样保存） */
+  /** 每章写剧本状态，key 为章号；reducer 只做纯记录，时序由页面层编排 */
+  scriptStatus: Record<number, FlowChapterScriptStatus>
+  /** 每章没写成时的逐条原因（后端最多给 20 条，这里原样保存） */
   scriptIssues: Record<number, string[]>
   /**
 
-   * 每集资产清单是否已锁定，key 为集号（分镜准入的内存口径）。
+   * 每章资产清单是否已锁定，key 为章号（分镜准入的内存口径）。
    * 来源：挂载恢复（hub 的 asset_locked）与清单接口的 locked 字段。
-   * 没有记录视为「还没确认」，页面会按集拉一次清单把 false 显式落账；
+   * 没有记录视为「还没确认」，页面会按章拉一次清单把 false 显式落账；
    * 分镜卡只在明确为 false 时显示「待整理资产」（旧调用点行为不变）。
    */
   assetLocked: Record<number, boolean>
-  /** 每集出分镜状态，key 为集号；口径与 scriptStatus 相同（running / done / failed） */
-  storyboardStatus: Record<number, FlowEpisodeScriptStatus>
-  /** 每集没出成时的逐条原因（后端最多给 20 条，这里原样保存） */
+  /** 每章出分镜状态，key 为章号；口径与 scriptStatus 相同（running / done / failed） */
+  storyboardStatus: Record<number, FlowChapterScriptStatus>
+  /** 每章没出成时的逐条原因（后端最多给 20 条，这里原样保存） */
   storyboardIssues: Record<number, string[]>
   /**
-   * 每集「不拦截的系统说明」，key 为集号；与 storyboardIssues（真错误）严格分离。
+   * 每章「不拦截的系统说明」，key 为章号；与 storyboardIssues（真错误）严格分离。
    * 来源只有后端的 warnings 字段：成功与失败都可能带，从不参与成败判定。
    */
   storyboardWarnings: Record<number, string[]>
   /**
-   * 每集最近一次出分镜失败时后端带回的资产清单计数，key 为集号。
+   * 每章最近一次出分镜失败时后端带回的资产清单计数，key 为章号。
    * 只用于失败卡的一行只读说明；不参与成败判定，成功或后端没带时不落账。
    */
   storyboardAssetStats: Record<number, StoryboardAssetStats>
   /**
-   * 每集「按当前出片模型重判」的段长条目（warnings + errors），key 为集号。
+   * 每章「按当前出片模型重判」的段长条目（warnings + errors），key 为章号。
    * 与 storyboardWarnings 是两个独立状态：后者是出分镜那一次的结果，
    * 这里是切换模型后免费重判的结果；切换成功时整份替换，绝不与旧模型并存。
    */
-  segmentNotices: Record<number, VideoModelEpisodeNotices>
-  /** 每集已经收到的镜头摘要（分镜过程的预览文本，按到达顺序累计） */
+  segmentNotices: Record<number, VideoModelChapterNotices>
+  /** 每章已经收到的镜头摘要（分镜过程的预览文本，按到达顺序累计） */
   storyboardShots: Record<number, string[]>
   /**
-   * 每集视频提示词三态，key 为集号；缺省按 missing 展示（读取侧 status ?? "missing"）。
+   * 每章视频提示词三态，key 为章号；缺省按 missing 展示（读取侧 status ?? "missing"）。
    * 来源：挂载恢复 / 预检 / 编译 / 出分镜结果；分镜失败或被重置时不清除。
    */
   promptStatus: Record<number, PromptStatus>
@@ -504,12 +468,12 @@ export const initialFlowState: FlowState = {
 }
 
 /**
- * 挂载恢复的一集：后端已落盘的每集状态。
- * - done：这一集的剧本已经写成（正稿在盘）；
- * - failed：这一集留有失败稿，可带最多 3 条逐条原因。
+ * 挂载恢复的一章：后端已落盘的每章状态。
+ * - done：这一章的剧本已经写成（正稿在盘）；
+ * - failed：这一章留有失败稿，可带最多 3 条逐条原因。
  */
-export interface FlowEpisodeRestoreItem {
-  ep: number
+export interface FlowChapterRestoreItem {
+  chapter: number
   status: "done" | "failed"
   /** status==="failed" 时可带的逐条原因；后端最多给 3 条，这里原样保存 */
   issues?: string[]
@@ -530,70 +494,70 @@ export type FlowAction =
   | { type: "request_failed"; detail: string }
   | { type: "cancelled" }
   | { type: "replan" }
-  /* 每集状态：页面层在发起 / 收尾一集时分发，reducer 只改 scriptStatus / scriptIssues */
-  | { type: "episode_started"; ep: number }
-  | { type: "episode_done"; ep: number }
-  | { type: "episode_failed"; ep: number; issues?: string[] }
-  | { type: "episode_reset"; ep: number }
+  /* 每章状态：页面层在发起 / 收尾一章时分发，reducer 只改 scriptStatus / scriptIssues */
+  | { type: "episode_started"; chapter: number }
+  | { type: "episode_done"; chapter: number }
+  | { type: "episode_failed"; chapter: number; issues?: string[] }
+  | { type: "episode_reset"; chapter: number }
   /**
-   * 落盘复核兜底：请求没收到完成信号（断线 / 超时 / 被掐），但这一集的正稿
-   * 已经在后端盘上。集状态由页面先按 episode_done / episode_regenerated 落账；
+   * 落盘复核兜底：请求没收到完成信号（断线 / 超时 / 被掐），但这一章的正稿
+   * 已经在后端盘上。章状态由页面先按 episode_done / episode_regenerated 落账；
    * 这个动作只负责把「请求失败」的状态条与错误文案收回、追加一句提示，
    * 并把整链从 failed 拉回可继续的运行态（调用方随后照常收尾）。
    */
   | { type: "draft_persisted"; text: string }
   /**
-   * 重新生成成功：这一集的剧本被新稿覆盖（后端已同步作废该集旧分镜产物），
+   * 重新生成成功：这一章的剧本被新稿覆盖（后端已同步作废该章旧分镜产物），
    * 内存里把旧分镜状态一并清掉——不手写特判，全部由既有状态机推导。
    */
-  | { type: "episode_regenerated"; ep: number }
+  | { type: "episode_regenerated"; chapter: number }
   /**
    * 资产清单锁定状态变化：页面已先调清单接口成功，这里只落账。
-   * 同值重复下发必须保持原引用（幂等），非法集号一律忽略。
+   * 同值重复下发必须保持原引用（幂等），非法章号一律忽略。
    */
-  | { type: "asset_lock_changed"; ep: number; locked: boolean }
-  /** 每集状态恢复：后端已落盘的每集状态（只补空白，不覆盖进行中 / 已失败 / 已完成） */
-  | { type: "episodes_restored"; items: readonly FlowEpisodeRestoreItem[] }
+  | { type: "asset_lock_changed"; chapter: number; locked: boolean }
+  /** 每章状态恢复：后端已落盘的每章状态（只补空白，不覆盖进行中 / 已失败 / 已完成） */
+  | { type: "episodes_restored"; items: readonly FlowChapterRestoreItem[] }
   /**
-   * 资产清单提取的流式事件：一次请求只提一集，事件与写剧本 / 分镜同构。
+   * 资产清单提取的流式事件：一次请求只提一章，事件与写剧本 / 分镜同构。
    * thinking 走合并的思考块、text 走合并的正文块（JSON 原样保留），
    * 生命周期事件（request_started / request_finished）只落请求状态与一句过程提示。
    */
   | { type: "asset_event"; event: string; data: Record<string, unknown> }
-  /* 出分镜：与写剧本同构的每集状态与流式事件；事件随 ep 带入（一次请求只出一集） */
-  | { type: "storyboard_event"; ep: number; event: string; data: Record<string, unknown> }
-  | { type: "storyboard_started"; ep: number }
+  /* 出分镜：与写剧本同构的每章状态与流式事件；事件随 chapter 带入（一次请求只出一章） */
+  | { type: "storyboard_event"; chapter: number; event: string; data: Record<string, unknown> }
+  | { type: "storyboard_started"; chapter: number }
   /** 出分镜完成：可选带后端的提示词三态；不带时保留内存里的旧值 */
-  | { type: "storyboard_done"; ep: number; warnings?: string[]; promptsStatus?: PromptStatus }
+  | { type: "storyboard_done"; chapter: number; warnings?: string[]; promptsStatus?: PromptStatus }
   | {
       type: "storyboard_failed"
-      ep: number
+      chapter: number
       issues?: string[]
       warnings?: string[]
-      /** 后端响应真带了 asset_stats 才传；不带时清掉该集上一轮残留 */
+      /** 后端响应真带了 asset_stats 才传；不带时清掉该章上一轮残留 */
       assetStats?: StoryboardAssetStats
     }
-  | { type: "storyboard_reset"; ep: number }
+  | { type: "storyboard_reset"; chapter: number }
   /**
-   * 切换出片模型成功后，把该集灰栏里旧模型留下的段长条目换掉。
+   * 切换出片模型成功后，把该章灰栏里旧模型留下的段长条目换掉。
    * 只动 storyboardWarnings，不改出分镜状态、不改 prompt 三态；空数组删键。
    */
-  | { type: "storyboard_warnings"; ep: number; warnings: readonly string[] }
+  | { type: "storyboard_warnings"; chapter: number; warnings: readonly string[] }
   /**
    * 出片模型重判：只更新段长条目状态（warnings + errors），不碰分镜内容。
-   * 一组一集（segment_notices），或整份结果（segment_notices_all，用于挂载与切换）。
+   * 一组一章（segment_notices），或整份结果（segment_notices_all，用于挂载与切换）。
    */
-  | { type: "segment_notices"; ep: number; notices: VideoModelEpisodeNotices }
-  | { type: "segment_notices_all"; byEp: Record<number, VideoModelEpisodeNotices> }
-  /** 分镜状态恢复：后端已出过分镜的集号与镜头预览（只补空白，不覆盖进行中 / 已失败 / 已完成） */
+  | { type: "segment_notices"; chapter: number; notices: VideoModelChapterNotices }
+  | { type: "segment_notices_all"; byEp: Record<number, VideoModelChapterNotices> }
+  /** 分镜状态恢复：后端已出过分镜的章号与镜头预览（只补空白，不覆盖进行中 / 已失败 / 已完成） */
   | {
       type: "storyboard_restored"
       eps: readonly number[]
       shots?: Record<number, readonly string[]>
     }
   /* 视频提示词状态：只记录后端判定的三态，不在这里推导哈希 */
-  | { type: "prompt_status"; ep: number; status: PromptStatus }
-  | { type: "prompts_restored"; items: readonly { ep: number; status: PromptStatus }[] }
+  | { type: "prompt_status"; chapter: number; status: PromptStatus }
+  | { type: "prompts_restored"; items: readonly { chapter: number; status: PromptStatus }[] }
 
 /** 消息流上限（行为 1）：只保留最近 N 条，丢弃最旧的 */
 export const FLOW_MESSAGE_LIMIT = 400
@@ -626,7 +590,7 @@ export function toPositiveInt(value: unknown): number | null {
 
 /**
  * 既有口径：后端只发整数，收到小数时按整数化处理而不是判脏
- * （episodeOf 与其它既有 per-episode 动作沿用此语义，保持 R7.2 既有单测不变）。
+ * （chapterOfWork 与其它既有 per-chapter 动作沿用此语义，保持既有单测不变）。
  */
 function toIntegerPositive(value: unknown): number | null {
   const parsed = toInteger(value)
@@ -659,8 +623,8 @@ function sameTextList(a: readonly string[] | undefined, b: readonly string[] | u
 
 /** 两份段长条目是否逐条相同（warnings / errors 各自保序比较；缺项视为不同） */
 function sameNotices(
-  a: VideoModelEpisodeNotices | undefined,
-  b: VideoModelEpisodeNotices,
+  a: VideoModelChapterNotices | undefined,
+  b: VideoModelChapterNotices,
 ): boolean {
   if (!a) return false
   return sameTextList(a.warnings, b.warnings) && sameTextList(a.errors, b.errors)
@@ -694,28 +658,28 @@ function withSeq(state: FlowState, seq: number): FlowState {
 }
 
 /* ------------------------------------------------------------------------ *
- * 集列表与消息流的归并
+ * 章列表与消息流的归并
  * ------------------------------------------------------------------------ */
 
-/** 按 ep 升序去重：同 ep 后到覆盖先到（行为 1）。不设条数上限。 */
-function mergeEpisodes(
-  current: readonly FlowEpisodePreview[],
-  incoming: readonly FlowEpisodePreview[],
-): FlowEpisodePreview[] {
-  const byEp = new Map<number, FlowEpisodePreview>()
-  for (const episode of current) byEp.set(episode.ep, episode)
-  for (const episode of incoming) byEp.set(episode.ep, episode)
-  return Array.from(byEp.values()).sort((a, b) => a.ep - b.ep)
+/** 按 chapter 升序去重：同 chapter 后到覆盖先到（行为 1）。不设条数上限。 */
+function mergeChapters(
+  current: readonly FlowChapterPreview[],
+  incoming: readonly FlowChapterPreview[],
+): FlowChapterPreview[] {
+  const byChapter = new Map<number, FlowChapterPreview>()
+  for (const chapter of current) byChapter.set(chapter.chapter, chapter)
+  for (const chapter of incoming) byChapter.set(chapter.chapter, chapter)
+  return Array.from(byChapter.values()).sort((a, b) => a.chapter - b.chapter)
 }
 
 interface MessageDraft {
   skill: FlowSkill
   text: string
   kind: FlowMessage["kind"]
-  episode?: FlowEpisodePreview
+  episode?: FlowChapterPreview
   scene?: boolean
-  /** 多集资产提取的集号；undefined 表示单集或非资产消息 */
-  ep?: number
+  /** 多章资产提取的章号；undefined 表示单章或非资产消息 */
+  chapter?: number
   /** 资产提取细分阶段，如 "prompt" */
   phase?: string
   /** 规划轨迹结构化步骤（trace_step 事件专用） */
@@ -727,7 +691,7 @@ interface MessageDraft {
  *
  * 场景：SSE 重连 / 后端重复派发 say、progress 时会原样重发同一句话，
  * 界面上就会并排出现两行逐字相同的「正在让模型读这一批原著」。
- * 只对过程提示类（progress / skill）生效：换技能、换 kind、换集一律不算重复
+ * 只对过程提示类（progress / skill）生效：换技能、换 kind、换章一律不算重复
  * （不得跨技能去重）；正文 / 思考 / 错误各有自己的合并与追加语义，不在这里拦截。
  */
 function isAdjacentDuplicate(last: FlowMessage | undefined, draft: MessageDraft): boolean {
@@ -735,7 +699,7 @@ function isAdjacentDuplicate(last: FlowMessage | undefined, draft: MessageDraft)
   if (draft.kind !== "progress" && draft.kind !== "skill") return false
   if (last.kind !== draft.kind) return false
   if (last.skill.id !== draft.skill.id || last.skill.action !== draft.skill.action) return false
-  if ((last.ep ?? null) !== (draft.ep ?? null)) return false
+  if ((last.chapter ?? null) !== (draft.chapter ?? null)) return false
   return last.text === draft.text
 }
 
@@ -765,8 +729,8 @@ function appendMessages(
     if (draft.episode) message.episode = draft.episode
     // 场景卡同理：只有 preview 落成的消息才带 scene，正文消息保持干净
     if (draft.scene) message.scene = true
-    // 只有多集资产提取的消息才带集号，单集消息不出现无意义的 undefined 键
-    if (draft.ep !== undefined) message.ep = draft.ep
+    // 只有多章资产提取的消息才带章号，单章消息不出现无意义的 undefined 键
+    if (draft.chapter !== undefined) message.chapter = draft.chapter
     if (draft.phase !== undefined) message.phase = draft.phase
     // 规划轨迹（trace_step）专用：只有带结构化步骤的消息才挂 trace
     if (draft.trace) message.trace = draft.trace
@@ -861,34 +825,34 @@ function settleRequest(
 }
 
 /**
- * 链级终态（finished / failed / cancelled）时收回「这一集还在写 / 还在出分镜」的标记。
+ * 链级终态（finished / failed / cancelled）时收回「这一章还在写 / 还在出分镜」的标记。
  *
  * scriptStatus / storyboardStatus 的 running 是页面判定「正在生成」的唯一口径：
- * 分集任务卡、章节钻取画布、停止按钮、连出队列的下一集选择都读它。
+ * 章节规划任务卡、章节钻取画布、停止按钮、连出队列的下一章选择都读它。
  * 只要有一条退出路径没落到 done / failed / reset（换代提前 return、连接被掐、
- * 后端还在收尾时用户点了停止、SSE 结算帧丢失），那一集就会永远显示生成中，
+ * 后端还在收尾时用户点了停止、SSE 结算帧丢失），那一章就会永远显示生成中，
  * 且「停止生成」点了也不动——这正是这类 bug 的根因，不该靠每个调用点自觉补一刀。
  *
  * 规则：
  * - 只动 running；已落账的 done / failed 原样保留（成果与失败原因与收尾无关）；
  * - 没有 running 时返回同一引用，保住既有幂等断言与展开状态，不制造额外重渲染。
  */
-function releaseRunningEpisodes(state: FlowState): FlowPatch {
+function releaseRunningChapters(state: FlowState): FlowPatch {
   const withoutRunning = (
-    map: Record<number, FlowEpisodeScriptStatus>,
-  ): Record<number, FlowEpisodeScriptStatus> => {
+    map: Record<number, FlowChapterScriptStatus>,
+  ): Record<number, FlowChapterScriptStatus> => {
     if (!Object.values(map).includes("running")) return map
-    const next: Record<number, FlowEpisodeScriptStatus> = {}
+    const next: Record<number, FlowChapterScriptStatus> = {}
     for (const [key, value] of Object.entries(map)) {
       if (value !== "running") next[Number(key)] = value
     }
     return next
   }
-  // 逐集说明（失败原因）跟着它标记的集一起收回：挂在「没在写」的集上没有意义，
+  // 逐章说明（失败原因）跟着它标记的章一起收回：挂在「没在写」的章上没有意义，
   // 口径与 episode_reset 一致。分镜的镜头数据 / 提醒属于结果数据，不在收尾时连带删除。
   const withoutEps = <T,>(
     map: Record<number, T>,
-    status: Record<number, FlowEpisodeScriptStatus>,
+    status: Record<number, FlowChapterScriptStatus>,
   ): Record<number, T> => {
     const dropped = Object.keys(status).filter((key) => status[Number(key)] === "running")
     if (dropped.length === 0) return map
@@ -909,7 +873,7 @@ function releaseRunningEpisodes(state: FlowState): FlowPatch {
 /**
  * 新的模型阶段开始时，把上一轮已经结束的请求状态清掉。
  *
- * 分集跑完后状态条停在「本轮完成，用时 X」，紧接着就是写剧本。
+ * 章节规划跑完后状态条停在「本轮完成，用时 X」，紧接着就是写剧本。
  * 如果只等后端的 request_started，事件稍晚或丢失时状态条会一直黏着上一轮的用时。
  * - 读原著是本地解析、不发模型请求，保持原状；
  * - waiting / streaming 说明那一轮还没结束，不被新的 start 打断。
@@ -955,12 +919,12 @@ function appendThinking(
   ep?: number,
 ): FlowState {
   const last = state.messages[state.messages.length - 1]
-  // 合并必须同技能、同集：多集提取时第 1 集的思考与第 2 集的思考各自成条，绝不拼接
+  // 合并必须同技能、同章：多章提取时第 1 章的思考与第 2 章的思考各自成条，绝不拼接
   if (
     last &&
     last.kind === "thinking" &&
     last.skill.id === skill.id &&
-    (last.ep ?? null) === (ep ?? null)
+    (last.chapter ?? null) === (ep ?? null)
   ) {
     // 已经到达上限时，这里的合并结果与原文一致，直接返回（不再造新对象）
     const merged = capThinkingText(stripThinkingNote(last.text) + text)
@@ -969,7 +933,7 @@ function appendThinking(
     messages[messages.length - 1] = { ...last, text: merged }
     return commit(state, { messages })
   }
-  return appendFrom(state, [{ skill, kind: "thinking", text: capThinkingText(text), ep }])
+  return appendFrom(state, [{ skill, kind: "thinking", text: capThinkingText(text), chapter: ep }])
 }
 
 /**
@@ -989,27 +953,27 @@ function appendScriptText(
   ep?: number,
 ): FlowState {
   const last = state.messages[state.messages.length - 1]
-  // 正文合并同样按集隔离：多集提取时不同集的 JSON 正文不得拼进同一条
+  // 正文合并同样按章隔离：多章提取时不同章的 JSON 正文不得拼进同一条
   if (
     last &&
     last.kind === "text" &&
     !last.scene &&
     last.skill.id === skill.id &&
-    (last.ep ?? null) === (ep ?? null)
+    (last.chapter ?? null) === (ep ?? null)
   ) {
     const messages = state.messages.slice()
     messages[messages.length - 1] = { ...last, text: last.text + text }
     return commit(state, { ...patch, messages })
   }
-  return appendFrom(state, [{ skill, kind: "text", text, ep }], patch)
+  return appendFrom(state, [{ skill, kind: "text", text, chapter: ep }], patch)
 }
 
 /** 后端提示「思考被截断」：在最后一条思考末尾补一句人话；没有思考块就不造。 */
 function markThinkingTruncated(state: FlowState, ep?: number): FlowState {
   const last = state.messages[state.messages.length - 1]
   if (!last || last.kind !== "thinking") return state
-  // 多集时只给同一集的最后一条思考补说明，不跨集改上一条
-  if ((last.ep ?? null) !== (ep ?? null)) return state
+  // 多章时只给同一章的最后一条思考补说明，不跨章改上一条
+  if ((last.chapter ?? null) !== (ep ?? null)) return state
   if (last.text.endsWith(FLOW_THINKING_TRUNCATED_NOTE)) return state
   const messages = state.messages.slice()
   messages[messages.length - 1] = {
@@ -1023,10 +987,10 @@ function markThinkingTruncated(state: FlowState, ep?: number): FlowState {
  * 后端心跳「这段思考太长、已经省略了 N 字，但模型还在写」。
  *
  * 三种落法：
- * - 已有同集思考块 → 把提示挂在它末尾；同一字数不重复追加（事件重发幂等），
+ * - 已有同章思考块 → 把提示挂在它末尾；同一字数不重复追加（事件重发幂等），
  *   字数变大时只刷新最后一句，不堆出一串同义句；
  * - 还没有思考块 → 单独造一条 kind="thinking" 的消息，让「省略了内容」有地方落；
- * - 跨集（ep 不同）→ 不挂到上一条，另造一条，绝不把第 2 集的提示写进第 1 集。
+ * - 跨章（ep 不同）→ 不挂到上一条，另造一条，绝不把第 2 章的提示写进第 1 章。
  *
  * 只动 thinking 消息本身，不碰正文 text 的合并逻辑。
  */
@@ -1038,17 +1002,17 @@ function markThinkingOmitted(
 ): FlowState {
   const note = flowThinkingOmittedNote(omittedChars)
 
-  // 从后往前找最后一条同集思考消息；找不到就另起一条
+  // 从后往前找最后一条同章思考消息；找不到就另起一条
   let index = -1
   for (let cursor = state.messages.length - 1; cursor >= 0; cursor -= 1) {
     const message = state.messages[cursor]
     if (message.kind !== "thinking") continue
-    if ((message.ep ?? null) !== (ep ?? null)) continue
+    if ((message.chapter ?? null) !== (ep ?? null)) continue
     index = cursor
     break
   }
   if (index === -1) {
-    return appendFrom(state, [{ skill, kind: "thinking", text: note, ep }])
+    return appendFrom(state, [{ skill, kind: "thinking", text: note, chapter: ep }])
   }
 
   const last = state.messages[index]
@@ -1148,16 +1112,18 @@ function traceStepOf(data: Record<string, unknown>): PlanTraceStep | null {
 function batchText(data: Record<string, unknown>): string {
   const index = toIntegerPositive(data.batch_index)
   const total = toIntegerPositive(data.batch_total)
-  const done = toNonNegativeInt(data.completed_episodes)
+  const done = toNonNegativeInt(data.completed_chapters)
   if (index !== null && total !== null && done !== null)
-    return `第 ${index}/${total} 批完成，目前已拆出 ${done} 集`
-  if (done !== null) return `已拆出 ${done} 集`
+    return `第 ${index}/${total} 批完成，已生成 ${done} 章`
+  if (done !== null) return `已生成 ${done} 章`
   if (index !== null && total !== null) return `第 ${index}/${total} 批完成`
   return ""
 }
 
-function episodeText(episode: FlowEpisodePreview): string {
-  return episode.title ? `已拆出第 ${episode.ep} 集：${episode.title}` : `已拆出第 ${episode.ep} 集`
+function chapterText(chapter: FlowChapterPreview): string {
+  return chapter.title
+    ? `已生成第 ${chapter.chapter} 章：${chapter.title}`
+    : `已生成第 ${chapter.chapter} 章`
 }
 
 /**
@@ -1189,7 +1155,7 @@ function reducePlanEvent(
   const stage = typeof data.stage === "string" ? data.stage : ""
 
   // 请求状态 / 思考过程与业务事件同通道，先统一拦一层
-  const lifecycle = reduceLifecycleEvent(state, event, data, FLOW_SKILLS.planner_split)
+  const lifecycle = reduceLifecycleEvent(state, event, data, FLOW_SKILLS.planner_plan)
   if (lifecycle !== undefined) return lifecycle
 
   switch (event) {
@@ -1197,8 +1163,8 @@ function reducePlanEvent(
     case "job_resumed":
       return appendFrom(
         state,
-        [{ skill: FLOW_SKILLS.planner_split, kind: "skill", text: "开始拆分集" }],
-        { phase: "running", step: "plan_episodes" },
+        [{ skill: FLOW_SKILLS.planner_plan, kind: "skill", text: "开始按章生成" }],
+        { phase: "running", step: "plan_chapters" },
       )
 
     case "progress": {
@@ -1208,8 +1174,8 @@ function reducePlanEvent(
       if (!text) return state
       return appendFrom(
         state,
-        [{ skill: FLOW_SKILLS.planner_split, kind: "progress", text }],
-        { phase: "running", step: "plan_episodes" },
+        [{ skill: FLOW_SKILLS.planner_plan, kind: "progress", text }],
+        { phase: "running", step: "plan_chapters" },
       )
     }
 
@@ -1220,31 +1186,31 @@ function reducePlanEvent(
       if (!trace || !label) return state
       return appendFrom(
         state,
-        [{ skill: FLOW_SKILLS.planner_split, kind: "progress", text: label, trace }],
-        { phase: "running", step: "plan_episodes" },
+        [{ skill: FLOW_SKILLS.planner_plan, kind: "progress", text: label, trace }],
+        { phase: "running", step: "plan_chapters" },
       )
     }
 
+    case "chapter_preview":
     case "episode_preview": {
-      // segments 需要 C-STYLE@1 的 numbers，本函数拿不到，故留 null 交给页面用
-      // segmentsFor(preview.seconds, numbers) 现算（契约 episodeOf 的 numbers 入参）。
-      const episode = episodeOf(data.episode, null)
-      if (!episode) return state
+      // 逐章预览：优先读新事件名 chapter_preview，兼容旧事件名的载荷键
+      const chapter = planItemOf(data.chapter_preview ?? data.episode)
+      if (!chapter) return state
       return appendFrom(
         state,
         [
           {
-            skill: FLOW_SKILLS.planner_split,
+            skill: FLOW_SKILLS.planner_plan,
             kind: "episode",
-            text: episodeText(episode),
-            episode,
+            text: chapterText(chapter),
+            episode: chapter,
           },
         ],
         {
           phase: "running",
-          step: "plan_episodes",
-          episodes: mergeEpisodes(state.episodes, [episode]),
-          // 模型已经开始产出分集：等待中的请求算「已响应」
+          step: "plan_chapters",
+          episodes: mergeChapters(state.episodes, [chapter]),
+          // 模型已经开始产出章节：等待中的请求算「已响应」
           request: requestWithModelOutput(state.request),
         },
       )
@@ -1255,48 +1221,50 @@ function reducePlanEvent(
       if (!text) return state
       return appendFrom(
         state,
-        [{ skill: FLOW_SKILLS.planner_split, kind: "progress", text }],
+        [{ skill: FLOW_SKILLS.planner_plan, kind: "progress", text }],
         {
           phase: "running",
-          step: "plan_episodes",
+          step: "plan_chapters",
           request: requestWithModelOutput(state.request),
         },
       )
     }
 
     case "plan_saved": {
-      // 唯一可信的分集结果：plan.episodes 全量覆盖，绝不与已收到的预览合并
+      // 唯一可信的章节计划结果：plan.chapters 全量覆盖，绝不与已收到的预览合并
       const summary = planSummaryOf(data.plan)
       if (!summary) return state
       return appendFrom(
         state,
         [
           {
-            skill: FLOW_SKILLS.planner_split,
+            skill: FLOW_SKILLS.planner_plan,
             kind: "text",
-            text: `分集已经拆好，共 ${summary.episodeCount} 集${sourceCharsNoteOf(data.plan)}`,
+            text: `章节计划已经生成，共 ${summary.chapterCount} 章`,
           },
         ],
         {
           phase: "running",
-          step: "plan_episodes",
+          step: "plan_chapters",
           plan: summary,
-          episodes: summary.episodes,
-          // 分集结果已经落定，说明这一轮模型确实响应过
+          episodes: summary.chapters,
+          // 章节计划已经落定，说明这一轮模型确实响应过
           request: requestWithModelOutput(state.request),
         },
       )
     }
 
-    case "job_failed": {
+    case "job_failed":
+    case "error": {
       // 兜底文案逐字不变（既有契约），真实原因另放 hint + 折叠详情：
       // 余额不足这类错误，只给「重试」会让人一直白点。
+      // "error" 是 durable 台账的终态事件名（worker fail_job 落库），与旧名 job_failed 同口径。
       const raw = failureRawOf(data)
       const advice = planFailureAdvice(raw)
       return commit(state, {
         phase: "failed",
-        step: "plan_episodes",
-        error: humanProgress("job_failed", data) || "拆分集没成功",
+        step: "plan_chapters",
+        error: humanProgress("job_failed", data) || "按章生成没成功",
         errorHint: advice.hint,
         errorDetail: raw,
         request: settleRequest(state.request, "failed"),
@@ -1304,15 +1272,17 @@ function reducePlanEvent(
     }
 
     case "job_cancelled":
+    case "cancelled":
     // job_interrupted 是 C-HTTP-PLAN@1 定义的中断终态（§2.2.2），
     // 对用户而言与「停止」同义，故一并归到 cancelled；契约表未列，属向后兼容澄清。
+    // "cancelled" 是 durable 台账的终态事件名（cancel_job_record 落库），同口径收尾。
     // 既然是同一种收尾，就必须做同一件收尾动作：后端重启把任务打断时，前端可能正挂着
-    // 某一集的 running，不收回来就一直显示「生成中」，且再点停止也无效（请求早没了）。
+    // 某一章的 running，不收回来就一直显示「生成中」，且再点停止也无效（请求早没了）。
     case "job_interrupted":
       return commit(state, {
         phase: "cancelled",
         request: settleRequest(state.request, "idle"),
-        ...releaseRunningEpisodes(state),
+        ...releaseRunningChapters(state),
       })
 
     default:
@@ -1403,6 +1373,21 @@ function reduceScriptEvent(
       })
     }
 
+    case "text": {
+      // durable 流的真实事件名（script_runner emit_delta("text", ...)）：
+      // 与 log 事件共用同一正文归并落点，保留 log 兼容旧灰度端点。
+      // stage 缺省（部分旧端点不带）同样接受，只挡住确属于其它阶段的帧。
+      if (stage && stage !== "script_draft") return state
+      const text = typeof data.text === "string" ? data.text : ""
+      if (!text) return state
+      return appendScriptText(state, FLOW_SKILLS.writer_script, text, {
+        phase: "running",
+        step: "write_script",
+        scriptChars: state.scriptChars + text.length,
+        request: requestWithModelOutput(state.request),
+      })
+    }
+
     case "preview": {
       // 后端会把同一场景重复推送：连续相同文本只保留一条
       if (data.kind !== "script_scene") return state
@@ -1443,7 +1428,7 @@ function reduceScriptEvent(
     }
 
     case "done": {
-      // 连写第 2 集起按「正在写的集」说话；没有每集状态记录时保持旧文案
+      // 连写第 2 章起按「正在写的章」说话；没有每章状态记录时保持旧文案
       let runningEp: number | null = null
       for (const [key, value] of Object.entries(state.scriptStatus)) {
         if (value === "running") {
@@ -1451,7 +1436,7 @@ function reduceScriptEvent(
           break
         }
       }
-      const text = runningEp !== null && runningEp !== 1 ? `第 ${runningEp} 集剧本写好了` : "第一集剧本写好了"
+      const text = runningEp !== null && runningEp !== 1 ? `第 ${runningEp} 章剧本写好了` : "第一章剧本写好了"
       // 不改 phase：整链结束的确认态由调用方发 finished 决定。
       // 终态说明先写、正文收尾句放最后：前者进常显的 notesText（日志最后一行
       // 变成「已写完」），后者保持既有「最后一条消息」契约与 `last()` 断言不变。
@@ -1475,10 +1460,10 @@ function reduceScriptEvent(
  *
  * 与写剧本共用同一套生命周期事件（request_started / thinking /
  * request_finished），但技能标签、进度文案、镜头摘要都按分镜自己的口径：
- * - preview（kind="storyboard_shot"）不进消息流，累计成这一集的镜头摘要，
+ * - preview（kind="storyboard_shot"）不进消息流，累计成这一章的镜头摘要，
  *   供分镜卡的「查看分镜」展示；
  * - error 不改 phase：分镜的成败显示在分镜卡上，不把整条链拖成失败。
- * ep 由页面层随 action 带入（一次请求只出一集），reducer 不猜归属。
+ * ep 由页面层随 action 带入（一次请求只出一章），reducer 不猜归属。
  * ------------------------------------------------------------------------ */
 
 /** 分镜进度的文案表。同一 stage 的受众动作与写剧本不同（交出去的是剧本），单独一张表；空串表示不面向用户 */
@@ -1486,7 +1471,7 @@ function storyboardProgressText(data: Record<string, unknown>): string {
   const stage = typeof data.stage === "string" ? data.stage : ""
   switch (stage) {
     case "request":
-      return "正在把这一集的剧本交给分镜模型"
+      return "正在把这一章的剧本交给分镜模型"
     case "model_request":
       return "模型正在思考"
     case "model_response":
@@ -1532,6 +1517,40 @@ function reduceStoryboardEvent(
         phase: "running",
         step: "storyboard",
       })
+    }
+
+    case "text": {
+      // durable 流的真实事件名（storyboard_runner emit_delta("text", ...)）：
+      // 中文分镜卡草稿正文按增量合并进同一条正文消息。与 log 事件同一落点，
+      // 保留 log 兼容旧灰度端点。
+      const text = typeof data.text === "string" ? data.text : ""
+      if (!text) return state
+      return appendScriptText(state, FLOW_SKILLS.storyboard, text, {
+        phase: "running",
+        step: "storyboard",
+        request: requestWithModelOutput(state.request),
+      })
+    }
+
+    case "batch": {
+      // storyboard_runner 的批次推进帧（{index,total,message}）：写一条过程提示，
+      // 刷新活跃态——批次间隔可能长达数分钟，没有这条用户会以为已经卡死。
+      const index = toIntegerPositive(data.index)
+      const total = toIntegerPositive(data.total)
+      const rawMessage = typeof data.message === "string" ? data.message.trim() : ""
+      const text =
+        rawMessage ||
+        (index !== null && total !== null ? `第 ${index}/${total} 批分镜生成中` : "")
+      if (!text) return state
+      return appendFrom(
+        state,
+        [{ skill: FLOW_SKILLS.storyboard, kind: "progress", text }],
+        {
+          phase: "running",
+          step: "storyboard",
+          request: requestWithModelOutput(state.request),
+        },
+      )
     }
 
     case "preview": {
@@ -1582,18 +1601,18 @@ function reduceStoryboardEvent(
  * ------------------------------------------------------------------------ */
 
 /**
- * done 的 payload 里是否含「降级完成」的集：
- * 单集响应直接带 degraded；多集响应看 summary.degraded 与逐集 episodes。
+ * done 的 payload 里是否含「降级完成」的章：
+ * 单章响应直接带 degraded；多章响应看 summary.degraded 与逐章 chapters。
  */
 function assetDoneDegraded(data: Record<string, unknown>): boolean {
   const payload = recordOf(data.payload)
   const summary = recordOf(payload.summary)
-  // 有集真没提成：整轮仍是失败，不能被同批其它集的「降级完成」盖过去
+  // 有章真没提成：整轮仍是失败，不能被同批其它章的「降级完成」盖过去
   if (typeof summary.failed === "number" && summary.failed > 0) return false
   if (payload.degraded === true) return true
   if (typeof summary.degraded === "number" && summary.degraded > 0) return true
-  return Array.isArray(payload.episodes)
-    ? payload.episodes.some((item) => recordOf(item).degraded === true)
+  return Array.isArray(payload.chapters)
+    ? payload.chapters.some((item) => recordOf(item).degraded === true)
     : false
 }
 
@@ -1602,12 +1621,12 @@ function reduceAssetEvent(
   event: string,
   data: Record<string, unknown>,
 ): FlowState {
-  // 多集事件带公共字段 ep / index / total；单集事件不新增这些字段，全部按 undefined 处理。
+  // 多章事件带公共字段 chapter / index / total；单章事件不新增这些字段，全部按 undefined 处理。
   // phase 只在提示词阶段出现，缺省按清单阶段（C-ASSET-MULTI@1）。
-  const ep = typeof data.ep === "number" ? data.ep : undefined
+  const ep = typeof data.chapter === "number" ? data.chapter : undefined
   const phase = data.phase === "prompt" ? "prompt" : "list"
 
-  // 请求状态 / 思考过程与正文同通道，先统一拦一层；思考按集归属，绝不跨集合并
+  // 请求状态 / 思考过程与正文同通道，先统一拦一层；思考按章归属，绝不跨章合并
   const lifecycle = reduceLifecycleEvent(state, event, data, FLOW_SKILLS.assets, ep)
 
   switch (event) {
@@ -1617,14 +1636,14 @@ function reduceAssetEvent(
       const total = typeof data.total === "number" ? data.total : null
       const text =
         ep !== undefined
-          ? `第 ${ep} 集${index !== null && total !== null ? `（${index}/${total}）` : ""}· ${
+          ? `第 ${ep} 章${index !== null && total !== null ? `（${index}/${total}）` : ""}· ${
               phase === "prompt" ? "生成提示词" : "提取清单"
             }`
           : phase === "prompt"
             ? "开始生成资产提示词"
             : "开始提资产清单"
       return appendFrom(lifecycle, [
-        { skill: FLOW_SKILLS.assets, kind: "progress", text, ep, phase },
+        { skill: FLOW_SKILLS.assets, kind: "progress", text, chapter: ep, phase },
       ])
     }
 
@@ -1640,7 +1659,7 @@ function reduceAssetEvent(
       return lifecycle ?? state
 
     case "text": {
-      // 模型正文就是清单 JSON：原样累积、不格式化、不改写；多集按集各自成条
+      // 模型正文就是清单 JSON：原样累积、不格式化、不改写；多章按章各自成条
       const text = typeof data.text === "string" ? data.text : ""
       if (!text) return state
       return appendScriptText(
@@ -1657,15 +1676,15 @@ function reduceAssetEvent(
       // 已识别到的资产由页面用后端交回的降级清单刷新。
       // 取消时后端可能先发过 ok:false 的 request_finished，状态条要一并退回空闲，
       // 否则会显示「这次请求没成功」与「已停止」自相矛盾。
-      // 多集：收起「已在第 X 集停止」，并说明已完成 / 未开始的集数（C-ASSET-MULTI@1）。
+      // 多章：收起「已在第 X 章停止」，并说明已完成 / 未开始的章数（C-ASSET-MULTI@1）。
       const payload = recordOf(data.payload)
       const summary = recordOf(payload.summary)
       const stoppedAtEp = typeof summary.stopped_at_ep === "number" ? summary.stopped_at_ep : null
-      const finished = Array.isArray(payload.episodes) ? payload.episodes.length : 0
+      const finished = Array.isArray(payload.chapters) ? payload.chapters.length : 0
       const skipped = typeof summary.skipped === "number" ? summary.skipped : 0
       const text =
         stoppedAtEp !== null
-          ? `已在第 ${stoppedAtEp} 集停止：已完成 ${finished} 集，未开始 ${skipped} 集`
+          ? `已在第 ${stoppedAtEp} 章停止：已完成 ${finished} 章，未开始 ${skipped} 章`
           : "已停止，已保留能识别到的资产"
       return appendFrom(
         state,
@@ -1682,7 +1701,7 @@ function reduceAssetEvent(
       const issues = issuesOf(data)
       return appendFrom(
         state,
-        [{ skill: FLOW_SKILLS.assets, kind: "error", text: issueTextOf(main, issues), ep }],
+        [{ skill: FLOW_SKILLS.assets, kind: "error", text: issueTextOf(main, issues), chapter: ep }],
         {
           request: {
             status: "failed",
@@ -1708,7 +1727,7 @@ function reduceAssetEvent(
           ),
         })
       }
-      // 多集：整批汇总由页面 notice 统一给出，消息流不再追加第二条
+      // 多章：整批汇总由页面 notice 统一给出，消息流不再追加第二条
       if (ep !== undefined && data.payload !== undefined) {
         return lifecycle ?? state
       }
@@ -1792,8 +1811,8 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
         ...NO_FAILURE,
         // 整链跑完却一直没收到 request_finished 时，状态条也要收尾
         request: settleRequest(state.request, "done"),
-        // 链级收尾：不该再有集挂在「进行中」
-        ...releaseRunningEpisodes(state),
+        // 链级收尾：不该再有章挂在「进行中」
+        ...releaseRunningChapters(state),
       })
 
     case "failed":
@@ -1803,9 +1822,9 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
         errorHint: planFailureAdvice(action.message).hint,
         errorDetail: "",
         request: settleRequest(state.request, "failed"),
-        // 链级失败同样收回进行中标记：失败集由 episode_failed 单独标红，
+        // 链级失败同样收回进行中标记：失败章由 episode_failed 单独标红，
         // 不能被一条悬挂的 running 说成「还在生成」
-        ...releaseRunningEpisodes(state),
+        ...releaseRunningChapters(state),
       })
 
     case "request_failed":
@@ -1823,25 +1842,25 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
         request: settleRequest(state.request, "idle"),
         // 停止必须收回进行中标记：改编剧本 / 资产 / 分镜的画布与「停止生成」按钮
         // 都由它派生，漏收就是「点了停止还停在生成中 UI」。口径与 episode_reset 一致
-        // ——running 直接删除（回到「没记录＝还没写」），已写成 / 已失败的集不受影响。
-        ...releaseRunningEpisodes(state),
+        // ——running 直接删除（回到「没记录＝还没写」），已写成 / 已失败的章不受影响。
+        ...releaseRunningChapters(state),
       })
 
     case "replan":
       return resetForReplan(state)
 
     case "episode_started": {
-      const ep = toIntegerPositive(action.ep)
+      const ep = toIntegerPositive(action.chapter)
       if (ep === null) return state
       if (state.scriptStatus[ep] === "running") return state
-      // 重写这一集：旧的一轮失败原因不再保留
+      // 重写这一章：旧的一轮失败原因不再保留
       const scriptIssues = { ...state.scriptIssues }
       delete scriptIssues[ep]
       return commit(state, { scriptStatus: { ...state.scriptStatus, [ep]: "running" }, scriptIssues })
     }
 
     case "episode_done": {
-      const ep = toIntegerPositive(action.ep)
+      const ep = toIntegerPositive(action.chapter)
       if (ep === null) return state
       if (state.scriptStatus[ep] === "done") return state
       return commit(state, { scriptStatus: { ...state.scriptStatus, [ep]: "done" } })
@@ -1851,8 +1870,8 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
       // 重新生成成功：新稿覆盖旧稿（scriptStatus 回到 done），但旧分镜不再
       // 有效（后端 invalidate_episode_downstream 已同步清掉），内存里一并删掉。
       // 旧的一轮失败原因也一并清掉（口径与 episode_started 一致）。全部键都
-      // 本就不存在时（理论上不发生，重新生成的对象必是已写好的集）原引用返回。
-      const ep = toIntegerPositive(action.ep)
+      // 本就不存在时（理论上不发生，重新生成的对象必是已写好的章）原引用返回。
+      const ep = toIntegerPositive(action.chapter)
       if (ep === null) return state
       const hadStoryboard = state.storyboardStatus[ep] !== undefined
       const hadShots = state.storyboardShots[ep] !== undefined
@@ -1867,7 +1886,7 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
       ) {
         return state
       }
-      const scriptStatus: Record<number, FlowEpisodeScriptStatus> = {
+      const scriptStatus: Record<number, FlowChapterScriptStatus> = {
         ...state.scriptStatus,
         [ep]: "done",
       }
@@ -1892,9 +1911,9 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
     }
 
     case "draft_persisted": {
-      // 只读复核证明正稿已在盘：请求本身没收到完成信号，但这一集是可用的。
+      // 只读复核证明正稿已在盘：请求本身没收到完成信号，但这一章是可用的。
       // - 状态条从 failed 收回 done，顶部不再说「这一轮没跑完」；
-      // - 整链从 failed 拉回运行态（调用方随后照常 finished / 继续下一集）；
+      // - 整链从 failed 拉回运行态（调用方随后照常 finished / 继续下一章）；
       // - 追加一条过程提示（kind="progress"，不是红色 error），把失败降级为提示。
       const text = action.text.trim()
       if (!text) return state
@@ -1910,7 +1929,7 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
     }
 
     case "episode_failed": {
-      const ep = toIntegerPositive(action.ep)
+      const ep = toIntegerPositive(action.chapter)
       if (ep === null) return state
       const issues = action.issues && action.issues.length > 0 ? action.issues : null
       const scriptIssues = { ...state.scriptIssues }
@@ -1920,7 +1939,7 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
     }
 
     case "episode_reset": {
-      const ep = toIntegerPositive(action.ep)
+      const ep = toIntegerPositive(action.chapter)
       if (ep === null) return state
       if (state.scriptStatus[ep] === undefined && state.scriptIssues[ep] === undefined) return state
       const scriptStatus = { ...state.scriptStatus }
@@ -1932,32 +1951,32 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
 
 
     case "asset_lock_changed": {
-      // 清单锁定只影响本集的分镜准入：同值重复下发保持原引用（幂等）
-      const ep = toIntegerPositive(action.ep)
+      // 清单锁定只影响本章的分镜准入：同值重复下发保持原引用（幂等）
+      const ep = toIntegerPositive(action.chapter)
       if (ep === null) return state
       if (state.assetLocked[ep] === action.locked) return state
       return commit(state, { assetLocked: { ...state.assetLocked, [ep]: action.locked } })
     }
 
     case "episodes_restored": {
-      // 每集状态恢复：只补空白记录，绝不覆盖进行中 / 已完成 / 已失败
+      // 每章状态恢复：只补空白记录，绝不覆盖进行中 / 已完成 / 已失败
       let changed = false
       let issuesChanged = false
       const scriptStatus = { ...state.scriptStatus }
       const scriptIssues = { ...state.scriptIssues }
       for (const item of action.items) {
-        const ep = toIntegerPositive(item?.ep)
-        if (ep === null) continue
-        if (scriptStatus[ep] !== undefined) continue
+        const chapter = toIntegerPositive(item?.chapter)
+        if (chapter === null) continue
+        if (scriptStatus[chapter] !== undefined) continue
         if (item.status === "failed") {
-          scriptStatus[ep] = "failed"
+          scriptStatus[chapter] = "failed"
           // 失败恢复带逐条原因时原样落账；没带就不造空数组，口径与 episode_failed 一致
           if (Array.isArray(item.issues) && item.issues.length > 0) {
-            scriptIssues[ep] = [...item.issues]
+            scriptIssues[chapter] = [...item.issues]
             issuesChanged = true
           }
         } else {
-          scriptStatus[ep] = "done"
+          scriptStatus[chapter] = "done"
         }
         changed = true
       }
@@ -1973,26 +1992,26 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
       return reduceAssetEvent(state, action.event, action.data)
 
     case "storyboard_event": {
-      const ep = toIntegerPositive(action.ep)
+      const ep = toIntegerPositive(action.chapter)
       if (ep === null) return state
       return reduceStoryboardEvent(state, ep, action.event, action.data)
     }
 
     case "storyboard_started": {
-      const ep = toIntegerPositive(action.ep)
+      const ep = toIntegerPositive(action.chapter)
       if (ep === null) return state
       if (state.storyboardStatus[ep] === "running") return state
-      // 重出这一集：上一轮的失败原因、提醒与镜头摘要都不再保留
+      // 重出这一章：上一轮的失败原因、提醒与镜头摘要都不再保留
       const storyboardIssues = { ...state.storyboardIssues }
       delete storyboardIssues[ep]
       const storyboardWarnings = { ...state.storyboardWarnings }
       delete storyboardWarnings[ep]
       const storyboardShots = { ...state.storyboardShots }
       delete storyboardShots[ep]
-      // 重出这一集：上一轮失败时带回的清单计数一并清掉，新一轮会重新带
+      // 重出这一章：上一轮失败时带回的清单计数一并清掉，新一轮会重新带
       const storyboardAssetStats = { ...state.storyboardAssetStats }
       delete storyboardAssetStats[ep]
-      // 重出这一集：上一轮按旧模型重判的段长条目一并清掉，新一轮结果会重新写入
+      // 重出这一章：上一轮按旧模型重判的段长条目一并清掉，新一轮结果会重新写入
       const segmentNotices = { ...state.segmentNotices }
       delete segmentNotices[ep]
       return commit(state, {
@@ -2006,7 +2025,7 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
     }
 
     case "storyboard_done": {
-      const ep = toIntegerPositive(action.ep)
+      const ep = toIntegerPositive(action.chapter)
       if (ep === null) return state
       const current = state.storyboardWarnings[ep]
       // 出分镜完成可带后端的提示词三态：带了就写，没带保留旧值
@@ -2044,7 +2063,7 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
     }
 
     case "storyboard_failed": {
-      const ep = toIntegerPositive(action.ep)
+      const ep = toIntegerPositive(action.chapter)
       if (ep === null) return state
       const issues = action.issues && action.issues.length > 0 ? action.issues : null
       const storyboardIssues = { ...state.storyboardIssues }
@@ -2058,7 +2077,7 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
         delete storyboardWarnings[ep]
       }
       // 清单三计数只跟「响应真带了 asset_stats」落账；网络失败 / 编译失败 /
-      // 旧版本后端不带时清掉该集上一轮残留，绝不补造
+      // 旧版本后端不带时清掉该章上一轮残留，绝不补造
       const storyboardAssetStats = { ...state.storyboardAssetStats }
       if (action.assetStats) {
         storyboardAssetStats[ep] = {
@@ -2077,7 +2096,7 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
     }
 
     case "storyboard_reset": {
-      const ep = toIntegerPositive(action.ep)
+      const ep = toIntegerPositive(action.chapter)
       if (ep === null) return state
       if (
         state.storyboardStatus[ep] === undefined &&
@@ -2109,7 +2128,7 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
 
     case "storyboard_warnings": {
       // 切换出片模型成功后，只替换灰栏里的旧段长条目；不动出分镜状态与提示词三态
-      const ep = toIntegerPositive(action.ep)
+      const ep = toIntegerPositive(action.chapter)
       if (ep === null) return state
       const current = state.storyboardWarnings[ep]
       const incoming = action.warnings ?? []
@@ -2126,19 +2145,19 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
     }
 
     case "segment_notices": {
-      // 段长消息的 ep 必须是正整数本身：小数不截断、不落账，避免覆盖别的集
-      const ep = toPositiveInt(action.ep)
+      // 段长消息的 chapter 必须是正整数本身：小数不截断、不落账，避免覆盖别的章
+      const ep = toPositiveInt(action.chapter)
       if (ep === null) return state
       const warnings = action.notices?.warnings ?? []
       const errors = action.notices?.errors ?? []
-      // 两个数组都空：删掉该集键，不留空对象
+      // 两个数组都空：删掉该章键，不留空对象
       if (warnings.length === 0 && errors.length === 0) {
         if ((state.segmentNotices ?? {})[ep] === undefined) return state
         const segmentNotices = { ...state.segmentNotices }
         delete segmentNotices[ep]
         return commit(state, { segmentNotices })
       }
-      const next: VideoModelEpisodeNotices = { warnings: [...warnings], errors: [...errors] }
+      const next: VideoModelChapterNotices = { warnings: [...warnings], errors: [...errors] }
       if (sameNotices((state.segmentNotices ?? {})[ep], next)) return state
       return commit(state, {
         segmentNotices: { ...state.segmentNotices, [ep]: next },
@@ -2147,7 +2166,7 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
 
     case "segment_notices_all": {
       // 挂载恢复与切换成功都是整份替换：只保留非空项，键统一转成正整数
-      const next: Record<number, VideoModelEpisodeNotices> = {}
+      const next: Record<number, VideoModelChapterNotices> = {}
       for (const [key, notices] of Object.entries(action.byEp ?? {})) {
         // HTTP 响应的键是字符串，这里显式 Number(key) 后再做严格的整数校验
         const ep = toPositiveInt(Number(key))
@@ -2201,8 +2220,8 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
     }
 
     case "prompt_status": {
-      // 单集更新：后端预检 / 编译 / 出分镜结果给出的三态，原样落账
-      const ep = toIntegerPositive(action.ep)
+      // 单章更新：后端预检 / 编译 / 出分镜结果给出的三态，原样落账
+      const ep = toIntegerPositive(action.chapter)
       if (ep === null) return state
       if (!isPromptStatus(action.status)) return state
       if (state.promptStatus[ep] === action.status) return state
@@ -2210,14 +2229,14 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
     }
 
     case "prompts_restored": {
-      // 批量恢复：挂载时按磁盘哈希恢复三态，坏值 / 非法集号跳过，绝不补造
+      // 批量恢复：挂载时按磁盘哈希恢复三态，坏值 / 非法章号跳过，绝不补造
       let changed = false
       const promptStatus = { ...state.promptStatus }
       for (const item of action.items) {
-        const ep = toIntegerPositive(item?.ep)
-        if (ep === null || !isPromptStatus(item?.status)) continue
-        if (promptStatus[ep] === item.status) continue
-        promptStatus[ep] = item.status
+        const chapter = toIntegerPositive(item?.chapter)
+        if (chapter === null || !isPromptStatus(item?.status)) continue
+        if (promptStatus[chapter] === item.status) continue
+        promptStatus[chapter] = item.status
         changed = true
       }
       if (!changed) return state
@@ -2234,7 +2253,7 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
  * 事件名归一化
  *
  * 后端有两种写法：
- * - SSE 带 `event:` 行：client 直接把事件名交回来（分集 job 通道、剧本流都是这种）；
+ * - SSE 带 `event:` 行：client 直接把事件名交回来（章节规划 job 通道、剧本流都是这种）；
  * - 只有 `data:` 行、名字放在 payload 的 event 字段里：client 只能回默认的 "message"。
  *
  * 两种都要认，否则同一个 request_started 换一种写法就被当成未知事件丢掉，
@@ -2247,10 +2266,83 @@ export function flowEventName(event: string, data: Record<string, unknown>): str
   return typeof named === "string" && named.trim() ? named.trim() : event
 }
 
+/**
+ * F5 重附着帧 → FlowAction 序列（attach 分支的唯一真源）。
+ *
+ * NovelFlowPage 的 useActiveJobAttach.onFrame 按返回顺序原样 dispatch；
+ * 每个分支的通道必须与「直接发起的流」一字不差，否则刷新后事件会被静默丢弃：
+ * - chapter_direct：章节规划不分章（job 无 ep，帧不能被 ep>0 守卫拦掉），
+ *   整条走 plan_event 通道，与按章生成的直接流共用 reducePlanEvent；
+ * - script_draft / storyboard：业务事件 + 每章状态双通道，终态各自落账；
+ * - assets：只有 asset_event 通道；
+ * - 其余 stage、或非规划流却拿不到章号的帧：返回空数组（明确丢弃，
+ *   不留「连接开着但什么都不做」的空转分支）。
+ */
+export function attachFrameActions(
+  meta: { stage?: unknown; ep?: unknown },
+  event: string,
+  data: Record<string, unknown>,
+): FlowAction[] {
+  // 统一先解析事件名（SSE event: 行或 payload.event 字段）：
+  // durable 流四个分支与终态判断都必须用同一个名字，否则同一种事件
+  // 「带 event: 行」与「只带 payload.event」两种写法会走进不同分支。
+  const name = flowEventName(event, data)
+  const stage = String(meta.stage || "")
+  if (stage === "chapter_direct") {
+    return [{ type: "plan_event", event: name, data }]
+  }
+  const ep = Number(meta.ep || data.ep || data.chapter || 0)
+  if (!(ep > 0)) return []
+  if (stage === "script_draft") {
+    const actions: FlowAction[] = []
+    if (name === "request_started") actions.push({ type: "episode_started", chapter: ep })
+    actions.push({ type: "script_event", event: name, data })
+    if (name === "done") actions.push({ type: "episode_done", chapter: ep })
+    else if (name === "error") actions.push({ type: "episode_failed", chapter: ep, issues: issuesOf(data) })
+    else if (name === "cancelled") actions.push({ type: "episode_reset", chapter: ep })
+    return actions
+  }
+  if (stage === "storyboard") {
+    const actions: FlowAction[] = [{ type: "storyboard_event", chapter: ep, event: name, data }]
+    if (name === "done") actions.push({ type: "storyboard_done", chapter: ep })
+    else if (name === "error") actions.push({ type: "storyboard_failed", chapter: ep, issues: issuesOf(data) })
+    else if (name === "cancelled") actions.push({ type: "storyboard_reset", chapter: ep })
+    return actions
+  }
+  if (stage === "assets") {
+    return [{ type: "asset_event", event: name, data }]
+  }
+  return []
+}
+
+/* ------------------------------------------------------------------------ *
+ * 剧本输出模式（C-STREAM@1）
+ *
+ * 后端 script_output_mode 决定剧本生成流的事件形态：
+ * - "tool"：模型 JSON 参数增量不作为 text 事件下发，正文无逐字流；
+ *   思考流照旧，结果经 job 完成链路整块返回。
+ * - "text"：现状逐字流。
+ * mode 字段随 job 初始事件（request_started）下发；缺省 / 未知值一律按
+ * "text" 处理（向后兼容：旧后端不发该字段，前端行为必须与现状一致）。
+ * ------------------------------------------------------------------------ */
+
+export type ScriptOutputMode = "tool" | "text"
+
+/** 归一化 SSE 首事件的 mode 字段：只有显式 "tool" 才按 tool 渲染，其余按 text（向后兼容） */
+export function scriptOutputModeOf(value: unknown): ScriptOutputMode {
+  return value === "tool" ? "tool" : "text"
+}
+
 /* ------------------------------------------------------------------------ *
  * 报文解析：不合法就返回 null，绝不补字段
  * ------------------------------------------------------------------------ */
 
+/** 本章原料字数（C-CHARS-BASIS@1）：直取后端 chars；缺失/非数/负数 → null，不推算、不编造 */
+function charsOf(item: Record<string, unknown>): number | null {
+  return toNonNegativeInt(item.chars)
+}
+
+/** 画风分段参数（后端画风配置的 segment_seconds 区间），供段数估算使用 */
 export interface StyleNumbers {
   segment_seconds: [number, number]
 }
@@ -2283,95 +2375,41 @@ export function segmentsFor(
   return Math.min(99, Math.max(1, Math.round(total / mid)))
 }
 
-function chaptersOfSpans(spans: unknown): number[] {
-  if (!Array.isArray(spans)) return []
-  const chapters = new Set<number>()
-  for (const span of spans) {
-    if (!isRecord(span)) continue
-    const chapter = toIntegerPositive(span.chapter)
-    if (chapter !== null) chapters.add(chapter)
-  }
-  return Array.from(chapters).sort((a, b) => a - b)
-}
-
-/** 折算时长：只认后端 estimated_seconds（代码折算的事实值）；缺失/非正数 → null。
- *  折算与目标是两个口径（C-UI-DURATION@1），不再用 target_seconds 兜底合并；
- *  C-CHARS-BASIS@1 起不再作为分集行展示主值，仅供段数估算等内部消费 */
-function estimatedSecondsOf(item: Record<string, unknown>): number | null {
-  return toPositiveNumber(item.estimated_seconds)
-}
-
-/** 本集原料字数（C-CHARS-BASIS@1）：直取后端 chars；缺失/非数/负数 → null，不推算、不编造 */
-function charsOf(item: Record<string, unknown>): number | null {
-  return toNonNegativeInt(item.chars)
-}
-
-/** 原料上下限（chars_floor / chars_ceiling）：0 表示后端算不出对照区间（per_ep 或该集目标非法），
- *  与缺失同义——前端遇 0 不渲染对照区间（C-CHARS-BASIS@1 failure semantics） */
-function charsBoundOf(value: unknown): number | null {
-  const bound = toNonNegativeInt(value)
-  return bound !== null && bound > 0 ? bound : null
-}
-
-/** episode_preview.data.episode（C-HTTP-PLAN@1）→ 单集预览；不合法返回 null */
-export function episodeOf(
-  raw: unknown,
-  numbers: StyleNumbers | null,
-): FlowEpisodePreview | null {
+/** 章节计划条目（C-STORE@1 ChapterPlanItem）→ 章预览；不合法返回 null，绝不补字段 */
+function planItemOf(raw: unknown): FlowChapterPreview | null {
   if (!isRecord(raw)) return null
 
-  const ep = toIntegerPositive(raw.ep)
-  if (ep === null) return null
+  const chapter = toPositiveInt(raw.chapter)
+  if (chapter === null) return null
 
-  const seconds = estimatedSecondsOf(raw)
-  const targetSeconds = toPositiveNumber(raw.target_seconds)
   const hasChars = "chars" in raw
-  const hasFloor = "chars_floor" in raw
-  const hasCeiling = "chars_ceiling" in raw
   return {
-    ep,
-    // 后端没给标题就保持空串：禁止前端造标题
+    chapter,
+    // 后端没给标题/摘要/钩子就保持空串：禁止前端造内容
     title: typeof raw.title === "string" ? raw.title : "",
-    seconds,
-    targetSeconds,
+    summary: typeof raw.summary === "string" ? raw.summary : "",
+    hook: typeof raw.hook === "string" ? raw.hook : "",
     ...(hasChars ? { chars: charsOf(raw) } : {}),
-    ...(hasFloor ? { charsFloor: charsBoundOf(raw.chars_floor) } : {}),
-    ...(hasCeiling ? { charsCeiling: charsBoundOf(raw.chars_ceiling) } : {}),
-    // 段数沿用「估算优先，缺失才用目标时长」的既有展示口径（C-STYLE@1）：
-    // 段数是产出预估，不参与折算/目标对照，故保留既有输入口径
-    segments: segmentsFor(seconds ?? targetSeconds, numbers),
-    chapters: chaptersOfSpans(raw.source_spans),
   }
 }
 
 /**
- * 章 → 集：唯一解析入口。
+ * 章号 → 计划条目：唯一解析入口。
  *
- * 四 Tab 的每一行是「来源章节」，不是「集」。一个章可能被拆成多集，也可能和
- * 别的章合并成一集，所以任何入口都不得再用 `chapter.num` 当集号。这里只做
- * 纯查表：计划不存在 / 章节号非法 → 空数组；命中多集按集号升序返回。
+ * 编号恒等式（章号 N = chapter_plan.chapters[N] 条目）下一章就是一条计划，
+ * 所以只做纯查表：计划不存在 / 章节号非法 → null（绝不回退成章节号）。
  */
-export function episodesForChapter(
+export function chapterOfWork(
   plan: FlowPlanSummary | null | undefined,
-  chapter: unknown,
-): FlowEpisodePreview[] {
-  const num = toIntegerPositive(chapter)
-  if (!plan || num === null) return []
-  return plan.episodes
-    .filter((episode) => episode.chapters.includes(num))
-    .slice()
-    .sort((a, b) => a.ep - b.ep)
+  num: number,
+): FlowChapterPreview | null {
+  if (!plan) return null
+  const chapter = toIntegerPositive(num)
+  if (chapter === null) return null
+  return plan.chapters.find((item) => item.chapter === chapter) ?? null
 }
 
-/** 章 → 首个命中集；没有命中返回 null（绝不回退成章节号）。 */
-export function episodeForChapter(
-  plan: FlowPlanSummary | null | undefined,
-  chapter: unknown,
-): FlowEpisodePreview | null {
-  return episodesForChapter(plan, chapter)[0] ?? null
-}
-
-/** plan_saved.data.plan（C-HTTP-PLAN@1）→ 摘要；不合法返回 null，绝不补字段 */
+/** plan_saved.data.plan（C-API@1，载荷走 C-STORE@1）→ 摘要；不合法返回 null，绝不补字段 */
 export function planSummaryOf(raw: unknown): FlowPlanSummary | null {
   if (!isRecord(raw)) return null
 
@@ -2381,307 +2419,26 @@ export function planSummaryOf(raw: unknown): FlowPlanSummary | null {
   const revision = toNonNegativeInt(raw.revision)
   if (revision === null) return null
 
-  if (!Array.isArray(raw.episodes)) return null
+  if (!Array.isArray(raw.chapters)) return null
 
-  const episodes: FlowEpisodePreview[] = []
-  for (const item of raw.episodes) {
-    const episode = episodeOf(item, null)
-    // 有一项解析不出来就整体判为不合法：宁可退回旧快照，也不写半份计划
-    if (!episode) return null
-    episodes.push(episode)
+  const chapters: FlowChapterPreview[] = []
+  for (const item of raw.chapters) {
+    const chapter = planItemOf(item)
+    // 有一项解析不出来就整体判为不合法（旧格式 plan 按 unknown 处理返回 null）：不写半份计划
+    if (!chapter) return null
+    chapters.push(chapter)
   }
 
-  episodes.sort((a, b) => a.ep - b.ep)
+  chapters.sort((a, b) => a.chapter - b.chapter)
   const summary: FlowPlanSummary = {
     planId,
     revision,
-    // episodeCount 与 episodes.length 必须一致（验收 ④），不信任后端的 episode_count
-    episodeCount: episodes.length,
-    episodes,
-    planningMethod: typeof raw.planning_method === "string" ? raw.planning_method : undefined,
+    // chapterCount 与 chapters.length 必须一致，不信任后端计数
+    chapterCount: chapters.length,
+    chapters,
   }
   return summary
 }
-
-/**
- * plan_saved 文案里的原文事实：只用 plan.capacity_hint 的客观字段拼装。
- *
- * 集数的合法依据只有两个——用户指定的 N，或模型交出的 state_changes 条数；
- * 容量不再参与判断，所以这里**只报「原文 X 字」这个客观事实**，绝不写
- * 「容量建议几集」「每集约多少字」「按多少秒估算几集」这类把容量当预期的说法。
- *
- * - `basis` 非空才认为后端确实带了原文口径，才补这句事实；
- * - `total_source_chars` 缺失 / 非法 / 非正数时整句不出，只保留基础句；
- * - `recommended` / `seconds_per_episode` **不参与**：它们只服务旧的容量估算口径；
- * - 数字全部直取后端，前端不自算、不编造。
- *
- * 返回带前导句号的整句（基础句本身没有句号），不需要时返回空串。
- */
-function sourceCharsNoteOf(rawPlan: unknown): string {
-  if (!isRecord(rawPlan)) return ""
-  const hint = rawPlan.capacity_hint
-  if (!isRecord(hint)) return ""
-  const basis = typeof hint.basis === "string" ? hint.basis.trim() : ""
-  if (!basis) return ""
-  const totalChars = toNonNegativeInt(hint.total_source_chars)
-  // 「原文 0 字」不是可用的事实：宁可只说「共 N 集」
-  if (totalChars === null || totalChars <= 0) return ""
-  return `。原文 ${totalChars} 字。`
-}
-
-/* ------------------------------------------------------------------------ *
- * 分集结果的只读核对（后端 episode_count_check）
- *
- * 集数完全由模型按剧情自然断点决定；旧计划里的 requested 只作历史信息，
- * 前端只读实际集数与逐集客观数据，不再据此弹任何确认框或要求用户决策。
- * 没有可用数据时映射成 null——不冒「0 集」之类的噪音。
- * ------------------------------------------------------------------------ */
-
-/**
- * 确认框里的单集一行：集号、字数、来源区间。
- *
- * `lower` / `upper` / `status` 是后端按容量区间算的镜像字段——契约照收，
- * 但**不再驱动任何文案或角标**（容量不是集数判据，不说「偏短/偏长」）。
- */
-export interface FlowEpisodeCountRow {
-  ep: number
-  chars: number
-  lower: number
-  upper: number
-  /** 后端容量口径下的 under / over / ok：仅做契约镜像，界面不再展示 */
-  status: "under" | "over" | "ok"
-  /** 人话区间（如「第 1 章 1–2 行」）；后端没给区间就是空数组 */
-  spanLabels: string[]
-}
-
-/**
- * 后端 capacity_hint 的前端镜像。
- *
- * 集数判据里已经没有「容量」这一项：`lo` / `hi` / `recommended` / `perEpisodeChars`
- * 仍然照后端字段解析保存（契约镜像，不再驱动任何文案或弹框），
- * 前端只会拿 `totalChars` 说一句客观事实「原文 X 字」。
- */
-export interface FlowCapacityHint {
-  totalChars: number
-  perEpisodeChars: number
-  lo: number
-  hi: number
-  recommended: number
-  /** 后端 capacity_hint.seconds_per_episode；旧计划缺失/非法为 null（不编默认 90） */
-  secondsPerEpisode: number | null
-}
-
-/** 集间均衡：最大集 / 最小集与倍数 */
-export interface FlowEpisodeBalance {
-  largeEp: number
-  largeChars: number
-  smallEp: number
-  smallChars: number
-  ratio: number
-}
-
-/** 自报时长与字数折算不符：两个秒数都来自后端，前端只展示 */
-export interface FlowEpisodeDurationMismatch {
-  ep: number
-  chars: number
-  declaredSeconds: number
-  derivedSeconds: number
-  ratio: number
-  targetSeconds: number
-}
-
-export interface FlowEpisodeCountCheck {
-  requested: number | null
-  actual: number
-  match: boolean | null
-  /** 后端历史字段：旧计划可能带回「核对不一致」标记；只作历史信息，不参与判定 */
-  requiresConfirmation: boolean
-
-  rows: FlowEpisodeCountRow[]
-  outOfRange: number[]
-  countStatus: "ok" | "under" | "over"
-  capacity: FlowCapacityHint | null
-  balance: FlowEpisodeBalance | null
-  durations: FlowEpisodeDurationMismatch[]
-}
-
-function capacityHintOf(raw: unknown): FlowCapacityHint | null {
-  if (!isRecord(raw)) return null
-  const totalChars = toNonNegativeInt(raw.total_source_chars)
-  const perEpisodeChars = toPositiveNumber(raw.per_ep_chars)
-  const lo = toNonNegativeInt(raw.lo)
-  const hi = toNonNegativeInt(raw.hi)
-  const recommended = toNonNegativeInt(raw.recommended)
-  if (
-    totalChars === null ||
-    perEpisodeChars === null ||
-    lo === null ||
-    hi === null ||
-    recommended === null ||
-    lo <= 0 ||
-    hi <= 0 ||
-    recommended <= 0
-  ) {
-    return null
-  }
-  return {
-    totalChars,
-    perEpisodeChars: Math.round(perEpisodeChars),
-    lo,
-    hi,
-    recommended,
-    // 单集标称秒数只认后端字段：字符串 / 0 / 负数 / NaN 一律视为没给，绝不编默认值
-    secondsPerEpisode: toPositiveNumber(raw.seconds_per_episode),
-  }
-}
-
-function balanceOf(detail: unknown): FlowEpisodeBalance | null {
-  if (!isRecord(detail)) return null
-  const largeEp = toIntegerPositive(detail.large_ep)
-  const smallEp = toIntegerPositive(detail.small_ep)
-  const largeChars = toNonNegativeInt(detail.large_chars)
-  const smallChars = toNonNegativeInt(detail.small_chars)
-  const ratio = toPositiveNumber(detail.ratio)
-  if (
-    largeEp === null ||
-    smallEp === null ||
-    largeChars === null ||
-    smallChars === null ||
-    ratio === null
-  ) {
-    return null
-  }
-  return { largeEp, largeChars, smallEp, smallChars, ratio }
-}
-
-function durationMismatchesOf(raw: unknown): FlowEpisodeDurationMismatch[] {
-  if (!Array.isArray(raw)) return []
-  const items: FlowEpisodeDurationMismatch[] = []
-  for (const item of raw) {
-    if (!isRecord(item)) continue
-    const ep = toIntegerPositive(item.ep)
-    const chars = toNonNegativeInt(item.chars)
-    const declaredSeconds = toPositiveNumber(item.declared_seconds)
-    const derivedSeconds = toPositiveNumber(item.derived_seconds)
-    const ratio = toPositiveNumber(item.ratio)
-    const targetSeconds = toPositiveNumber(item.target_seconds)
-    if (
-      ep === null ||
-      chars === null ||
-      declaredSeconds === null ||
-      derivedSeconds === null ||
-      ratio === null ||
-      targetSeconds === null
-    ) {
-      continue
-    }
-    items.push({ ep, chars, declaredSeconds, derivedSeconds, ratio, targetSeconds })
-  }
-  items.sort((a, b) => a.ep - b.ep)
-  return items
-}
-
-function spanLabelsOf(spans: unknown): string[] {
-  if (!Array.isArray(spans)) return []
-  const labels: string[] = []
-  for (const span of spans) {
-    if (!isRecord(span)) continue
-    const chapter = toIntegerPositive(span.chapter)
-    const start = toIntegerPositive(span.start_line)
-    const end = toIntegerPositive(span.end_line)
-    if (chapter === null) continue
-    if (start !== null && end !== null && end >= start) {
-      labels.push(start === end ? `第 ${chapter} 章 ${start} 行` : `第 ${chapter} 章 ${start}–${end} 行`)
-    } else {
-      labels.push(`第 ${chapter} 章`)
-    }
-  }
-  return labels
-}
-
-/**
- * EpisodePlanResponse.episode_count_check → 前端结构（只读镜像）。
- *
- * - 结构照后端镜像（实际集数、逐集字数、均衡、时长都是客观数据）；
- * - requested / requiresConfirmation 只在旧计划里存在，读取时保持宽松：
- *   它们是历史信息，**不驱动任何确认框或开工闸门**；
- * - 输入不合法 → 返回 null，界面不出现任何相关展示。
- * 只认后端给的数字与状态，不推算、不补造。
- */
-export function episodeCountCheckOf(raw: unknown): FlowEpisodeCountCheck | null {
-  if (!isRecord(raw)) return null
-
-  const requested = toIntegerPositive(raw.requested)
-  const actual = toNonNegativeInt(raw.actual)
-  if (actual === null) return null
-
-  const countStatus =
-    raw.count_status === "under" || raw.count_status === "over" ? raw.count_status : "ok"
-  const capacity = capacityHintOf(raw.capacity_hint)
-  const balance = balanceOf(raw.balance_detail)
-  const durations = durationMismatchesOf(raw.duration_mismatch)
-  // 智能推荐路径没有任何「建议类确认」：容量不是判据，均衡/时长问题由后端判错误或走提醒栏，
-  // 都不进集数弹窗。所以这里不能再借任何建议去返回一份「需要确认」的结构。
-  if (requested === null && capacity === null && balance === null && durations.length === 0) {
-    return null
-  }
-
-  const rows: FlowEpisodeCountRow[] = []
-  if (Array.isArray(raw.episodes)) {
-    for (const item of raw.episodes) {
-      if (!isRecord(item)) continue
-      const ep = toIntegerPositive(item.ep)
-      const chars = toNonNegativeInt(item.chars)
-      if (ep === null || chars === null) continue
-      const status =
-        item.status === "under" || item.status === "over" || item.status === "ok"
-          ? item.status
-          : "ok"
-      rows.push({
-        ep,
-        chars,
-        lower: toNonNegativeInt(item.chars_lower) ?? 0,
-        upper: toNonNegativeInt(item.chars_upper) ?? 0,
-        status,
-        spanLabels: spanLabelsOf(item.spans),
-      })
-    }
-  }
-  rows.sort((a, b) => a.ep - b.ep)
-
-  const outOfRange = Array.isArray(raw.out_of_range)
-    ? raw.out_of_range
-        .map((value) => toIntegerPositive(value))
-        .filter((value): value is number => value !== null)
-    : rows.filter((row) => row.status !== "ok").map((row) => row.ep)
-
-  const requiresConfirmation = raw.requires_confirmation === true
-  return {
-    requested,
-    actual,
-    match:
-      typeof raw.match === "boolean"
-        ? raw.match
-        : requested === null
-          ? null
-          : requested === actual,
-    requiresConfirmation,
-
-    rows,
-    outOfRange,
-    countStatus,
-    capacity,
-    balance,
-    durations,
-  }
-}
-
-/*
- * 集数确认相关的纯函数已整体下线：集数只走智能推荐，不存在「用户指定 N 集」，
- * 因此没有「指定 vs 实际」的确认框、开工闸门或 409 兜底。旧计划里的
- * requested / 核对字段仍按 episodeCountCheckOf 宽松读取，只作历史信息。
- */
-
 
 /* ------------------------------------------------------------------------ *
  * 思考块自动收起（行为 10）
@@ -2692,7 +2449,7 @@ export function episodeCountCheckOf(raw: unknown): FlowEpisodeCountCheck | null 
  * ------------------------------------------------------------------------ */
 
 /**
- * 算出「因为后面出现了正文而应当自动收起」的思考块 seq 集合。
+ * 算出「因为后面出现了正文而应当自动收起」的思考块 seq 组合。
  *
  * 规则：对每条 kind==="thinking" 的消息，若它之后存在 kind==="text" 且 skill.id
  * 相同的消息，就收进结果；用户手动点过的 seq 一律排除。
@@ -2732,7 +2489,7 @@ export function autoCollapsedThinkingSeqs(
  * ------------------------------------------------------------------------ */
 
 /** plan 流每条事件的 data 至少含这三个字段（§2.2.2），用它们区分同名 stage 的归属 */
-const PLAN_STREAM_HINTS = ["batch_index", "batch_total", "completed_episodes"] as const
+const PLAN_STREAM_HINTS = ["batch_index", "batch_total", "completed_chapters"] as const
 
 function belongsToPlanStream(data: Record<string, unknown>): boolean {
   return PLAN_STREAM_HINTS.some((key) => key in data)
@@ -2743,7 +2500,7 @@ function belongsToPlanStream(data: Record<string, unknown>): boolean {
  *
  * 现场：后端把真实原因写进了 job 台账和 job_failed 事件的 message 字段
  * （例如 `API HTTP 402: ... account balance is insufficient`），但失败提示条
- * 以前一律显示「拆分集没成功，原文没有被改动」+「重试」。用户只能反复点重试，
+ * 以前一律显示「按章生成没成功，原文没有被改动」+「重试」。用户只能反复点重试，
  * 完全不知道是账户余额不足。
  *
  * 口径：只翻译能给出**明确下一步动作**的常见错误；认不出来的保持原样，
@@ -2783,10 +2540,10 @@ const FAILURE_RULES: ReadonlyArray<{
     retryUseful: true,
   },
   {
-    // 分集卡校验失败：后端已把错误持续回喂模型自动修正，走到这里说明修到上限仍没过。
+    // 章节规划卡校验失败：后端已把错误持续回喂模型自动修正，走到这里说明修到上限仍没过。
     // 给下一步动作，不把「至少要有 2 个被拒绝的候选断点」这类技术原文当面甩给用户。
-    test: /分集规划硬校验失败|候选断点分布|边界审查|分集卡没通过/i,
-    hint: "分集卡没通过自动校验，系统已经把问题交回模型自动修正过几轮；可以再点一次重试，或换一个模型；原文没有被改动。",
+    test: /章节规划硬校验失败|候选断点分布|边界审查|章卡没通过/i,
+    hint: "章节规划没通过自动校验，系统已经把问题交回模型自动修正过几轮；可以再点一次重试，或换一个模型；原文没有被改动。",
     retryUseful: true,
   },
   {
@@ -2809,7 +2566,7 @@ const FAILURE_RULES: ReadonlyArray<{
 /**
  * 失败卡标题：只有「正文已经写完、卡在出处台账」这一类需要说清楚。
  *
- * 现场：用户看到「这一轮没跑完」以为整集白写了；实际上剧本层已全部通过，
+ * 现场：用户看到「这一轮没跑完」以为整章白写了；实际上剧本层已全部通过，
  * 只是证据层有几处对不上，且旧内容一个字都没删。其余失败仍用通用标题，
  * 不为了好看把真的半截稿说成完成。
  */
@@ -2852,12 +2609,12 @@ export function failureRawOf(data: Record<string, unknown>): string {
  * 事件 → 一句人话。返回空串表示「这条不面向用户」，调用方不应追加消息。
  *
  * 归属判定：`request` / `validating` 在两条流里同名。plan 流的 data 必带
- * batch_index / batch_total / completed_episodes（§2.2.2），据此区分；
+ * batch_index / batch_total / completed_chapters（§2.2.2），据此区分；
  * 没有这些字段就按 script 流取文案。
  */
 export function humanProgress(event: string, data: Record<string, unknown>): string {
   // 终态事件优先：它们的 data 可能仍带着上一阶段的 stage，不能被 stage 覆盖
-  if (event === "job_failed") return "拆分集没成功，原文没有被改动"
+  if (event === "job_failed") return "按章生成没成功，原文没有被改动"
   if (event === "error") return "写剧本没成功，已经写好的内容没有被删除"
 
   const stage = typeof data.stage === "string" ? data.stage : ""
@@ -2871,9 +2628,9 @@ export function humanProgress(event: string, data: Record<string, unknown>): str
       // 画风锁提示这类消息后端已给好人话，直接透传；没有就不显示
       return typeof data.message === "string" && data.message.trim() ? data.message.trim() : ""
     case "request":
-      return planStream ? "正在让模型读这一批原著" : "正在把这一集的原文交给写作模型"
+      return planStream ? "正在让模型读这一批原著" : "正在把这一章的原文交给写作模型"
     case "validating":
-      return planStream ? "正在核对每一集都对应到原文" : "正在检查剧本有没有漏掉的原文"
+      return planStream ? "正在核对每一章都对应到原文" : "正在检查剧本有没有漏掉的原文"
     case "model_request":
       return "模型正在思考"
     case "model_response":
@@ -2882,7 +2639,7 @@ export function humanProgress(event: string, data: Record<string, unknown>): str
       // 解析失败自动重出：透传后端人话，让用户知道这一轮没断、只是在重出。
       return typeof data.message === "string" && data.message.trim() ? data.message.trim() : ""
     case "repairing":
-      // 分集卡校验没过：错误已回喂模型，界面只播报「还在自动改」，不弹失败。
+      // 章节规划卡校验没过：错误已回喂模型，界面只播报「还在自动改」，不弹失败。
       return typeof data.message === "string" && data.message.trim() ? data.message.trim() : ""
     case "annotating":
       // 出处台账阶段：后端进度已改成人话（补台账 / 自动修正轮），直接透传，
@@ -2893,7 +2650,7 @@ export function humanProgress(event: string, data: Record<string, unknown>): str
   }
 }
 /* ------------------------------------------------------------------------ *
- * 逐集写剧本的纯工具：逐条原因、连写队列
+ * 逐章写剧本的纯工具：逐条原因、连写队列
  *
  * 时序（谁先谁后、失败即停）由页面层编排；这里只做不碰 IO 的判断与拼接。
  * ------------------------------------------------------------------------ */
@@ -2999,7 +2756,7 @@ export function issueTextOf(main: string, issues: readonly string[]): string {
 /**
  * 逐条技术校验错误 → 面向用户的人话（同类合并计数，最多 3 行）。
  *
- * 现场：失败集下面直接铺开「第 1 场第 18 个节拍的 source_refs 无法回指
+ * 现场：失败章下面直接铺开「第 1 场第 18 个节拍的 source_refs 无法回指
  * source_map」这类原文，非技术用户只能看到一堆看不懂的红字。技术明细不丢，
  * 由调用方放进可折叠的「查看原始校验信息」。
  *
@@ -3011,7 +2768,7 @@ const ISSUE_CATEGORIES: ReadonlyArray<{ test: RegExp; label: string }> = [
   { test: /quote|引文/i, label: "有几句引文和原文对不上" },
   { test: /source_refs|source_map|无法回指|出处/i, label: "有几处镜头没标到原文出处" },
   { test: /characters|角色/, label: "角色清单还有没填全的地方" },
-  { test: /hook|集末钩子/, label: "集末钩子还差一点信息" },
+  { test: /hook|章末钩子/, label: "章末钩子还差一点信息" },
   { test: /episode_intent|adaptation_log|schema_version|结构校验/i, label: "有几处结构信息没填全" },
   { test: /节拍|对白|场景|剧本草稿|没写完/, label: "剧本结构还有几处要补" },
 ]
@@ -3035,50 +2792,50 @@ export function friendlyIssues(issues: readonly string[]): string[] {
 }
 
 /**
- * 连写视角：按集号升序找下一个「还没写成」的集。
+ * 连写视角：按章号升序找下一个「还没写成」的章。
  *
- * - 已完成（done）与正在写（running）的集跳过：不重写、也不并发第二集；
- * - 未写的集按升序返回第一个；
- * - 全部写成 → null（没有待写集）。
+ * - 已完成（done）与正在写（running）的章跳过：不重写、也不并发第二章；
+ * - 未写的章按升序返回第一个；
+ * - 全部写成 → null（没有待写章）。
  *
- * 「失败即停」不在这个函数里保证：调用方每写完一集检查该集是否失败，
- * 一旦失败立即停止整队——绝不绕过失败集去写后面的集。
+ * 「失败即停」不在这个函数里保证：调用方每写完一章检查该章是否失败，
+ * 一旦失败立即停止整队——绝不绕过失败章去写后面的章。
  */
 export function nextPendingEp(
-  episodes: readonly FlowEpisodePreview[],
-  status: Record<number, FlowEpisodeScriptStatus>,
+  chapters: readonly FlowChapterPreview[],
+  status: Record<number, FlowChapterScriptStatus>,
 ): number | null {
-  for (const episode of episodes) {
-    const current = status[episode.ep]
+  for (const chapter of chapters) {
+    const current = status[chapter.chapter]
     if (current === "done" || current === "running") continue
-    return episode.ep
+    return chapter.chapter
   }
   return null
 }
 
 /**
- * 重新生成视角：按集号升序找下一个「已写好剧本、还没重生成过」的集。
+ * 重新生成视角：按章号升序找下一个「已写好剧本、还没重生成过」的章。
  *
- * - 只有剧本已写成（done）的集可以重新生成：还没写的集走首次生成，
- *   正在写的集不并发第二集；
- * - 写失败的集不进队列：失败集的去处是「重试这一集」（首次语义），
- *   重试成功后同样会作废旧下游——绝不把失败集混进重新生成队列；
- * - regenerated 是本轮队列已经重生成的集号（重生成成功的集 scriptStatus
- *   回到 done，不带这个集合就无法推进，会永远返回同一集）；
- * - 没有可重生成的集 → null。
+ * - 只有剧本已写成（done）的章可以重新生成：还没写的章走首次生成，
+ *   正在写的章不并发第二章；
+ * - 写失败的章不进队列：失败章的去处是「重试这一章」（首次语义），
+ *   重试成功后同样会作废旧下游——绝不把失败章混进重新生成队列；
+ * - regenerated 是本轮队列已经重生成的章号（重生成成功的章 scriptStatus
+ *   回到 done，不带这个组合就无法推进，会永远返回同一章）；
+ * - 没有可重生成的章 → null。
  *
- * 「失败即停」不在这个函数里保证：调用方每重生成完一集检查是否失败，
- * 一旦失败立即停止整队——绝不绕过失败集去重生成后面的集。
+ * 「失败即停」不在这个函数里保证：调用方每重生成完一章检查是否失败，
+ * 一旦失败立即停止整队——绝不绕过失败章去重生成后面的章。
  */
 export function nextPendingRegenerate(
-  episodes: readonly FlowEpisodePreview[],
-  scriptStatus: Record<number, FlowEpisodeScriptStatus>,
+  chapters: readonly FlowChapterPreview[],
+  scriptStatus: Record<number, FlowChapterScriptStatus>,
   regenerated: ReadonlySet<number>,
 ): number | null {
-  for (const episode of episodes) {
-    if (regenerated.has(episode.ep)) continue
-    if (scriptStatus[episode.ep] !== "done") continue
-    return episode.ep
+  for (const chapter of chapters) {
+    if (regenerated.has(chapter.chapter)) continue
+    if (scriptStatus[chapter.chapter] !== "done") continue
+    return chapter.chapter
   }
   return null
 }
@@ -3087,13 +2844,13 @@ export function nextPendingRegenerate(
  * 分镜卡的状态：六档。判定顺序是「剧本 → 分镜自己的状态 → 资产清单」：
  * - blocked：剧本还没写成（未写 / 正在写 / 写失败）——等剧本；
  * - ready：剧本写好了（剧本即正稿），可以出分镜；
- * - running / done / failed：分镜自己的状态——一集已经出过分镜
+ * - running / done / failed：分镜自己的状态——一章已经出过分镜
  *   （哪怕清单锁定丢了）也不会回到 ready。
  *
  * 第 4 个参数 `assetLocked` **不传**表示这个调用点不启用资产门（扩展前行为）；
  * 传了对象（页面永远会传，初始为 `{}`）后，只有 `true` 才算锁定。
  *
- * 第 5 个参数 `backgroundRunning` 是「任务台账说这一集正在后台出分镜」的集号集合
+ * 第 5 个参数 `backgroundRunning` 是「任务台账说这一章正在后台出分镜」的章号组合
  * （C-TASK-CENTER@1）：页面离开后再回来时旧流已断，唯一可信的进行中证据就是台账，
  * 因此这一档必须先于「剧本 / 清单」判定——任务在跑时这几项可能还没恢复。
  * 缺省 `{}` 时行为与扩展前完全一致；本地发起的 running 不会被写进这里，
@@ -3101,7 +2858,6 @@ export function nextPendingRegenerate(
  */
 export type StoryboardCardState =
   | "blocked"
-  | "pending_assets"
   | "ready"
   | "running"
   | "background_running"
@@ -3110,10 +2866,10 @@ export type StoryboardCardState =
 
 export function storyboardCardState(
   ep: number,
-  scriptStatus: Record<number, FlowEpisodeScriptStatus>,
-  storyboardStatus: Record<number, FlowEpisodeScriptStatus>,
+  scriptStatus: Record<number, FlowChapterScriptStatus>,
+  storyboardStatus: Record<number, FlowChapterScriptStatus>,
   /**
-   * 每集资产清单锁定态。审核与资产锁定门禁已停用，保持参数签名兼容。
+   * 每章资产清单锁定态。审核与资产锁定门禁已停用，保持参数签名兼容。
    */
   _assetLocked?: Record<number, boolean>,
   backgroundRunning: Record<number, true> = {},
@@ -3171,17 +2927,22 @@ export function taskBelongsToProject(task: StudioTask, project: string): boolean
   return actual !== "" && actual === wanted
 }
 
-/** 任务台账里「正在后台出这一集分镜」的集号；不是这类任务时返回 null。 */
+/** 任务台账里「正在后台出这一章分镜」的章号；不是这类任务时返回 null。 */
 export function storyboardTaskEpOf(task: StudioTask): number | null {
   if (task.kind !== "llm") return null
   if (task.status !== "running") return null
   const meta = taskMetaOf(task)
   if (meta.stage !== "storyboard") return null
+  // 单段重出（storyboard_segment）的 job 也带 stage="storyboard"，但它有
+  // meta.segment_id >= 1：只重出一段，绝不冒充「整章正在出分镜」，
+  // 否则章节画布会被单段任务顶成整章 running。
+  const segmentId = toIntegerPositive(meta.segment_id)
+  if (segmentId !== null && segmentId > 0) return null
   return toIntegerPositive(meta.ep)
 }
 
 /**
- * 台账里该集最近一条出分镜任务（状态不限，含失败 / 已取消）。
+ * 台账里该章最近一条出分镜任务（状态不限，含失败 / 已取消）。
  *
  * 后台恢复分镜卡必须先看任务终态：`has_storyboard === true` 可能只是上一轮
  * 旧分镜还在盘上，不能据此把失败任务洗白成 done（见 C-BACKGROUND-FAIL@1）。
@@ -3209,7 +2970,7 @@ export function latestStoryboardTaskOf(
   return latest
 }
 
-/** 任务台账里「正在后台出这一集分镜」的集号（升序去重）。 */
+/** 任务台账里「正在后台出这一章分镜」的章号（升序去重）。 */
 export function storyboardBackgroundEps(
   tasks: readonly StudioTask[],
   project?: string,
@@ -3286,6 +3047,22 @@ export interface TaskStopRequest {
 }
 
 /**
+ * 统一任务总线的通用停止入口：运行中 / 排队中的任务（不分 kind）只要有台账
+ * job id，就能调 `POST /api/tasks/{job_id}/cancel`。
+ *
+ * - 排队中（submitted）的任务尚未被 Worker 领取，取消即立刻终态，不再空转；
+ * - 生图 / 视频等非 llm 任务与 llm 任务同一入口，取消由后端 Worker 协程执行；
+ * - 不再要求 meta.project：跨剧目的任务由任务中心弹窗提示切换，这里只负责
+ *   「有 id 就能停」。没有有效 id 的任务返回 null（页面不渲染停止按钮）。
+ */
+export function taskCancelIdOf(task: StudioTask): string | null {
+  if (task.status !== "running" && task.status !== "submitted") return null
+  const jobId = String(task.id || "").trim()
+  if (!jobId) return null
+  return jobId
+}
+
+/**
  * 「停止」按钮的请求构造：只有大模型任务能从这里停。
  *
  * 生图 / 视频 / 配音任务不在 `/llm/cancel` 的管辖范围内，调用点据此不渲染停止按钮，
@@ -3305,14 +3082,14 @@ export interface TaskViewTarget {
   /** 台账里的剧目名；页面用它判断是否与当前剧目一致 */
   project: string
   ep: number
-  /** 任务阶段（meta.stage）；缺失时为空串，页面只按集定位 */
+  /** 任务阶段（meta.stage）；缺失时为空串，页面只按章定位 */
   stage: string
 }
 
 /**
- * 「查看」跳转目标：已结束（成功 / 失败）且带集号的任务才能定位到对应集。
+ * 「查看」跳转目标：已结束（成功 / 失败）且带章号的任务才能定位到对应章。
  *
- * 还在跑的任务不给查看——它要的是「停止」；没有集号的任务无法定位，返回 null。
+ * 还在跑的任务不给查看——它要的是「停止」；没有章号的任务无法定位，返回 null。
  */
 export function taskViewTargetOf(task: StudioTask): TaskViewTarget | null {
   if (task.status !== "done" && task.status !== "error") return null
@@ -3327,38 +3104,11 @@ export function taskViewTargetOf(task: StudioTask): TaskViewTarget | null {
   }
 }
 
-/**
- * 「待整理资产」的集数：只数分镜卡停在 pending_assets 档的集。
- * 供页面（`canStoryboard` 的前置条件）与步骤条计数使用；已出分镜的集不算。
- */
-export function assetsPendingCount(
-  episodes: readonly FlowEpisodePreview[],
-  scriptStatus: Record<number, FlowEpisodeScriptStatus>,
-  storyboardStatus: Record<number, FlowEpisodeScriptStatus>,
-  /**
-   * 不传时沿用扩展前行为（不做资产门）；传对象后只有 true 算锁定。
-   * 页面传 `{}`（清单还没拉回来）时会计入「待整理资产」，与单集执行口径一致。
-   */
-  assetLocked?: Record<number, boolean>,
-): number {
-  let count = 0
-  for (const episode of episodes) {
-    const card = storyboardCardState(
-      episode.ep,
-      scriptStatus,
-      storyboardStatus,
-      assetLocked,
-    )
-    if (card === "pending_assets") count += 1
-  }
-  return count
-}
-
 /* ------------------------------------------------------------------------ *
  * 资产清单的展示与请求构造（C-ASSET-UI@1）
  *
  * 全部是不碰 IO 的纯函数：组件只负责把返回值贴到界面上 / 交给 api。
- * 口径边界：`state` / `inherit_from_ep` / `has_image` 是后端派生字段，
+ * 口径边界：`state` / `inherit_from_chapter` / `has_image` 是后端派生字段，
  * 前端只读展示；更新请求绝不回传，避免两处各算一份。
  * ------------------------------------------------------------------------ */
 
@@ -3378,63 +3128,63 @@ export function assetPanelStopAction(
 }
 
 /**
- * 待提取的集：剧本已写成 + 清单未锁定，集号升序。
+ * 待提取的章：剧本已写成 + 清单未锁定，章号升序。
  * 剧本即正稿：写完剧本即可提取资产。
  */
 export function pendingExtractEps(
-  episodes: readonly FlowEpisodePreview[],
-  scriptStatus: Record<number, FlowEpisodeScriptStatus>,
+  chapters: readonly FlowChapterPreview[],
+  scriptStatus: Record<number, FlowChapterScriptStatus>,
 
   assetLocked: Record<number, boolean>,
 ): number[] {
   const result: number[] = []
-  for (const episode of episodes) {
-    if (scriptStatus[episode.ep] !== "done") continue
-    if (assetLocked[episode.ep] === true) continue
-    result.push(episode.ep)
+  for (const chapter of chapters) {
+    if (scriptStatus[chapter.chapter] !== "done") continue
+    if (assetLocked[chapter.chapter] === true) continue
+    result.push(chapter.chapter)
   }
   return result.sort((a, b) => a - b)
 }
 
-/** 多集提取按钮旁的成本说明：N=0 时说明没有可提取的集 */
+/** 多章提取按钮旁的成本说明：N=0 时说明没有可提取的章 */
 export function assetExtractManyCostNote(count: number): string {
-  if (count <= 0) return "所有已有正式剧本的集都已锁定清单，没有可提取的集"
-  return `将提取 ${count} 集（每集 1~3 次模型调用，视资产条数）`
+  if (count <= 0) return "所有已有正式剧本的章都已锁定清单，没有可提取的章"
+  return `将提取 ${count} 章（每章 1~3 次模型调用，视资产条数）`
 }
 
 /**
- * 多集提取结束后的汇总文案（页面 notice 的唯一来源）。
+ * 多章提取结束后的汇总文案（页面 notice 的唯一来源）。
  *
  * - 无失败、无停止：成功 / 降级 / 失败计数 + 提示词条数；
- * - 有失败：末尾追加「（第 X 集：<后端 error 原文>）」，多条用「；」连接；
- * - 有停止：前缀「已在第 X 集停止：」，并补「未开始 N 集」。
+ * - 有失败：末尾追加「（第 X 章：<后端 error 原文>）」，多条用「；」连接；
+ * - 有停止：前缀「已在第 X 章停止：」，并补「未开始 N 章」。
  *
- * `episodes` 是可选明细：只传 summary 时仍然给出「失败 K 集」，不点名、不猜原因；
+ * `episodes` 是可选明细：只传 summary 时仍然给出「失败 K 章」，不点名、不猜原因；
  * 传了明细才逐条点名，且原因原样使用后端 error，不做改写。
  */
 export function assetExtractSummaryText(
   summary: AssetExtractSummary,
-  episodes: readonly AssetExtractEpisodeResult[] = [],
+  episodes: readonly AssetExtractChapterResult[] = [],
 ): string {
-  const failed = episodes.filter((episode) => episode.ok !== true)
+  const failed = episodes.filter((chapter) => chapter.ok !== true)
   const stoppedAtEp = typeof summary.stopped_at_ep === "number" ? summary.stopped_at_ep : null
-  const stopped = stoppedAtEp !== null ? `已在第 ${stoppedAtEp} 集停止：` : ""
-  const skipped = stoppedAtEp !== null ? `；未开始 ${summary.skipped} 集` : ""
+  const stopped = stoppedAtEp !== null ? `已在第 ${stoppedAtEp} 章停止：` : ""
+  const skipped = stoppedAtEp !== null ? `；未开始 ${summary.skipped} 章` : ""
   const details =
     failed.length > 0
       ? `（${failed
-          .map((episode) => {
+          .map((chapter) => {
             const reason =
-              typeof episode.error === "string" && episode.error.trim()
-                ? episode.error
+              typeof chapter.error === "string" && chapter.error.trim()
+                ? chapter.error
                 : "提取资产清单失败"
-            return `第 ${episode.ep} 集：${reason}`
+            return `第 ${chapter.chapter} 章：${reason}`
           })
           .join("；")}）`
       : ""
   return (
-    `${stopped}清单：成功 ${summary.succeeded} 集 / 降级 ${summary.degraded} 集 / ` +
-    `失败 ${summary.failed} 集；提示词：成功 ${summary.prompts.succeeded} 条 / ` +
+    `${stopped}清单：成功 ${summary.succeeded} 章 / 降级 ${summary.degraded} 章 / ` +
+    `失败 ${summary.failed} 章；提示词：成功 ${summary.prompts.succeeded} 条 / ` +
     `未生成 ${summary.prompts.failed} 条${skipped}${details}`
   )
 }
@@ -3463,7 +3213,7 @@ export function assetKindLabel(
 
 /** 状态徽标文案与色调的唯一映射点（组件不得自行拼状态文案） */
 export function assetStateBadge(
-  item: Pick<AssetListItem, "state" | "inherit_from_ep">,
+  item: Pick<AssetListItem, "state" | "inherit_from_chapter">,
 ): { label: string; tone: "muted" | "success" | "info" } {
   switch (item.state) {
     case "ready":
@@ -3471,7 +3221,7 @@ export function assetStateBadge(
     case "inherited":
       return {
         label:
-          item.inherit_from_ep === null ? "沿用之前的图" : `沿用第 ${item.inherit_from_ep} 集`,
+          item.inherit_from_chapter === null ? "沿用之前的图" : `沿用第 ${item.inherit_from_chapter} 章`,
         tone: "info",
       }
     default:
@@ -3481,39 +3231,27 @@ export function assetStateBadge(
 
 /** 资产提示词就绪状态徽标（提示词已就绪 / 待填提示词） */
 export function assetPromptBadge(
-  item: { has_prompt?: boolean; master_prompt?: string },
+  item: {
+    has_prompt?: boolean
+    master_prompt?: string
+    prompt_status?: "ready" | "pending" | "missing"
+    video_ready?: boolean
+  },
 ): { label: string; tone: "success" | "muted" } {
-  const ready = Boolean(
-    item.has_prompt ||
-      (typeof item.master_prompt === "string" && item.master_prompt.trim().length > 0),
-  )
+  if (item.video_ready === true) {
+    return { label: "视频参考就绪", tone: "success" }
+  }
+  const ready = item.prompt_status
+    ? item.prompt_status === "ready"
+    : Boolean(
+        item.has_prompt ||
+          (typeof item.master_prompt === "string" && item.master_prompt.trim().length > 0),
+      )
+  if (item.video_ready === false) {
+    return { label: ready ? "提示词就绪 · 图未就绪" : "待填提示词", tone: "muted" }
+  }
   return ready ? { label: "提示词已就绪", tone: "success" } : { label: "待填提示词", tone: "muted" }
 }
-
-/**
- * 一条清单 → 更新请求里的一条。
- * 只保留后端允许编辑的字段，派生的 `state` / `inherit_from_ep` / `has_image` 一律丢弃；
- * 数组拷一份，避免组件后续就地修改把内存态一起改掉。
- */
-export function assetUpdateItemOf(item: AssetListItem): AssetUpdateItem {
-  return {
-    code: item.code,
-    kind: item.kind,
-    name: item.name,
-    aliases: [...item.aliases],
-    purpose: item.purpose,
-    description: item.description,
-    first_ep: item.first_ep,
-    episodes: [...item.episodes],
-    source: item.source,
-  }
-}
-
-/** 整张清单 → 更新请求体（后端只信任这一份完整数组） */
-export function assetUpdatePayloadOf(items: readonly AssetListItem[]): AssetUpdateItem[] {
-  return items.map(assetUpdateItemOf)
-}
-
 
 /** 出图预览请求体：动作、项目、图号、母图视角逐字固定 */
 export function assetImagePreviewBodyOf(
@@ -3524,18 +3262,81 @@ export function assetImagePreviewBodyOf(
 }
 
 /**
- * 出图执行请求体：必须带确认令牌。
- * 没拿到令牌（用户还没确认 / 报价被阻断）时返回 null —— 调用方据此**不发请求**，
- * 这是「未确认绝不生成」在类型层的兜底。
+ * 资产条目 → v2 造型定位：后端 `asset_image` job 的必填 look_uid / role 解析器。
+ *
+ * - lookUid：先按造型卡自身的 look_id 直查；再经身份（base_code / 规范名）
+ *   定位基础造型，最后退回该身份的首条造型。找不到任何造型记录返回 null，
+ *   调用方必须在调 `/api/paid/preview` 之前就此打住——没有 look_uid 的生图
+ *   注定被后端 422 拒掉，先报价只会白耗一次确认令牌。
+ * - role：角色 / 群像母图 `appearance`、场景 `location`、道具 `prop_form`。
+ */
+export function resolveAssetImageTarget(
+  item: AssetListItem,
+  identities: readonly RegistryIdentity[],
+  looks: readonly RegistryLook[],
+): { lookUid: string; role: MediaRole } | null {
+  const role: MediaRole =
+    item.kind === "scene" ? "location" : item.kind === "prop" ? "prop_form" : "appearance"
+  const code = (item.code || "").trim()
+
+  const direct = looks.find((lk) => lk.look_id === code)
+  if (direct) return { lookUid: direct.uid, role }
+
+  const identity =
+    identities.find((id) => id.base_code === code) ||
+    identities.find((id) => id.canonical_name === item.name) ||
+    null
+  if (identity) {
+    const entityLooks = looks.filter((lk) => lk.entity_id === identity.entity_id)
+    const base =
+      entityLooks.find((lk) => lk.variant_type === "base") ||
+      entityLooks.find((lk) => !lk.parent_uid) ||
+      entityLooks[0]
+    if (base) return { lookUid: base.uid, role }
+  }
+  return null
+}
+
+/** 出图执行请求体的造型与幂等参数（lookUid / role 为必填；clientRequestId 保证同次提交幂等） */
+export interface AssetImageGenerateTarget {
+  lookUid: string
+  role: MediaRole
+  prompt?: string
+  promptSha?: string
+  model?: string
+  attempt?: number
+  clientRequestId?: string
+}
+
+/**
+ * 出图执行请求体：必须带确认令牌 + look_uid + role（后端 422 校验前移，缺了就别发）。
+ * 没拿到令牌（用户还没确认 / 报价被阻断）或缺造型定位时返回 null ——
+ * 调用方据此**不发请求**，这是「未确认绝不生成」在类型层的兜底。
  */
 export function assetImageGenerateBodyOf(
   project: string,
   code: string,
   confirmToken: string | undefined,
-): { project: string; code: string; view: "master"; confirm_token: string } | null {
+  target: AssetImageGenerateTarget | null,
+): Record<string, unknown> | null {
   const token = typeof confirmToken === "string" ? confirmToken.trim() : ""
   if (!token) return null
-  return { project, code, view: "master", confirm_token: token }
+  const lookUid = typeof target?.lookUid === "string" ? target.lookUid.trim() : ""
+  if (!lookUid || !target?.role) return null
+  return {
+    project,
+    drama: project,
+    code,
+    view: "master" as const,
+    look_uid: lookUid,
+    role: target.role,
+    prompt: target.prompt ?? "",
+    prompt_sha: target.promptSha ?? "",
+    model: target.model ?? "",
+    attempt: target.attempt ?? 1,
+    confirm_token: token,
+    ...(target.clientRequestId ? { client_request_id: target.clientRequestId } : {}),
+  }
 }
 
 /**
@@ -3578,75 +3379,38 @@ export function storyboardSummaryOf(
 }
 
 /* ------------------------------------------------------------------------ *
- * 拆集请求的纯工具
+ * 按章生成请求的纯工具
  *
- * 集数只走智能推荐（模型按剧情自然断点决定）：请求不再携带任何集数字段。
- * 「每集装不装得下」靠估算时长与目标时长的偏差提醒，与集数无关。
+ * 计划只走按章直出（每章一条）：请求不携带任何章数或拆分字段。
  * ------------------------------------------------------------------------ */
-
-/** 拆集请求的追加参数：恒为空对象（不再有用户设定集数这条路） */
-export type SplitPlanRequest = Record<string, never>
-
-/**
- * 拆集请求追加参数：永远返回空对象。
- * 后端按剧情自然断点自动拆分，不接收、也不使用任何集数字段。
- */
-export function splitPlanPayload(): SplitPlanRequest {
-  return {}
-}
 
 /**
  * 「重新做」确认后发起整链的参数：确认即发起，链模式恒为 replan，
- * 载荷恒为空（拆集方式只剩智能推荐）。两个旧入口合并之后，
- * 「拆完要不要连写」也不再是可选项（拆完必然逐集写完全部）。
+ * 载荷恒为空（章数只走智能推荐：模型按剧情自然断点决定，请求不携带任何章数字段）。
+ * 「生成完要不要连写」不再是可选项（生成完必然逐章写完全部）。
  */
 export interface ReplanRequest {
-  /** 「重新做」固定重拆，拆完无条件连写全部；不再有「是否连写」的开关 */
+  /** 「重新做」固定按章重新生成，完成后无条件连写全部；不再有「是否连写」的开关 */
   chainMode: "replan"
-  splitPayload: SplitPlanRequest
 }
 
 export function replanRequest(): ReplanRequest {
-  return { chainMode: "replan", splitPayload: {} }
+  return { chainMode: "replan" }
 }
 
-/* ------------------------------------------------------------------------ *
- * 分集规划模式（C-FE-MODE@1）
- *
- * 产品统一为忠实转写：前端不再提供改编模式切换，分集规划请求固定带
- * mode: "faithful" 随 POST /episode-plan/jobs 发送；后端对缺省与未知值
- * 回退 adapted（studio_server:15392）的语义保持不变，但前端始终显式
- * 发送 mode，不依赖后端默认。
- * ------------------------------------------------------------------------ */
-
-/** 分集规划改编模式：faithful=忠实转写（只转形态不改写）/ adapted=戏剧改编 */
-export type PlanMode = "faithful" | "adapted"
-
-/** 产品统一忠实转写：默认与唯一发送口径 */
-export const DEFAULT_PLAN_MODE: PlanMode = "faithful"
-
-/** 未知/缺省一律回退 DEFAULT_PLAN_MODE（faithful）；归一化逻辑与函数签名不变 */
-export function planModeOf(value: unknown): PlanMode {
-  return value === "faithful" || value === "adapted" ? value : DEFAULT_PLAN_MODE
-}
-
-/** 规划请求体的 mode 片段：调用方展开进 createEpisodePlanJob 载荷 */
-export function planModePayload(mode: PlanMode): { mode: PlanMode } {
-  return { mode: planModeOf(mode) }
-}
 
 /**
  * 「停止」按钮的收尾动作（R5：按当前阶段停止）。
  *
- * 「停止」是用户最顺手的动作。写剧本是按集提交的：中断当前集不会让流程更快停下，
- * 只会丢掉这一集的进度，所以写剧本阶段只做温和停止（置停止标志，当前集写完即停，
- * 已写成的集保留）；分集是单个长任务，取消服务端 job 才有意义。
+ * 「停止」是用户最顺手的动作。写剧本是按章提交的：中断当前章不会让流程更快停下，
+ * 只会丢掉这一章的进度，所以写剧本阶段只做温和停止（置停止标志，当前章写完即停，
+ * 已写成的章保留）；章节规划是单个长任务，取消服务端 job 才有意义。
  * 因此按阶段分流，而不是给两个入口两套语义。
  */
 export type StopAction = "cancel_job" | "gentle_batch_stop" | "cancel_llm" | "drop_local"
 
 export function stopActionOf(step: FlowStep | null): StopAction {
-  if (step === "plan_episodes") return "cancel_job"
+  if (step === "plan_chapters") return "cancel_job"
   if (step === "write_script") return "gentle_batch_stop"
   if (step === "storyboard" || step === "asset_list") return "cancel_llm"
   return "drop_local"
@@ -3655,11 +3419,11 @@ export function stopActionOf(step: FlowStep | null): StopAction {
 /* ------------------------------------------------------------------------ *
  * 温和停止的兜底：连续无输出 → 升级为立即中断
  *
- * 温和停止的原意是「本集写完就停，不丢掉已收到的内容」。但模型侧可能一个字节
- * 都不吐（长连接 ESTABLISHED、CPU 空转、updated_at 不刷新），此时当前集永远
+ * 温和停止的原意是「本章写完就停，不丢掉已收到的内容」。但模型侧可能一个字节
+ * 都不吐（长连接 ESTABLISHED、CPU 空转、updated_at 不刷新），此时当前章永远
  * 写不完，温和停止就永远不生效，用户只能等后端总超时——表现为「点了停止没反应」。
  *
- * 兜底口径：只在前端已请求温和停止、且当前集仍在进行时才计时；计时的起点是
+ * 兜底口径：只在前端已请求温和停止、且当前章仍在进行时才计时；计时的起点是
  * 「最后一段模型输出到达的时间」，不是「点击停止的时间」。连续超过 90 秒没有
  * 新的输出即判定卡死，允许页面升级为 abort。
  * ------------------------------------------------------------------------ */
@@ -3673,7 +3437,7 @@ export const GENTLE_STOP_CHECK_INTERVAL_MS = 5_000
 export interface GentleStopEscalationInput {
   /** 用户已点「停止」，当前只置了温和停止标志、还没中断请求 */
   gentleStopRequested: boolean
-  /** 当前这一集的写剧本请求仍在进行（真的在等模型） */
+  /** 当前这一章的写剧本请求仍在进行（真的在等模型） */
   streaming: boolean
   /** 最后一段模型流式输出到达的时间戳（毫秒）；请求发出那一刻也作为起点 */
   lastStreamAt: number
@@ -3688,7 +3452,7 @@ export interface GentleStopEscalationInput {
  *
  * 三个条件缺一不可：
  * - 已请求温和停止：没点停止就绝不主动中断任何请求；
- * - 当前集仍在进行：已经写完 / 提前失败时没有可中断的对象；
+ * - 当前章仍在进行：已经写完 / 提前失败时没有可中断的对象；
  * - 距最后一段输出已超过阈值（含等于）：边界 90.0s 判 true，89.9s 判 false。
  *
  * lastStreamAt 非正数视为「还没有起点」：不升级——宁可继续等，也不能在没收到
@@ -3703,53 +3467,67 @@ export function shouldEscalateGentleStop(input: GentleStopEscalationInput): bool
 }
 
 /**
- * 「重新做」拆集完成后自动连写的启动前置：
+ * 「写这一章」入口的启动前置：
  * 返回 null 表示可以直接开写；否则返回一句人话，如实说明为什么开不了
- * （互斥冲突 / 计划里没有集）——调用方必须把这句话发给用户，绝不静默放弃。
- * 连写队列只此一条（复用连写全部），不满足前置就不开队，不另起队列。
+ * （互斥冲突 / 计划里没有章）——调用方必须把这句话发给用户，绝不静默放弃。
  */
-export function autoWriteBlockReasonOf(input: {
+export function chapterWriteBlockedReasonOf(input: {
   llmActive: boolean
-  episodeCount: number
+  chapterCount: number
 }): string | null {
-  if (input.episodeCount <= 0) return "分集里没有第 1 集，请重新拆"
+  if (input.chapterCount <= 0) return "章节计划里没有第 1 章，请重新生成"
   if (input.llmActive) {
-    return "还有别的任务在跑，等它停下来再连写"
+    return "还有别的任务在跑，等它停下来再写"
   }
   return null
 }
 
 /**
- * 分集收尾的一句话（C-FLOW-STAGE@1）。
+ * 按章生成收尾的一句话（C-FLOW-STAGE@1）。
  *
- * 分集与写剧本是两次独立动作：分集跑完流程就停在这里，文案必须把
- * 「下一步是写剧本」说出来，否则用户会以为流程卡住。一集都没拆出来
+ * 按章生成与写剧本是两次独立动作：按章生成跑完流程就停在这里，文案必须把
+ * 「下一步是写剧本」说出来，否则用户会以为流程卡住。一章都没生成出来
  * 属于无法继续的状态，单独给一句可执行的提示（负数按 0 处理）。
  */
-export function splitFinishedMessageOf(episodeCount: number): string {
-  if (episodeCount > 0) return `分集已完成，共 ${episodeCount} 集。下一步：写剧本。`
-  return "分集没有产出任何一集，请检查原著后重新拆集。"
+export function planFinishedMessageOf(chapterCount: number): string {
+  if (chapterCount > 0) return `按章生成完成，共 ${chapterCount} 章。下一步：写剧本。`
+  return "按章生成没有产出任何一章，请检查原著后重新生成。"
 }
 
 /**
  * 写剧本入口的禁用原因（C-FLOW-STAGE@1）：null 表示可以发起。
- * 有分集但已失效时同样不许写：后端会 409，前端先把原因说清楚。
+ * 有章节计划但已失效时同样不许写：后端会 409，前端先把原因说清楚。
  */
 export function writeEntryBlockedReasonOf(input: {
   hasPlan: boolean
   stale: boolean
 }): string | null {
-  if (!input.hasPlan) return "还没有可用分集，先拆分集。"
-  if (input.stale) return "分集已失效，先重新分集。"
+  if (!input.hasPlan) return "还没有可用章节计划，先按章生成。"
+  if (input.stale) return "章节计划已失效，先重新生成。"
   return null
+}
+
+/** 写剧本请求的完整参数（/api/drama/initialize/stream 的 body） */
+export interface ScriptInitPayload {
+  name: string
+  novel_text: string
+  novel_is_explicit: boolean
+  /** 画风可选：没选画风就整组不传，后端按「无画风」处理（提示词省略画风两行） */
+  style_base?: string
+  style_group?: string
+  ep: number
+  dramaPath: string
+  novel_mode: "auto"
+  plan_id: string
+  plan_revision: number
 }
 
 /** 密度偏差结论：dense = 内容偏密（估算明显超过目标）；sparse = 内容偏疏 */
 export type DensityHint = "dense" | "sparse"
 
 /**
- * 每集「估时 vs 目标」的偏差提示：
- * - 估算超过目标的 1.3 倍 → 内容偏密（这一集装不下，建议多拆几集）；
+ * 每章「估时 vs 目标」的偏差提示（章数只走智能推荐，装不装得下靠这里提醒）：
+ * - 估算超过目标的 1.3 倍 → 内容偏密（这一章装不下，建议多拆几章）；
  * - 估算不足目标的 0.7 倍 → 内容偏疏；
  * - 两个时长任一缺失、非正数，或偏差在阈值内 → null（不提示）。
  */
@@ -3765,25 +3543,6 @@ export function densityHintOf(
   return null
 }
 
-/** 写剧本请求的完整参数（/api/drama/initialize/stream 的 body） */
-export interface ScriptInitPayload {
-  name: string
-  novel_text: string
-  novel_is_explicit: boolean
-  /** 画风可选：没选画风就整组不传，后端按「无画风」处理（提示词省略画风两行） */
-  style_base?: string
-  style_group?: string
-  seam_strategy: string
-  ep: number
-  dramaPath: string
-  novel_mode: "auto"
-  plan_id: string
-  plan_revision: number
-  /** 这一集的目标时长；只在后端给过 target_seconds 时带上，缺省由后端回退全局默认 */
-  target_duration?: number
-
-}
-
 /** scriptInitPayloadOf 的输入：页面层把现成的值收拢进来，组装规则集中在纯函数里 */
 export interface ScriptInitPayloadInput {
   dramaName: string
@@ -3791,26 +3550,22 @@ export interface ScriptInitPayloadInput {
   /** 空串表示没选画风：请求里不带画风字段 */
   styleBase: string
   styleGroup: string
-  seam: string
-  episode: FlowEpisodePreview
+  episode: FlowChapterPreview
   plan: FlowPlanSummary
 
 }
 
 /**
- * 组装「写一集剧本」的请求参数。
+ * 组装「写一章剧本」的请求参数。
  * - 原文由后端从项目里读：novel_text 恒为空串、novel_is_explicit 恒为 false；
- * - 画风整组可选：没选画风就一条都不传（写剧本不拦画风）；
- * - target_duration 取这一集的目标时长（targetSeconds）；后端没给就不带字段
- *   （绝不补造 0 或默认值，由后端回退全局默认）。
+ * - 画风整组可选：没选画风就一条都不传（写剧本不拦画风）。
  */
 export function scriptInitPayloadOf(input: ScriptInitPayloadInput): ScriptInitPayload {
   const payload: ScriptInitPayload = {
     name: input.dramaName,
     novel_text: "",
     novel_is_explicit: false,
-    seam_strategy: input.seam,
-    ep: input.episode.ep,
+    ep: input.episode.chapter,
     dramaPath: input.dramaPath,
     novel_mode: "auto",
     plan_id: input.plan.planId,
@@ -3822,8 +3577,6 @@ export function scriptInitPayloadOf(input: ScriptInitPayloadInput): ScriptInitPa
     payload.style_base = styleBase
     payload.style_group = styleGroup
   }
-  const targetSeconds = toPositiveNumber(input.episode.targetSeconds)
-  if (targetSeconds !== null) payload.target_duration = targetSeconds
 
   return payload
 }
@@ -3833,42 +3586,42 @@ export function scriptInitPayloadOf(input: ScriptInitPayloadInput): ScriptInitPa
  * ------------------------------------------------------------------------ */
 
 /**
- * hub-data 的 episode_matrix → 已出过分镜的集号列表。
+ * hub-data 的 chapter_matrix → 已出过分镜的章号列表。
  *
  * has_storyboard 是后端后补的字段：没给（undefined）或不是 true 时按
- * 「还没有分镜」处理，不报错也不补造；集号不合法的项跳过。
+ * 「还没有分镜」处理，不报错也不补造；章号不合法的项跳过。
  */
 export function storyboardRestoredEpsOf(matrix: readonly unknown[]): number[] {
   const eps: number[] = []
   for (const raw of matrix) {
     if (!isRecord(raw)) continue
     if (raw.has_storyboard !== true) continue
-    const ep = toIntegerPositive(raw.ep)
-    if (ep === null) continue
-    eps.push(ep)
+    const chapter = toIntegerPositive(raw.chapter)
+    if (chapter === null) continue
+    eps.push(chapter)
   }
   return eps
 }
 
 /* ------------------------------------------------------------------------ *
- * 挂载恢复的纯工具：页面打开即找回已拆好的分集与每集状态
+ * 挂载恢复的纯工具：页面打开即找回已生成的章节计划与每章状态
  *
  * 恢复只补空白、不覆盖内存态（reducer 保证）；这里只做不碰 IO 的解析与判定。
  * ------------------------------------------------------------------------ */
 
 /**
- * hub-data 的 episode_matrix → 挂载恢复列表。
- * - 已写成（has_script_draft）优先：即使同一集还留着旧失败稿，也按写成恢复；
+ * hub-data 的 chapter_matrix → 挂载恢复列表。
+ * - 已写成（has_script_draft）优先：即使同一章还留着旧失败稿，也按写成恢复；
  * - 失败稿（has_failed_draft）在没有写成稿时按失败恢复，带上逐条原因
  *   （后端最多给 3 条，这里再收窄一次，防后端口径变化）；
- * - 两者都没有的集跳过（等于还没写）；集号不合法的项跳过；绝不补造字段。
+ * - 两者都没有的章跳过（等于还没写）；章号不合法的项跳过；绝不补造字段。
  */
-export function episodeRestoreItemsOf(matrix: readonly unknown[]): FlowEpisodeRestoreItem[] {
-  const items: FlowEpisodeRestoreItem[] = []
+export function episodeRestoreItemsOf(matrix: readonly unknown[]): FlowChapterRestoreItem[] {
+  const items: FlowChapterRestoreItem[] = []
   for (const raw of matrix) {
     if (!isRecord(raw)) continue
-    const ep = toIntegerPositive(raw.ep)
-    if (ep === null) continue
+    const chapter = toIntegerPositive(raw.chapter)
+    if (chapter === null) continue
     if (
       raw.has_script_draft === true ||
       raw.has_script === true ||
@@ -3878,13 +3631,13 @@ export function episodeRestoreItemsOf(matrix: readonly unknown[]): FlowEpisodeRe
       raw.stage === "rendered" ||
       raw.stage === "delivered"
     ) {
-      const item: FlowEpisodeRestoreItem = { ep, status: "done" }
+      const item: FlowChapterRestoreItem = { chapter, status: "done" }
 
       items.push(item)
       continue
     }
     if (raw.has_failed_draft !== true) continue
-    const item: FlowEpisodeRestoreItem = { ep, status: "failed" }
+    const item: FlowChapterRestoreItem = { chapter, status: "failed" }
     if (Array.isArray(raw.failed_issues)) {
       const issues: string[] = []
       for (const issue of raw.failed_issues) {
@@ -3899,7 +3652,7 @@ export function episodeRestoreItemsOf(matrix: readonly unknown[]): FlowEpisodeRe
 
 /**
  * 挂载恢复的时机判定：只在「还没开始跑」时应用。
- * - phase 不是 idle（已经在读原著 / 拆分集 / 写剧本，或失败 / 停止过）→ 不应用；
+ * - phase 不是 idle（已经在读原著 / 按章生成 / 写剧本，或失败 / 停止过）→ 不应用；
  * - 发起恢复之后用户点了开始（运行代数变了）→ 不应用，晚到的响应直接丢弃，
  *   绝不打断进行中的流程。
  */
@@ -3913,7 +3666,7 @@ export function shouldApplyRestore(
 /* ------------------------------------------------------------------------ *
  * 画风锁定的纯工具：锁定信息收窄、点卡决策
  *
- * 画风一旦生成过就锁定（后端 03-画风锁.md）：之后的每一集都按锁走，
+ * 画风一旦生成过就锁定（后端 03-画风锁.md）：之后的每一章都按锁走，
  * 换画风只能在画风卡上点别的卡并确认。这里只做不碰 IO 的判断；
  * 弹窗与请求参数（style_override）由页面层落地。
  * ------------------------------------------------------------------------ */
@@ -3961,8 +3714,8 @@ export type StyleSwitchDecision =
 /**
  * 锁定态点卡决策：
  * - 有锁时点锁定卡：当前选的就是它 → 无动作；当前选的是别的（更换过但还没
- *   写过新的一集）→ 回到锁定卡，等于撤销更换；
- * - 有锁时点其它卡 → 需要确认（确认后页面带「更换画风」的标志去写下一集）；
+ *   写过新的一章）→ 回到锁定卡，等于撤销更换；
+ * - 有锁时点其它卡 → 需要确认（确认后页面带「更换画风」的标志去写下一章）；
  * - 没有锁 → 保持原有交互，直接换选。
  */
 export function styleSwitchDecision(
@@ -3976,24 +3729,3 @@ export function styleSwitchDecision(
   if (lockedCode) return { kind: "confirm", code: clickedCode }
   return clickedCode === selectedCode ? { kind: "ignored" } : { kind: "direct" }
 }
-
-/** 镜头衔接策略：出片设置里的三项 */
-export type SeamStrategy = "末帧回流" | "硬切" | "叠化"
-
-export const SEAM_OPTIONS: { value: SeamStrategy; label: string; hint: string }[] = [
-  {
-    value: "末帧回流",
-    label: "上一镜接着往下画（默认）",
-    hint: "上一镜的最后一帧接着往下画，看起来最顺。",
-  },
-  {
-    value: "硬切",
-    label: "直接跳过去，节奏更干脆",
-    hint: "镜头直接跳过去，节奏更干脆。",
-  },
-  {
-    value: "叠化",
-    label: "两个镜头慢慢融在一起",
-    hint: "两个镜头慢慢融在一起，过渡更柔和。",
-  },
-]

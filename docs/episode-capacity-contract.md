@@ -1,4 +1,8 @@
-# 单集容量口径契约（T0）
+# 单集容量口径契约（T0 · 历史归档）
+
+> **状态：历史文档（2026-11-23）。** `scripts/episode_budget.py` / `episode_plan.py` / `gate_criteria.py`
+> 已随 `scripts/` 收口退役，容量派生并入 `studio_core/chapter_budget.py`；当前判据与命令以
+> `docs/production-rules.md` 为准。本文保留当时的推导与事故记录，不再作为执行入口。
 
 本文件是「一集能装多少原文 / 多少台词 / 多少秒」的**唯一口径说明**。
 任何模块要换算，只能调用 `scripts/episode_budget.py` 的 `chars_for_seconds()`
@@ -68,7 +72,7 @@
 | `scripts/check_script.py:36` | **已修（T23）**：删除本地 `SPEECH_RATE = 5.0`，改为 `from episode_budget import SPEECH_RATE`（转引，下游 `check_script.SPEECH_RATE` 引用不破） |
 | `scripts/gate_criteria.py:110-135` | **已修（T23）**：`episode_notes()` ①② 的数字全部由 `eb.SPEECH_RATE` / 占比常量渲染，并明写「与①是同一个语速」，不再并排出现 4.5 与 5 |
 | `scripts/build_h3.py:85` | 转发 `check_script.SPEECH_RATE`（→ `episode_budget`），随真源自动取 4.5；本身**不是**第二值 |
-| `scripts/studio_server.py:701` | **已修（T23/T24）**：`extract_novel_slice_for_episode` 的 `target_chars` 默认由 `chars_for_seconds()["source_chars"]` 派生（旧写 2100）；T24 再把函数体内 `cutoff` 与 `note` 文案的「1800~2200 / 2100」收口为同一派生值，legacy 函数未改逻辑 |
+| `server/core/compilers.py` + `scripts/episode_budget.py` | **已修（T23/T24）**：切章目标字数由 `chars_for_seconds()["source_chars"]` 派生（旧写 2100）；T24 再把函数体内 `cutoff` 与 `note` 文案的「1800~2200 / 2100」收口为同一派生值，legacy 函数未改逻辑 |
 
 **最终结论**：整集对白折算语速统一到 **4.5 字/秒**，唯一真源 `episode_budget.SPEECH_RATE`。
 `CHARS_PER_SECOND_MAX = 5.6`（单镜「这句念不念得完」上限）与 `_SPEECH_FAST_RATE = 6.0`

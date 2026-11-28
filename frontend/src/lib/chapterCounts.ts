@@ -11,8 +11,12 @@
  * 全部函数零 DOM 依赖：组件侧只保留 hook 壳。
  */
 
-/** 章节数与「原著与分集」屏同一口径：都读这个接口的 `chapters_count`。 */
-export const CHAPTER_ENDPOINT = "/api/novel/parse-chapters"
+/**
+ * 章节数读路径：与「原著与章节」屏同一个物化目录接口（ETag/304）。
+ * 绝不能再走 POST `/api/novel/parse-chapters`：那是导入/换书时的写路径，
+ * 会把整本原著重新切章并重写 N 个切片文件（每次页面会话都触发一次）。
+ */
+export const CHAPTER_ENDPOINT = "/api/novel/chapters"
 /** 同一时刻最多 4 个在途请求，避免一屏卡片把本地服务打满 */
 export const MAX_CHAPTER_REQUESTS = 4
 /** 识别失败只挡 30 秒：用户补完原著再回来时还能重新识别 */
@@ -84,7 +88,7 @@ export function readChaptersCount(payload: unknown): number | null {
   return normalizeChapterCount(root.chapters_count)
 }
 
-/** 缓存键就用剧目路径（大小写无关），与「原著与分集」屏的 project 参数一致。 */
+/** 缓存键就用剧目路径（大小写无关），与「原著与章节」屏的 project 参数一致。 */
 export function chapterKeyOf(path: string): string {
   return path.trim().toLowerCase()
 }
@@ -97,12 +101,11 @@ export function targetsOfDramas(dramas: readonly ChapterCountSource[]): ChapterC
   }))
 }
 
-/** 默认取数：text 留空 = 读项目内已落盘的原著，与「原著与分集」屏一致。 */
+/** 默认取数：读物化目录的 `chapters_count`，project 走 query，不触发任何写盘。 */
 export async function defaultFetchChapterCount(path: string): Promise<number | null> {
-  const response = await fetch(CHAPTER_ENDPOINT, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ project: path, text: "" }),
+  const response = await fetch(`${CHAPTER_ENDPOINT}?project=${encodeURIComponent(path.trim())}`, {
+    method: "GET",
+    headers: { Accept: "application/json" },
   })
   if (!response.ok) return null
   const payload: unknown = await response.json()

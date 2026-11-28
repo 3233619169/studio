@@ -3,10 +3,10 @@
 本文档描述分镜卡 → Seedance 2.0 中文协议稿的结构、画幅与画风口径，以及交付级机检判据。
 
 - 主路径（Studio）：`server/core/storyboard_compiler.py` 的 `compile_seedance_segment()` 从中文分镜卡直接编译，产物为 `projects/<n>/prompts/ep-NNN.seedance.md`，标题「Studio 中文分镜卡编译产物」。
-- 兼容路径（旧项目 / drama_core）：`scripts/build_seedance.py` 的 `adapt()` 把 H3 编译稿适配成 2.0 / 2.5 稿。
+- 旧项目兼容路径：`studio_core/build_seedance.py` 的 `adapt()` 把 H3 编译稿适配成 2.0 / 2.5 稿。
 - 两条路径共用同一套段首口径：`格式` 行（时长 / 画幅 / 分辨率）+ `画风` 行（画风锁，逐段复用一次）。
 - 协议口径来源：火山引擎《Doubao Seedance 2.0 系列提示词指南》（全中文符号体系、台词 `{}`、音效 `<>`、配乐 `（）`、`@图片N` 参考图声明、时间层用镜头顺序不写秒数、中文 ≤ 500 字 / 英文 ≤ 1000 词）。
-- 机检实现：`scripts/check_seedance.py` 的 `seedance_issues()`。
+- 机检实现：`studio_core/check_seedance.py` 的 `seedance_issues()`。
 
 ## 一、协议对照表
 
@@ -84,7 +84,7 @@
 - 合法比例：`16:9` / `4:3` / `1:1` / `3:4` / `9:16` / `21:9`；合法分辨率：`480p` / `720p` / `1080p` / `4k`。
 - 读写接口：`GET/POST /api/project/format`。
 - 切换画幅后调用 `POST /api/storyboard/recompile-prompts`（只重写提示词产物，不重写 storyboard 真源），使格式行与站位立即生效。
-- `drama_core` 的 `_project_format()` 优先读 `studio_config.format`，旧项目回落 `drama_meta.json` 的 `ratio` / `aspect_ratio`，再回落 `16:9`。
+- `gate_engine` 的 `_project_format()` 优先读 `studio_config.format`，旧项目回落 `drama_meta.json` 的 `ratio` / `aspect_ratio`，再回落 `16:9`。
 - 短剧交付推荐 `9:16`；横版官网 / 会议 / TVC 用 `16:9`；商品卡可用 `1:1` 或 `3:4`。
 
 ## 四、交付级机检（七项）
@@ -109,4 +109,4 @@
 - 编译 lock 的 `seedance_gate` 键记录 `{"FAIL": N, "WARN": N}` 计数；该键不参与 `stale` 判定。
 - 机检函数抛异常时按适配器同款降级：WARN「机检未执行」，编译继续。
 - 段级接口 payload 的 `seedance_issues` 字段为该段机检消息列表；非 2.0 档为空列表。
-- CLI：`python scripts/check_seedance.py <file.md> [--video-model seedance20] [--ratio 16:9] [--resolution 720p]`，有 FAIL 退出码 1；`--self-test` 跑内置正反例自检。
+- Web：分镜工作台的 Seedance 档编译结果与交付页诊断卡展示 `seedance.check`；有 FAIL 时以 blocker 显示，编译产物仍不反拦。

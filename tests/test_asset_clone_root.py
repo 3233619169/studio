@@ -23,11 +23,10 @@ import sys
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
-import asset_prompt  # noqa: E402
-import build_assets  # noqa: E402
-import check_assets_lock  # noqa: E402
+from studio_core import asset_prompt  # noqa: E402
+from studio_core import build_assets  # noqa: E402
+from studio_core import check_assets_lock  # noqa: E402
 
 # 三路上下文引导下的互异推导样例（叶飞 / 张超，外观 10 项与标志性特征互异）
 YE_FEI_APPEARANCE = [
@@ -98,20 +97,28 @@ class _FakeModel:
 
 
 def _write_two_placeholder_chars(project):
+    """registry v2 seed：两个空 prompt_locks 的占位角色（render 出 `{{TODO_}}`）。"""
+    from studio_core import asset_codes, asset_store
+
     os.makedirs(os.path.join(project, "assets"), exist_ok=True)
-    with open(os.path.join(project, "assets", "人物提示词.md"), "w",
-              encoding="utf-8", newline="\n") as handle:
-        handle.write("# 人物提示词\n"
-                     + build_assets._stub_char("CHR-001", "叶飞", pending=True)
-                     + build_assets._stub_char("CHR-002", "张超", pending=True))
+    asset_store.ensure_empty_v2(project)
+    ops = []
+    for code, name in (("CHR-001", "叶飞"), ("CHR-002", "张超")):
+        eid = asset_codes.entity_id_for(code)
+        ops.append({"op": "add_identity", "entity_id": eid, "base_code": code,
+                    "kind": "character", "canonical_name": name})
+        ops.append({"op": "add_look", "entity_id": eid, "variant_type": "base",
+                    "label": "常服", "from": {"chapter": 1, "segment": 1},
+                    "design_text": ""})
+    asset_store.mutate_batch(project, expected_revision=0, ops=ops)
 
 
 def _two_char_data():
     return {"items": [
         {"code": "CHR-001", "kind": "character", "name": "叶飞",
-         "first_ep": 1, "episodes": [1], "purpose": "主角"},
+         "first_chapter": 1, "chapters": [1], "purpose": "主角"},
         {"code": "CHR-002", "kind": "character", "name": "张超",
-         "first_ep": 1, "episodes": [1], "purpose": "反派"},
+         "first_chapter": 1, "chapters": [1], "purpose": "反派"},
     ]}
 
 
@@ -188,13 +195,19 @@ def test_user_prompt_carries_no_shared_finalized_face(tmp_path):
 def test_user_prompt_lists_sibling_signature_features(tmp_path):
     """根治点②：兄弟角色已占用特征清单 + 禁重复指令（有特征可对照时出现）。"""
     project = str(tmp_path / "drama")
-    os.makedirs(os.path.join(project, "assets"))
-    zhang = build_assets._stub_char("CHR-002", "张超", pending=True).replace(
-        "待填槽：无原文，由填槽模型按角色身份推导", "\n".join(ZHANG_CHAO_APPEARANCE))
-    with open(os.path.join(project, "assets", "人物提示词.md"), "w",
-              encoding="utf-8", newline="\n") as handle:
-        handle.write("# 人物提示词\n"
-                     + build_assets._stub_char("CHR-001", "叶飞", pending=True) + zhang)
+    _write_two_placeholder_chars(project)
+    from studio_core import asset_store
+
+    reg = asset_store.load_registry(project, strict=True)
+    asset_store.mutate_batch(
+        project,
+        expected_revision=reg.revision,
+        ops=[{
+            "op": "update_identity",
+            "entity_id": "ENT-CHR-002",
+            "patch": {"prompt_locks": {"face": "\n".join(ZHANG_CHAO_APPEARANCE)}},
+        }],
+    )
     user = asset_prompt.build_messages(
         project, 1, asset_prompt.PROMPT_BATCH_CHARACTER,
         [{"code": "CHR-001", "kind": "character", "name": "叶飞"}],
