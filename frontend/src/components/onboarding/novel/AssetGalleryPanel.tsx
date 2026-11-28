@@ -25,6 +25,7 @@ import {
   resolveAssetImageTarget,
 } from "@/lib/novelFlow"
 import { useWorkspaceState } from "@/lib/workspaceSession"
+import { absoluteTimeLabel, relativeTimeLabel } from "@/lib/relativeTime"
 import { notify, useAssetMediaActions, type AssetMediaActions } from "@/components/onboarding/novel/useAssetMediaActions"
 import type {
   AssetListItem,
@@ -238,6 +239,23 @@ export function AssetGalleryPanel({
     })
   }, [items, kindFilter, search])
 
+  const latestUpdatedAt = React.useMemo(() => {
+    let latest = ""
+    let latestTime = Number.NEGATIVE_INFINITY
+    for (const item of items) {
+      for (const value of [item.updated_at, item.prompt_updated_at, item.media_updated_at]) {
+        if (!value) continue
+        const parsed = Date.parse(value)
+        if (Number.isFinite(parsed) && parsed > latestTime) {
+          latest = value
+          latestTime = parsed
+        }
+      }
+    }
+    return latest
+  }, [items])
+  const latestUpdatedLabel = relativeTimeLabel(latestUpdatedAt)
+
   const activeCode = selectedCode ?? internalSelectedCode
   const selectItem = React.useCallback(
     (item: AssetListItem) => {
@@ -439,6 +457,14 @@ export function AssetGalleryPanel({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          {latestUpdatedAt && latestUpdatedLabel ? (
+            <span
+              title={absoluteTimeLabel(latestUpdatedAt)}
+              className="whitespace-nowrap text-ui-micro text-muted-foreground"
+            >
+              {`上次更新：${latestUpdatedLabel}`}
+            </span>
+          ) : null}
           <button
             type="button"
             onClick={() => setProposalsOpen(true)}
@@ -506,6 +532,7 @@ export function AssetGalleryPanel({
               <AssetShowcaseCard
                 key={item.code || item.name}
                 item={item}
+                identity={identities.find((identity) => identity.base_code === item.code || identity.canonical_name === item.name)}
                 selected={Boolean(activeCode && activeCode === item.code)}
                 isGenerating={media.generatingCode === item.code}
                 lookCount={lookCounts[item.code] ?? 0}

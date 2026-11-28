@@ -187,6 +187,10 @@ export function SegmentSubjectsCastingBar({
           const avatar = avatars.get(`${subj.entity_id}-${subj.slot}`) ?? null
           const displayName = subj.name || subj.entity_id
           const initial = (displayName || "?").trim().slice(0, 1).toUpperCase()
+          const entityCode = subj.entity_id.startsWith("ENT-") ? subj.entity_id.slice(4) : subj.entity_id
+          const traits = assetItems?.find(
+            (asset) => asset.code === entityCode || asset.code === subj.entity_id || asset.name === subj.name,
+          )?.traits ?? []
           return (
             <div
               key={`${subj.entity_id}-${subj.slot}`}
@@ -242,6 +246,16 @@ export function SegmentSubjectsCastingBar({
                   {subj.look_id || (subj.text_only ? "text_only" : subj.entity_id)}
                 </span>
               )}
+              {traits.length > 0 ? (
+                <span className="inline-flex flex-wrap items-center gap-1">
+                  {traits.slice(0, 2).map((trait) => (
+                    <Badge key={trait.trait_id} variant="outline" size="sm" className="border-info/30 bg-info/10 text-info-strong">
+                      {trait.label_cn}{trait.requires_full_body ? " R2全身" : ""}
+                    </Badge>
+                  ))}
+                  {traits.length > 2 ? <span className="text-muted-foreground">+{traits.length - 2}</span> : null}
+                </span>
+              ) : null}
             </div>
           )
         })}

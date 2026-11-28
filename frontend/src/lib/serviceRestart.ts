@@ -10,6 +10,9 @@ export interface ServiceHealthSnapshot {
   ok: boolean
   restarting?: boolean
   instance_id?: string
+  worker_online?: boolean
+  worker_count?: number
+  worker_ids?: string[]
 }
 
 /**
@@ -26,6 +29,17 @@ export function hasServiceRecovered(
     health.restarting !== true &&
     (previousInstanceId === undefined || health.instance_id !== previousInstanceId)
   )
+}
+
+export function hasWorkerRestarted(
+  previousWorkerIds: string[],
+  health: ServiceHealthSnapshot,
+): boolean {
+  if (health.ok !== true || health.worker_online !== true) return false
+  const currentWorkerIds = health.worker_ids ?? []
+  if (!currentWorkerIds.length) return false
+  if (!previousWorkerIds.length) return true
+  return currentWorkerIds.some((workerId) => !previousWorkerIds.includes(workerId))
 }
 
 /**

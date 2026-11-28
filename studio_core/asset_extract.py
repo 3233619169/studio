@@ -96,6 +96,238 @@ ASSET_EXTRACT_SCHEMA: Dict[str, Any] = {
 _GROUPS = (("character", "characters"), ("scene", "scenes"), ("prop", "props"))
 
 
+# V2 扩展 schema：在 V1 的 4 字段人物基础上追加 voice / traits / marks。
+# 保持「required 覆盖全部属性、additionalProperties=false」的严格口径；
+# 可缺省语义由空值承担（voice=""、traits=[]、marks=[]），不设 minItems 不逼模型编造。
+_TRAIT_CATEGORIES = (
+    "gait_disability", "posture_body", "micro_habit",
+    "vocal_speech", "prop_dependency", "sensory_limit",
+)
+_TRAIT_TRIGGERS = (
+    "locomotion", "standing", "hand_action",
+    "speaking", "listening", "closeup_face", "always",
+)
+_MARK_TARGETS = ("body", "outfit")
+_MARK_SEVERITIES = ("light", "medium", "heavy")
+
+_CHARACTER_TRAIT_ITEM_SPEC: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "category": {"type": "string", "enum": list(_TRAIT_CATEGORIES)},
+        "label_cn": {"type": "string", "minLength": 1},
+        "visual_cue_cn": {"type": "string"},
+        "kinematic_en": {"type": "string"},
+        "triggers": {"type": "array", "items": {"type": "string", "enum": list(_TRAIT_TRIGGERS)}},
+        "requires_full_body": {"type": "boolean"},
+        "evidence": {"type": "string"},
+    },
+    "required": ["category", "label_cn", "visual_cue_cn", "kinematic_en",
+                 "triggers", "requires_full_body", "evidence"],
+    "additionalProperties": False,
+}
+
+_CHARACTER_MARK_ITEM_SPEC: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "state_op": {"type": "string", "enum": ["add", "clear"]},
+        "target": {"type": "string", "enum": list(_MARK_TARGETS)},
+        "zone": {"type": "string"},
+        "kind": {"type": "string"},
+        "label": {"type": "string"},
+        "severity": {"type": "string", "enum": list(_MARK_SEVERITIES)},
+        "evidence": {"type": "string"},
+    },
+    "required": ["state_op", "target", "zone", "kind", "label", "severity", "evidence"],
+    "additionalProperties": False,
+}
+
+ASSET_EXTRACT_V2_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "characters": {"type": "array", "items": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "minLength": 1},
+                "role_tag": {"type": "string"},
+                "cast": {"type": "string"},
+                "aliases": {"type": "array", "items": {"type": "string"}},
+                "voice": {"type": "string"},
+                "traits": {"type": "array", "items": _CHARACTER_TRAIT_ITEM_SPEC},
+                "marks": {"type": "array", "items": _CHARACTER_MARK_ITEM_SPEC},
+            },
+            "required": ["name", "role_tag", "cast", "aliases", "voice", "traits", "marks"],
+            "additionalProperties": False,
+        }},
+        "scenes": ASSET_EXTRACT_SCHEMA["properties"]["scenes"],
+        "props": ASSET_EXTRACT_SCHEMA["properties"]["props"],
+    },
+    "required": ["characters", "scenes", "props"],
+    "additionalProperties": False,
+}
+
+# 整章显性生理/行为/助行线索关键字（高召回，交给提取 Prompt 做归属与结构化）
+_TRAIT_HINT_RE = re.compile(
+    r"瘸|跛|拐杖|单拐|双拐|轮椅|义肢|假肢|断臂|独臂|断腿|断指|独眼|盲|瞎|失明|"
+    r"哑巴|失声|不能说话|口吃|结巴|驼背|左撇子|纱布|石膏|绷带|伤疤|疤痕|刺青|纹身|"
+    r"高低肩|偏瘫|治愈|痊愈|康复|拆石膏|恢复行走"
+)
+
+
+def scan_trait_hints(text: str, known_names: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    """整章确定性正则扫描显性生理/行为/助行线索句（纯函数，不写盘、不调模型）。
+
+    每个命中截取前后 40 字作为「高召回候选证据段」，防止大模型遗漏藏在长文
+    中段的单句体征描写；`known_names` 用于标注该证据段提到的已建档角色名。
+    """
+    text = str(text or "")
+    if not text.strip():
+        return []
+    out: List[Dict[str, Any]] = []
+    seen: set = set()
+    for m in _TRAIT_HINT_RE.finditer(text):
+        kw = m.group(0)
+        start = max(0, m.start() - 40)
+        end = min(len(text), m.end() + 40)
+        context = text[start:end].replace("\n", " ").strip()
+        key = (kw, context)
+        if key in seen:
+            continue
+        seen.add(key)
+        hit_names = [str(n) for n in (known_names or ()) if str(n or "").strip() and str(n).strip() in context]
+        out.append({"keyword": kw, "evidence": context, "position": m.start(), "names": hit_names})
+    return out
+
+
+def split_extraction_chunks(text: str, chunk_size: int = 3500, overlap: int = 300) -> List[str]:
+    """按自然段边界把整章文本切块（带 overlap），彻底消除 `[:4000]` 截断漏洞。"""
+    text = str(text or "")
+    if not text.strip():
+        return []
+    if len(text) <= chunk_size:
+        return [text]
+    lines = text.splitlines(keepends=True)
+    chunks: List[str] = []
+    cur: List[str] = []
+    cur_len = 0
+    for line in lines:
+        if cur and cur_len + len(line) > chunk_size:
+            chunks.append("".join(cur))
+            tail: List[str] = []
+            tail_len = 0
+            for prev in reversed(cur):
+                if tail_len + len(prev) > overlap:
+                    break
+                tail.insert(0, prev)
+                tail_len += len(prev)
+            cur = list(tail)
+            cur_len = tail_len
+        cur.append(line)
+        cur_len += len(line)
+    if cur:
+        chunks.append("".join(cur))
+    return [c for c in chunks if c.strip()]
+
+
+def _append_clauses(target_value: str, source_value: str) -> str:
+    """把 source 中 target 尚未覆盖的短句追加进 target（不重复、不覆盖）。"""
+    base = str(target_value or "").strip()
+    base_norm = norm_name(base)
+    for clause in re.split(r"[；;。;\n]+", str(source_value or "")):
+        clause = clause.strip()
+        if not clause:
+            continue
+        clause_norm = norm_name(clause)
+        if clause_norm and clause_norm in base_norm:
+            continue
+        base = (base + "；" + clause) if base else clause
+        base_norm = norm_name(base)
+    return base
+
+
+def _merge_traits_into(target: Dict[str, Any], source: Dict[str, Any]) -> None:
+    """traits 按 (category, 规范化 label_cn) 去重合并；重复项合并 triggers 并补空字段。"""
+    traits = target.setdefault("traits", [])
+    for t in _clean_trait_items(source.get("traits")):
+        key = (t["category"], norm_name(t["label_cn"]))
+        if not key[1]:
+            continue
+        existing = next(
+            (x for x in traits
+             if x.get("category") == key[0] and norm_name(x.get("label_cn") or "") == key[1]),
+            None,
+        )
+        if existing is None:
+            traits.append(t)
+            continue
+        for trig in t["triggers"]:
+            if trig not in existing["triggers"]:
+                existing["triggers"].append(trig)
+        for field in ("visual_cue_cn", "kinematic_en", "evidence"):
+            if not str(existing.get(field) or "").strip() and str(t.get(field) or "").strip():
+                existing[field] = t[field]
+        if t.get("requires_full_body"):
+            existing["requires_full_body"] = True
+
+
+def _merge_marks_into(target: Dict[str, Any], source: Dict[str, Any]) -> None:
+    """marks 按 (state_op, zone, 规范化 label) 去重合并。"""
+    marks = target.setdefault("marks", [])
+    for mk in _clean_mark_items(source.get("marks")):
+        if not norm_name(mk["label"]):
+            continue
+        key = (mk["state_op"], mk["zone"], norm_name(mk["label"]))
+        if any((x.get("state_op"), x.get("zone"), norm_name(x.get("label") or "")) == key for x in marks):
+            continue
+        marks.append(mk)
+
+
+def merge_chunk_extractions(chunk_results: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """多块提取结果归并：角色按规范名+别名去重，cast/voice/traits/marks 合并补充。"""
+    merged: Dict[str, Any] = {"characters": [], "scenes": [], "props": []}
+    char_index: Dict[str, Dict[str, Any]] = {}
+    scene_index: Dict[str, Dict[str, Any]] = {}
+    prop_index: Dict[str, Dict[str, Any]] = {}
+    for res in chunk_results or []:
+        if not isinstance(res, dict):
+            continue
+        for item in _clean_candidates(res.get("characters"), "character"):
+            key = norm_name(item["name"])
+            if not key:
+                continue
+            aliases = list(item.get("aliases") or [])
+            hit = char_index.get(key)
+            if hit is None:
+                for alias_norm in (norm_name(a) for a in aliases):
+                    if alias_norm and alias_norm in char_index:
+                        hit = char_index[alias_norm]
+                        break
+            if hit is None:
+                hit = item
+                char_index[key] = hit
+                for a in aliases:
+                    alias_norm = norm_name(a)
+                    if alias_norm:
+                        char_index.setdefault(alias_norm, hit)
+                merged["characters"].append(hit)
+                continue
+            hit["cast"] = _append_clauses(hit.get("cast"), item.get("cast"))
+            _fill_empty(hit, item, ("role_tag", "aliases", "voice"))
+            _merge_traits_into(hit, item)
+            _merge_marks_into(hit, item)
+        for res_key, kind, index in (("scenes", "scene", scene_index), ("props", "prop", prop_index)):
+            for item in _clean_candidates(res.get(res_key), kind):
+                core = entity_core(item.get("name"))
+                if not core:
+                    continue
+                target = index.get(core)
+                if target is None:
+                    index[core] = item
+                    merged[res_key].append(item)
+                else:
+                    _fill_empty(target, item, ("lighting", "mood") if kind == "scene" else ("material",))
+    return merged
+
+
 def _empty_result() -> Dict[str, Any]:
     return {"characters": [], "scenes": [], "props": []}
 
@@ -440,6 +672,63 @@ def build_asset_candidates(script_text: str, chapter: int,
         return empty
 
 
+def _clean_trait_items(raw: Any) -> List[Dict[str, Any]]:
+    """模型输出的 traits 列表 → 合法 trait 候选（category/label 非法直接丢弃，不抛错）。"""
+    out: List[Dict[str, Any]] = []
+    if not isinstance(raw, list):
+        return out
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        label = str(entry.get("label_cn") or "").strip()
+        category = str(entry.get("category") or "").strip()
+        if not label or category not in _TRAIT_CATEGORIES:
+            continue
+        triggers = [str(t).strip() for t in (entry.get("triggers") or [])
+                    if str(t).strip() in _TRAIT_TRIGGERS]
+        out.append({
+            "category": category,
+            "label_cn": label,
+            "visual_cue_cn": str(entry.get("visual_cue_cn") or "").strip(),
+            "kinematic_en": str(entry.get("kinematic_en") or "").strip(),
+            "triggers": triggers or ["always"],
+            "requires_full_body": bool(entry.get("requires_full_body")),
+            "evidence": str(entry.get("evidence") or "").strip(),
+        })
+    return out
+
+
+def _clean_mark_items(raw: Any) -> List[Dict[str, Any]]:
+    """模型输出的 marks 列表 → 合法 mark 候选（state_op/target/zone/label 非法丢弃）。"""
+    out: List[Dict[str, Any]] = []
+    if not isinstance(raw, list):
+        return out
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        state_op = str(entry.get("state_op") or "").strip()
+        target = str(entry.get("target") or "").strip()
+        zone = str(entry.get("zone") or "").strip()
+        label = str(entry.get("label") or "").strip()
+        if state_op not in ("add", "clear"):
+            continue
+        if target not in _MARK_TARGETS:
+            continue
+        if not zone or not label:
+            continue
+        severity = str(entry.get("severity") or "").strip()
+        out.append({
+            "state_op": state_op,
+            "target": target,
+            "zone": zone,
+            "kind": str(entry.get("kind") or "").strip() or label,
+            "label": label,
+            "severity": severity if severity in _MARK_SEVERITIES else "medium",
+            "evidence": str(entry.get("evidence") or "").strip(),
+        })
+    return out
+
+
 def _clean_candidates(raw: Any, kind: str) -> List[Dict[str, Any]]:
     """模型输出的一段清单 → 合法候选（形状不对按空处理，不抛错）。"""
     out: List[Dict[str, Any]] = []
@@ -459,6 +748,9 @@ def _clean_candidates(raw: Any, kind: str) -> List[Dict[str, Any]]:
                 "cast": str(raw_cast or ""),
                 "aliases": [str(x) for x in (entry.get("aliases") or [])
                             if isinstance(x, (str, int, float)) and str(x).strip()],
+                "voice": str(entry.get("voice") or "").strip(),
+                "traits": _clean_trait_items(entry.get("traits")),
+                "marks": _clean_mark_items(entry.get("marks")),
             })
         elif kind == "scene":
             out.append({
@@ -531,7 +823,7 @@ def merge_candidates(rule: Dict[str, Any], model: Dict[str, Any]) -> Dict[str, A
             index[core] = item
             ordered.append(item)
         fill_keys = {
-            "character": ("role_tag", "cast", "aliases"),
+            "character": ("role_tag", "cast", "aliases", "voice"),
             "scene": ("lighting", "mood"),
             "prop": ("material",),
         }[kind]
@@ -542,6 +834,9 @@ def merge_candidates(rule: Dict[str, Any], model: Dict[str, Any]) -> Dict[str, A
                 continue
             if core in index:
                 _fill_empty(index[core], item, fill_keys)
+                if kind == "character":
+                    _merge_traits_into(index[core], item)
+                    _merge_marks_into(index[core], item)
                 continue
             if core in appended_cores:
                 continue
@@ -563,6 +858,30 @@ def merge_candidates(rule: Dict[str, Any], model: Dict[str, Any]) -> Dict[str, A
 # 场景方位后缀归并到父场景，已有身份只补别名/造型，不重建任何对象。
 
 _SCENE_LOCATIVE_SUFFIXES = ("前", "后", "内", "外", "上", "下", "左", "右", "旁", "边", "中", "里")
+
+# 外观部位词：design_text 只补「原值缺失的部位词短句」，绝不整体覆盖
+_APPEARANCE_PART_RE = re.compile(
+    r"发|眼|眉|鼻|唇|嘴|齿|牙|脸|面|颊|额|耳|手|指|掌|臂|腿|脚|肤|身|腰|肩|颈|"
+    r"疤|痣|胎记|刺青|纹身|胡|须|瞳|眸")
+
+
+def _missing_appearance_clauses(design_text: str, description: str) -> List[str]:
+    """候选描述里含外观部位词、且现有设计描述尚未覆盖该部位的短句。"""
+    base_norm = norm_name(str(design_text or ""))
+    base_parts = set(_APPEARANCE_PART_RE.findall(base_norm))
+    out: List[str] = []
+    for clause in re.split(r"[；;。;\n]+", str(description or "")):
+        clause = clause.strip()
+        if len(clause) < 2:
+            continue
+        clause_norm = norm_name(clause)
+        clause_parts = set(_APPEARANCE_PART_RE.findall(clause_norm))
+        if not clause_parts or clause_parts <= base_parts:
+            continue
+        if clause_norm in base_norm:
+            continue
+        out.append(clause)
+    return out
 
 
 def _scene_family_base(name: str) -> str:
@@ -665,8 +984,8 @@ def _is_generic_character_name(name: str) -> bool:
 
 def apply_extracted_assets(
     project: str,
-    chapter: int,
-    extracted: Dict[str, Any],
+    chapter: int = 1,
+    extracted: Optional[Dict[str, Any]] = None,
     *,
     force: bool = False,
     actor: str = "asset_extract",
@@ -718,6 +1037,157 @@ def apply_extracted_assets(
         scene_variant_seq[entity_id] += 1
         return scene_variant_seq[entity_id]
 
+    # traits / marks / voice 落盘：同批内顺序 apply，编号与去重都按「registry 现状 + 本批已发」计
+    pending_trait_seq: Dict[str, int] = {}
+    pending_mark_seq: Dict[str, int] = {}
+    batch_trait_labels: Dict[str, set] = {}
+    batch_mark_sigs: Dict[str, set] = {}
+
+    _TRAIT_HEAL_WORDS = ("拐", "轮椅", "石膏", "瘸")
+    _HEAL_EVIDENCE_WORDS = ("康复", "痊愈", "拆石膏", "恢复行走", "恢复正常", "愈合", "治好")
+
+    def _next_trait_no(eid: str) -> int:
+        if eid not in pending_trait_seq:
+            max_no = 0
+            ident0 = reg.identities.get(eid)
+            if ident0:
+                for t in ident0.traits:
+                    m = re.fullmatch(r"T-(\d+)", t.trait_id)
+                    if m:
+                        max_no = max(max_no, int(m.group(1)))
+            pending_trait_seq[eid] = max_no
+        pending_trait_seq[eid] += 1
+        return pending_trait_seq[eid]
+
+    def _next_mark_no(eid: str) -> int:
+        if eid not in pending_mark_seq:
+            max_no = 0
+            ident0 = reg.identities.get(eid)
+            if ident0:
+                for m in ident0.marks:
+                    mm = re.fullmatch(r"M-(\d+)", m.mark_id)
+                    if mm:
+                        max_no = max(max_no, int(mm.group(1)))
+            pending_mark_seq[eid] = max_no
+        pending_mark_seq[eid] += 1
+        return pending_mark_seq[eid]
+
+    def _emit_voice_op(eid: str, voice: str) -> None:
+        if not voice:
+            return
+        ident0 = reg.identities.get(eid)
+        pl = ident0.prompt_locks if ident0 else None
+        if pl is not None:
+            if pl.voice.strip() or pl.fact_status == "confirmed":
+                return
+            patch = {**pl.model_dump(), "voice": voice}
+        else:
+            patch = {"voice": voice}
+        ops.append({
+            "op": "update_identity",
+            "entity_id": eid,
+            "patch": {"prompt_locks": patch},
+        })
+        notes.append("补写音色特征：%s" % voice[:40])
+
+    def _emit_trait_ops(eid: str, traits: List[Dict[str, Any]], chapter_no: int) -> None:
+        labels = batch_trait_labels.setdefault(eid, set())
+        ident0 = reg.identities.get(eid)
+        if ident0:
+            for t in ident0.traits:
+                labels.add(norm_name(t.label_cn) or t.label_cn.strip())
+        for tr in traits:
+            norm_label = norm_name(tr["label_cn"]) or tr["label_cn"]
+            if not norm_label or norm_label in labels:
+                continue
+            labels.add(norm_label)
+            num = _next_trait_no(eid)
+            trait_id = "T-%02d" % num
+            ops.append({
+                "op": "add_trait",
+                "entity_id": eid,
+                "trait": {
+                    "trait_id": trait_id,
+                    "category": tr["category"],
+                    "label_cn": tr["label_cn"],
+                    "visual_cue_cn": tr["visual_cue_cn"],
+                    "kinematic_en": tr["kinematic_en"],
+                    "triggers": list(tr["triggers"]),
+                    "requires_full_body": bool(tr["requires_full_body"]),
+                    "since": {"chapter": chapter_no, "segment": None},
+                    "evidence": tr["evidence"],
+                    "fact_status": "script",
+                },
+            })
+            notes.append("新增持久特征 %s：%s" % (trait_id, tr["label_cn"]))
+
+    def _emit_mark_ops(eid: str, marks: List[Dict[str, Any]], chapter_no: int) -> None:
+        ident0 = reg.identities.get(eid)
+        sigs = batch_mark_sigs.setdefault(eid, set())
+        active_marks = [m for m in (ident0.marks if ident0 else []) if m.clear is None]
+        healable_traits = [
+            t for t in (ident0.traits if ident0 else [])
+            if t.clear is None and any(w in t.label_cn for w in _TRAIT_HEAL_WORDS)
+        ]
+        for mk in marks:
+            if mk["state_op"] == "add":
+                sig = (mk["zone"], norm_name(mk["label"]))
+                if sig in sigs or any((m.zone, norm_name(m.label)) == sig for m in active_marks):
+                    continue
+                sigs.add(sig)
+                num = _next_mark_no(eid)
+                mark_id = "M-%02d" % num
+                ops.append({
+                    "op": "add_mark",
+                    "entity_id": eid,
+                    "mark": {
+                        "mark_id": mark_id,
+                        "target": mk["target"],
+                        "zone": mk["zone"],
+                        "kind": mk["kind"],
+                        "label": mk["label"],
+                        "severity": mk["severity"],
+                        "since": {"chapter": chapter_no, "segment": None},
+                    },
+                })
+                notes.append("新增状态痕迹 %s：%s(%s)" % (mark_id, mk["zone"], mk["label"]))
+                continue
+            label_norm = norm_name(mk["label"])
+            matched = [
+                m for m in active_marks
+                if norm_name(m.label) == label_norm
+                or (m.zone == mk["zone"] and m.kind == mk["kind"])
+            ]
+            for m in matched:
+                ops.append({
+                    "op": "clear_mark",
+                    "entity_id": eid,
+                    "mark_id": m.mark_id,
+                    "clear": {
+                        "event": mk["evidence"][:20] or ("清除 " + mk["label"]),
+                        "chapter": chapter_no,
+                        "segment": None,
+                        "evidence": mk["evidence"],
+                    },
+                })
+                notes.append("关闭状态痕迹 %s：%s" % (m.mark_id, m.label))
+            # 本章明确写康复/拆石膏时，同步关闭可治愈 trait（拄拐/轮椅/石膏/跛行）
+            heal_text = mk["evidence"] + mk["label"]
+            if any(w in heal_text for w in _HEAL_EVIDENCE_WORDS):
+                for t in healable_traits:
+                    ops.append({
+                        "op": "clear_trait",
+                        "entity_id": eid,
+                        "trait_id": t.trait_id,
+                        "clear": {
+                            "event": mk["evidence"][:20] or ("痊愈 " + mk["label"]),
+                            "chapter": chapter_no,
+                            "segment": None,
+                            "evidence": mk["evidence"],
+                        },
+                    })
+                    notes.append("关闭持久特征 %s：%s（本章已痊愈）" % (t.trait_id, t.label_cn))
+
     candidates: List[Dict[str, Any]] = []
     batch_kinds: Dict[str, set[str]] = {}
     for kind, key in _GROUPS:
@@ -748,6 +1218,9 @@ def apply_extracted_assets(
                 "aliases": aliases,
                 "description": _candidate_description(kind, item),
                 "source": str(item.get("source") or "rule").strip().lower() or "rule",
+                "voice": str(item.get("voice") or "").strip() if kind == "character" else "",
+                "traits": _clean_trait_items(item.get("traits")) if kind == "character" else [],
+                "marks": _clean_mark_items(item.get("marks")) if kind == "character" else [],
             })
             batch_kinds.setdefault(normalized, set()).add(kind)
 
@@ -882,6 +1355,27 @@ def apply_extracted_assets(
                     "look_uid": base_look.uid,
                     "patch": {"design_text": candidate["description"]},
                 })
+            elif (
+                kind == "character"
+                and base_look is not None
+                and base_look.fact_status != "confirmed"
+                and candidate["description"]
+            ):
+                extra_clauses = _missing_appearance_clauses(str(base_look.design_text or ""), candidate["description"])
+                if extra_clauses:
+                    ops.append({
+                        "op": "update_look",
+                        "look_uid": base_look.uid,
+                        "patch": {
+                            "design_text": str(base_look.design_text or "").rstrip() + "；" + "；".join(extra_clauses)
+                        },
+                    })
+                    notes.append("补写外观部位描写 %s：%s" % (target_eid, "；".join(extra_clauses)[:60]))
+
+            if kind == "character":
+                _emit_voice_op(target_eid, candidate["voice"])
+                _emit_trait_ops(target_eid, candidate["traits"], target_chapter)
+                _emit_mark_ops(target_eid, candidate["marks"], target_chapter)
 
             # 场景子空间：父场景下生成 look，不再新发 SCN 号。
             if kind == "scene" and normalized != canonical_norm:
@@ -938,14 +1432,17 @@ def apply_extracted_assets(
                     "chapter": target_chapter,
                     "confirmed": False,
                 })
-        ops.append({
+        add_identity_payload: Dict[str, Any] = {
             "op": "add_identity",
             "entity_id": entity_id,
             "base_code": base_code,
             "kind": kind,
             "canonical_name": canonical_name,
             "names": names,
-        })
+        }
+        if kind == "character" and candidate["voice"]:
+            add_identity_payload["prompt_locks"] = {"voice": candidate["voice"]}
+        ops.append(add_identity_payload)
         ops.append({
             "op": "add_look",
             "entity_id": entity_id,
@@ -955,6 +1452,9 @@ def apply_extracted_assets(
             "design_text": candidate["description"],
             "fact_status": "script",
         })
+        if kind == "character":
+            _emit_trait_ops(entity_id, candidate["traits"], target_chapter)
+            _emit_mark_ops(entity_id, candidate["marks"], target_chapter)
         created.append({"code": base_code, "kind": kind, "name": canonical_name})
         exact[(kind, canonical_norm)] = entity_id
         exact.setdefault((kind, normalized), entity_id)

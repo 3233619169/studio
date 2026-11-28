@@ -160,6 +160,9 @@ def record(entry, code=None):
            "voice": str(entry.get("voice") or raw.get("voice") or "").strip(),
            "voice_short": str(entry.get("voice_short") or raw.get("voice_short") or "").strip(),
            "pinyin": str(entry.get("pinyin") or raw.get("pinyin") or "").strip(),
+           # 持久行为锁透传（不进 SLOTS：缺省不触发任何门禁检查）
+           "behavior_cn": str(raw.get("behavior_cn") or entry.get("behavior_cn") or "").strip(),
+           "behavior_en": str(raw.get("behavior_en") or entry.get("behavior_en") or "").strip(),
            "states": [], "lock_lang": "en"}
     for key, _req, _label in SLOTS:
         rec[key] = raw.get(key) if key in ("marks", "anti_drift") else raw.get(key, "")

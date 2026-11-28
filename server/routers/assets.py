@@ -13,7 +13,7 @@ import shutil
 import sys
 import time
 from datetime import datetime
-from typing import Any, AsyncGenerator, Dict, List, Literal, Optional, Tuple
+from typing import Any, AsyncGenerator, Callable, Dict, List, Literal, Optional, Tuple
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from server.api_contract import contract_router
 from fastapi.responses import StreamingResponse
@@ -61,6 +61,7 @@ from server.schemas import EnqueueResponse, JobSubmitResponse
 from server.state import get_active_project_dir
 
 logger = logging.getLogger("assets_router")
+PROMPT_HEARTBEAT_SECONDS = 10.0
 
 router = contract_router(tags=["Assets"])
 
@@ -193,6 +194,19 @@ def _asset_kind_and_name(project_dir: str, code: str) -> Dict[str, str]:
         None,
     )
     if ident is None:
+        clean_code = str(code or "").strip().upper()
+        matched_look = next(
+            (lk for lk in reg.looks.values() if clean_code and lk.look_id.upper() == clean_code),
+            None,
+        )
+        if matched_look is not None:
+            parent = reg.identities.get(matched_look.entity_id)
+            if parent is not None:
+                return {
+                    "kind": parent.kind,
+                    "name": (f"{parent.canonical_name}·{matched_look.label}" if matched_look.label else matched_look.look_id),
+                }
+    if ident is None:
         return {}
     return {"kind": ident.kind, "name": ident.canonical_name or ""}
 
@@ -288,6 +302,8 @@ def _build_media_index_response(
                         provider_policy=e.get("provider_policy") or "unknown",
                         frame_key=fk,
                         video_ready=bool(e.get("video_ready")),
+                        created_at=str(e.get("created_at") or ""),
+                        reviewed_at=e.get("reviewed_at"),
                     )
                 )
             if items_out:
@@ -414,26 +430,42 @@ async def resolve_proposals(
 
 
 
-def _load_script_text(project_dir: str, target_chapter: int) -> str:
-    """按优先级寻找本章剧本正文。"""
-    candidates = [
-        os.path.join(project_dir, "scripts", f"ch-{target_chapter:03d}.md"),
-        os.path.join(project_dir, "scripts", f"ch-{target_chapter}.md"),
-        os.path.join(project_dir, "03-剧本正文.md"),
-        os.path.join(project_dir, "chapters", f"ch-{target_chapter:03d}.txt"),
-        os.path.join(project_dir, "chapters", f"ch-{target_chapter}.txt"),
+def _read_text_file(path: str) -> str:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except Exception:
+        return ""
+
+
+def _load_extraction_sources(project_dir: str, current_chapter: int) -> Dict[str, str]:
+    """资产提取双通道源：原著全文切片优先，剧本作为补白上下文。
+
+    修复旧链路只读 `scripts/ch-NNN.md`（剧本漏写则永远提不到）导致
+    「后续只提人名 / 第 N 章新出伤病 / 章节后段才揭示体征」全部丢失的问题：
+    - `novel`：`chapters/ch-NNN.txt` 原著主通道（无则回退 `00-原著全文.txt`）；
+    - `script`：`scripts/ch-NNN.md` 剧本补白通道（确定性规则提取仍以剧本为准）。
+    """
+    novel = ""
+    for p in (
+        os.path.join(project_dir, "chapters", f"ch-{current_chapter:03d}.txt"),
+        os.path.join(project_dir, "chapters", f"ch-{current_chapter}.txt"),
         os.path.join(project_dir, "00-原著全文.txt"),
-    ]
-    for p in candidates:
+    ):
         if os.path.isfile(p):
-            try:
-                with open(p, "r", encoding="utf-8") as f:
-                    txt = f.read().strip()
-                    if txt:
-                        return txt
-            except Exception:
-                pass
-    return ""
+            novel = _read_text_file(p)
+            if novel:
+                break
+    script = ""
+    for p in (
+        os.path.join(project_dir, "scripts", f"ch-{current_chapter:03d}.md"),
+        os.path.join(project_dir, "scripts", f"ch-{current_chapter}.md"),
+    ):
+        if os.path.isfile(p):
+            script = _read_text_file(p)
+            if script:
+                break
+    return {"novel": novel, "script": script}
 
 
 
@@ -544,9 +576,207 @@ def _fill_prompts_sync(project_dir: str, chapter: int, data: Dict[str, Any],
         return {"ok": 0, "failed": 0}, notes
 
 
-async def _fill_prompts(project_dir: str, chapter: int, data: Dict[str, Any],
-                        force: bool = False) -> tuple[Dict[str, int], List[str]]:
-    return await asyncio.to_thread(_fill_prompts_sync, project_dir, chapter, data, force)
+async def _fill_prompts(
+    project_dir: str,
+    chapter: int,
+    data: Dict[str, Any],
+    force: bool = False,
+    *,
+    on_event: Optional[Callable[[str, Any], None]] = None,
+    reasoning_effort: Optional[str] = None,
+) -> tuple[Dict[str, int], List[str]]:
+    loop = asyncio.get_running_loop()
+    notes: List[str] = []
+    router_inst = ProviderRouter(project_dir=project_dir)
+    reg = asset_store.load_registry(project_dir, strict=False)
+    ident_by_code = {ident.base_code: ident for ident in reg.identities.values()}
+
+    def _emit(kind: str, payload: Any) -> None:
+        if on_event is None:
+            return
+        try:
+            on_event(kind, payload)
+        except Exception:
+            pass
+
+    async def _emit_async(kind: str, payload: Any) -> None:
+        _emit(kind, payload)
+
+    def _emit_from_thread(kind: str, payload: Any) -> None:
+        if on_event is not None:
+            asyncio.run_coroutine_threadsafe(_emit_async(kind, payload), loop).result()
+
+    async def _consume_batch_stream(
+        agent: Any,
+        system_prompt: str,
+        user_prompt: str,
+        batch: str,
+    ) -> str:
+        last_push = loop.time()
+        text_parts: List[str] = []
+
+        async def _heartbeat() -> None:
+            nonlocal last_push
+            while True:
+                await asyncio.sleep(PROMPT_HEARTBEAT_SECONDS)
+                if loop.time() - last_push >= PROMPT_HEARTBEAT_SECONDS:
+                    _emit("heartbeat", {
+                        "message": f"正在推演{asset_prompt._BATCH_LABEL.get(batch, '')}视觉与材质细节...",
+                    })
+
+        heartbeat_task = asyncio.create_task(_heartbeat())
+        try:
+            async for kind, chunk in run_agent_stream(agent, system_prompt, user_prompt):
+                if kind == "thinking" and chunk:
+                    last_push = loop.time()
+                    _emit("thinking", chunk)
+                elif kind == "text":
+                    last_push = loop.time()
+                    text_parts.append(str(chunk))
+                elif kind == "notice":
+                    last_push = loop.time()
+                    _emit("progress", {"message": str(chunk), "phase": "prompt"})
+            return "".join(text_parts)
+        finally:
+            heartbeat_task.cancel()
+            try:
+                await heartbeat_task
+            except asyncio.CancelledError:
+                pass
+
+    def call_model(info: Dict[str, Any], messages: List[Dict[str, str]]) -> str:
+        batch = str(info.get("batch") or "")
+        items = list(info.get("items") or [])
+        batch_codes = {str(item.get("code") or "").strip().upper() for item in items}
+        accepted_rows: Dict[str, Dict[str, Any]] = {}
+        validation_attempts = 0
+
+        def _validate_batch_jsonl(raw_text: str) -> Tuple[bool, List[str]]:
+            nonlocal validation_attempts
+            validation_attempts += 1
+            rows = asset_prompt.parse_jsonl(raw_text)
+            if not rows:
+                return False, ["未输出任何合法 JSONL 对象，请逐行输出纯 JSON"]
+            by_code = {
+                str(row.get("code") or "").strip().upper(): row
+                for row in rows if str(row.get("code") or "").strip()
+            }
+            errors: List[str] = []
+            valid_count = 0
+            for code in sorted(batch_codes):
+                row = by_code.get(code)
+                if row is None:
+                    errors.append(f"缺少图号 {code} 的 JSONL 行")
+                    continue
+                ident = ident_by_code.get(code)
+                if ident is None:
+                    errors.append(f"{code}: registry 中不存在对应资产")
+                    continue
+                block = asset_prompt._memory_skeleton_block(
+                    project_dir, ident.kind, code, ident.canonical_name, registry=reg,
+                )
+                if ident.kind == "character":
+                    rendered, reason = asset_prompt._render_character(
+                        code, ident.canonical_name, block, row,
+                        project=project_dir,
+                        static_traits=asset_prompt._trait_static_cues(ident.traits),
+                    )
+                else:
+                    rendered, reason = asset_prompt.render_block(
+                        ident.kind, code, ident.canonical_name, block, row,
+                    )
+                if rendered is None:
+                    errors.append(f"{code}: {reason}")
+                    continue
+                reason = asset_prompt._validate_block(ident.kind, ident.canonical_name, rendered)
+                if reason:
+                    errors.append(f"{code}: {reason}")
+                    continue
+                accepted_rows[code] = row
+                valid_count += 1
+            if not errors:
+                return True, []
+            if accepted_rows and validation_attempts >= 3:
+                return True, []
+            return False, errors[:6]
+
+        agent = build_text_agent(
+            router_inst.cfg,
+            max_tokens=12000,
+            retries=2,
+            validate_fn=_validate_batch_jsonl,
+            trace_stage="asset_prompt",
+            trace_gate_name="asset_prompt_batch",
+            reasoning_effort=reasoning_effort or getattr(
+                router_inst.cfg, "script_reasoning_effort", ""
+            ) or None,
+        )
+        system_prompt = next(
+            (str(message.get("content") or "") for message in messages if message.get("role") == "system"),
+            "",
+        )
+        user_prompt = next(
+            (str(message.get("content") or "") for message in messages if message.get("role") == "user"),
+            "",
+        )
+        try:
+            raw = asyncio.run_coroutine_threadsafe(
+                _consume_batch_stream(agent, system_prompt, user_prompt, batch), loop,
+            ).result()
+        except Exception as exc:
+            if not accepted_rows:
+                raise
+            if asset_prompt.is_account_balance_error(exc):
+                for code, row in accepted_rows.items():
+                    ident = ident_by_code[code]
+                    asset_prompt._write_one(
+                        project_dir,
+                        {"code": code, "kind": ident.kind, "name": ident.canonical_name},
+                        row,
+                    )
+                raise InterruptedError
+            raw = ""
+        final_rows = dict(accepted_rows)
+        for row in asset_prompt.parse_jsonl(raw):
+            code = str(row.get("code") or "").strip().upper()
+            if code in batch_codes and code not in final_rows:
+                final_rows[code] = row
+        return "\n".join(json.dumps(final_rows[code], ensure_ascii=False) for code in sorted(final_rows))
+
+    def on_batch_start(info: Dict[str, Any]) -> None:
+        count = len(info.get("items") or [])
+        label = asset_prompt._BATCH_LABEL.get(str(info.get("batch") or ""), "资产")
+        _emit_from_thread("progress", {
+            "progress": 0.7,
+            "message": f"正在生成{label}视觉提示词（共 {count} 项）...",
+            "phase": "prompt",
+            "batch": info.get("batch"),
+        })
+
+    def on_batch_finish(info: Dict[str, Any], _ok: bool, written: int) -> None:
+        _emit_from_thread("progress", {
+            "progress": 0.82,
+            "message": f"本批提示词已写入 {written} 项...",
+            "phase": "prompt",
+            "batch": info.get("batch"),
+        })
+
+    try:
+        counts, fill_notes = await asyncio.to_thread(
+            asset_prompt.fill_prompts,
+            project_dir,
+            chapter,
+            data,
+            call_model,
+            on_batch_start=on_batch_start,
+            on_batch_finish=on_batch_finish,
+            force=force,
+        )
+        notes.extend(fill_notes)
+        return counts, notes
+    except Exception as exc:
+        notes.append(f"资产提示词生成失败：{str(exc)[:120]}")
+        return {"ok": 0, "failed": 0}, notes
 
 
 

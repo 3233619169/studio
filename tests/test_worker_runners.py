@@ -4,13 +4,16 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 
 import pytest
 
+from server import worker_supervisor
 from server.core import db
 from server.job_runners import HANDLERS, register_handler
 from server.worker import run_once, run_pool
+from studio_core import llm_trace
 
 
 def _make_job(tmp_path, handler: str, *, kind: str = "llm", dedupe: str = "",
@@ -66,6 +69,32 @@ async def test_run_once_streams_and_completes_job(tmp_path):
     assert len(text_events) == 1  # 150ms/120字窗口把两条合并成一条
     assert text_events[0]["data"]["text"] == "第一段第二段"
     assert types.count("done") == 1
+
+
+@pytest.mark.anyio
+async def test_worker_sets_llm_trace_job_context_inside_handler_task(tmp_path, monkeypatch):
+    trace_dir = tmp_path / "traces"
+    monkeypatch.setenv(llm_trace.TRACE_DIR_ENV, str(trace_dir))
+    monkeypatch.setenv(llm_trace.TRACE_ENV, "1")
+
+    @register_handler("test.trace_context")
+    async def _handler(ctx):
+        trace_id = llm_trace.begin(
+            stage="asset_extract",
+            model="mock",
+            messages=[{"role": "user", "content": "hi"}],
+        )
+        llm_trace.finish(trace_id, status="ok", raw_output="ok")
+        return {"ok": True}
+
+    job = _make_job(tmp_path, "test.trace_context", db_name="trace.db")
+    assert await run_once("worker-trace", db_path=str(tmp_path / "trace.db")) is True
+
+    traces = llm_trace.traces_for_job(job["id"])
+    assert len(traces) == 1
+    assert traces[0]["stage"] == "asset_extract"
+    assert os.path.isfile(os.path.join(str(trace_dir), job["id"], traces[0]["trace_id"] + ".json"))
+    assert not os.path.exists(os.path.join(str(trace_dir), "_adhoc", traces[0]["trace_id"] + ".json"))
 
 
 @pytest.mark.anyio
@@ -163,3 +192,21 @@ async def test_paid_job_lease_expiry_is_not_rerun(tmp_path):
     stored = db.get_job(job["id"], db_path=path)
     assert stored["status"] == "failed"
     assert "lease_expired" in (stored["error"] or "")
+
+
+@pytest.mark.anyio
+async def test_worker_pool_exits_when_restart_requested(tmp_path, monkeypatch):
+    monkeypatch.setattr(worker_supervisor, "worker_restart_requested", lambda worker_id: worker_id == "worker-restart")
+    monkeypatch.setattr("server.worker.upsert_worker_heartbeat", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("server.worker.claim_job", lambda *_args, **_kwargs: pytest.fail("重启请求后不得领取新任务"))
+
+    await asyncio.wait_for(
+        run_pool(
+            "worker-restart",
+            poll_interval=0.01,
+            db_path=str(tmp_path / "restart.db"),
+            limits={"llm": 0, "image": 0, "video": 0, "default": 0},
+        ),
+        timeout=1,
+    )
+

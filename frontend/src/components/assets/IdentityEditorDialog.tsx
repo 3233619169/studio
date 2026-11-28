@@ -2,6 +2,12 @@ import * as React from "react"
 import { toast } from "sonner"
 
 import { api } from "@/api/actions"
+import {
+  TRAIT_CATEGORY_LABEL,
+  TRAIT_TRIGGER_KEYS,
+  TRAIT_TRIGGER_LABEL,
+  type TraitTriggerKey,
+} from "@/components/assets/traitLabels"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -24,6 +30,7 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import type {
   AssetBatchMutationRequest,
+  RegistryCharacterTrait,
   RegistryIdentity,
   RegistryNameEntry,
 } from "@/types"
@@ -41,6 +48,14 @@ const NAME_KIND_OPTIONS: Array<{ value: RegistryNameEntry["kind"]; label: string
   { value: "title", label: "称谓 (title)" },
   { value: "disguise", label: "化名 (disguise)" },
 ]
+
+const TRAIT_CATEGORY_OPTIONS: Array<{
+  value: RegistryCharacterTrait["category"]
+  label: string
+}> = Object.entries(TRAIT_CATEGORY_LABEL).map(([value, label]) => ({
+  value: value as RegistryCharacterTrait["category"],
+  label,
+}))
 
 const BASE_CODE_PATTERN = /^(CHR|SCN|PRP|GRP|VOICE)-\d{3}$/
 
@@ -82,6 +97,22 @@ export function IdentityEditorDialog({
   const [busyAction, setBusyAction] = React.useState("")
   const [errorMsg, setErrorMsg] = React.useState("")
 
+  // 持久特征（traits）编辑态 + 行为锁（behavior_cn/behavior_en）
+  const [traitFormOpen, setTraitFormOpen] = React.useState(false)
+  const [editingTraitId, setEditingTraitId] = React.useState<string | null>(null)
+  const [traitCategory, setTraitCategory] = React.useState<RegistryCharacterTrait["category"]>("gait_disability")
+  const [traitLabel, setTraitLabel] = React.useState("")
+  const [traitVisualCue, setTraitVisualCue] = React.useState("")
+  const [traitKinematicEn, setTraitKinematicEn] = React.useState("")
+  const [traitTriggers, setTraitTriggers] = React.useState<TraitTriggerKey[]>(["always"])
+  const [traitRequiresFullBody, setTraitRequiresFullBody] = React.useState(false)
+  const [traitSinceChapter, setTraitSinceChapter] = React.useState(1)
+  const [traitEvidence, setTraitEvidence] = React.useState("")
+  const [clearingTraitId, setClearingTraitId] = React.useState<string | null>(null)
+  const [clearChapter, setClearChapter] = React.useState(1)
+  const [behaviorCn, setBehaviorCn] = React.useState("")
+  const [behaviorEn, setBehaviorEn] = React.useState("")
+
   React.useEffect(() => {
     if (!open) return
     setCanonicalName(identity?.canonical_name ?? "")
@@ -95,7 +126,28 @@ export function IdentityEditorDialog({
     setCurrentRevision(revision)
     setBusyAction("")
     setErrorMsg("")
-  }, [open, identity?.entity_id, identity?.canonical_name, revision])
+    setTraitFormOpen(false)
+    setEditingTraitId(null)
+    setTraitCategory("gait_disability")
+    setTraitLabel("")
+    setTraitVisualCue("")
+    setTraitKinematicEn("")
+    setTraitTriggers(["always"])
+    setTraitRequiresFullBody(false)
+    setTraitSinceChapter(1)
+    setTraitEvidence("")
+    setClearingTraitId(null)
+    setClearChapter(1)
+    setBehaviorCn(identity?.prompt_locks?.behavior_cn ?? "")
+    setBehaviorEn(identity?.prompt_locks?.behavior_en ?? "")
+  }, [
+    open,
+    identity?.entity_id,
+    identity?.canonical_name,
+    revision,
+    identity?.prompt_locks?.behavior_cn,
+    identity?.prompt_locks?.behavior_en,
+  ])
 
   const mergeTargets = React.useMemo(
     () => identities.filter((id) => id.entity_id !== identity?.entity_id),
@@ -205,6 +257,274 @@ export function IdentityEditorDialog({
       true,
     )
   }
+
+  const nextTraitId = React.useCallback(() => {
+    let maxNo = 0
+    for (const t of identity?.traits ?? []) {
+      const m = /^T-(\d+)$/.exec(t.trait_id)
+      if (m) maxNo = Math.max(maxNo, Number(m[1]))
+    }
+    return `T-${String(maxNo + 1).padStart(2, "0")}`
+  }, [identity?.traits])
+
+  const openNewTrait = () => {
+    setEditingTraitId(null)
+    setTraitCategory("gait_disability")
+    setTraitLabel("")
+    setTraitVisualCue("")
+    setTraitKinematicEn("")
+    setTraitTriggers(["always"])
+    setTraitRequiresFullBody(false)
+    setTraitSinceChapter(1)
+    setTraitEvidence("")
+    setTraitFormOpen(true)
+  }
+
+  const openEditTrait = (trait: RegistryCharacterTrait) => {
+    setEditingTraitId(trait.trait_id)
+    setTraitCategory(trait.category)
+    setTraitLabel(trait.label_cn)
+    setTraitVisualCue(trait.visual_cue_cn ?? "")
+    setTraitKinematicEn(trait.kinematic_en ?? "")
+    setTraitTriggers(trait.triggers?.length ? trait.triggers : ["always"])
+    setTraitRequiresFullBody(Boolean(trait.requires_full_body))
+    setTraitSinceChapter(trait.since?.chapter ?? 1)
+    setTraitEvidence(trait.evidence ?? "")
+    setTraitFormOpen(true)
+  }
+
+  const toggleTraitTrigger = (key: TraitTriggerKey) => {
+    setTraitTriggers((prev) =>
+      prev.includes(key)
+        ? prev.filter((item) => item !== key)
+        : [...prev, key],
+    )
+  }
+
+  const buildTraitPayload = (traitId: string) => ({
+    trait_id: traitId,
+    category: traitCategory,
+    label_cn: traitLabel.trim(),
+    visual_cue_cn: traitVisualCue.trim(),
+    kinematic_en: traitKinematicEn.trim(),
+    triggers: traitTriggers.length ? traitTriggers : (["always"] as TraitTriggerKey[]),
+    requires_full_body: traitRequiresFullBody,
+    since: { chapter: Math.max(1, Number(traitSinceChapter) || 1), segment: null },
+    evidence: traitEvidence.trim(),
+    fact_status: "confirmed" as const,
+  })
+
+  const handleSaveTrait = () => {
+    if (!identity) return
+    if (!traitLabel.trim()) {
+      setErrorMsg("特征标签不能为空")
+      return
+    }
+    if (editingTraitId) {
+      const payload = buildTraitPayload(editingTraitId)
+      void runMutation(
+        "trait_update",
+        [{
+          op: "update_trait",
+          entity_id: identity.entity_id,
+          trait_id: editingTraitId,
+          category: payload.category,
+          label_cn: payload.label_cn,
+          visual_cue_cn: payload.visual_cue_cn,
+          kinematic_en: payload.kinematic_en,
+          triggers: payload.triggers,
+          requires_full_body: payload.requires_full_body,
+          since: payload.since,
+          evidence: payload.evidence,
+          fact_status: payload.fact_status,
+        }],
+        `已更新特征「${payload.label_cn}」`,
+        false,
+      )
+    } else {
+      void runMutation(
+        "trait_add",
+        [{
+          op: "add_trait",
+          entity_id: identity.entity_id,
+          trait: buildTraitPayload(nextTraitId()),
+        }],
+        `已新增特征「${traitLabel.trim()}」`,
+        false,
+      )
+    }
+    setTraitFormOpen(false)
+    setEditingTraitId(null)
+  }
+
+  const handleRemoveTrait = (trait: RegistryCharacterTrait) => {
+    if (!identity) return
+    void runMutation(
+      "trait_remove",
+      [{ op: "remove_trait", entity_id: identity.entity_id, trait_id: trait.trait_id }],
+      `已删除特征「${trait.label_cn}」`,
+      false,
+    )
+    if (editingTraitId === trait.trait_id) {
+      setTraitFormOpen(false)
+      setEditingTraitId(null)
+    }
+  }
+
+  const handleConfirmClearTrait = () => {
+    if (!identity || !clearingTraitId) return
+    const chapter = Math.max(1, Number(clearChapter) || 1)
+    void runMutation(
+      "trait_clear",
+      [{
+        op: "clear_trait",
+        entity_id: identity.entity_id,
+        trait_id: clearingTraitId,
+        clear: { event: "人工标定康复", chapter, segment: null, evidence: "" },
+      }],
+      `已标定康复（第 ${chapter} 章起不再生效）`,
+      false,
+    )
+    setClearingTraitId(null)
+  }
+
+  const handleSaveBehavior = () => {
+    if (!identity) return
+    const locks = identity.prompt_locks
+      ? { ...identity.prompt_locks, voice: identity.prompt_locks.voice ?? "" }
+      : { voice: "" }
+    void runMutation(
+      "behavior_locks",
+      [{
+        op: "update_identity",
+        entity_id: identity.entity_id,
+        patch: {
+          prompt_locks: {
+            ...locks,
+            behavior_cn: behaviorCn.trim(),
+            behavior_en: behaviorEn.trim(),
+            fact_status: "confirmed" as const,
+          },
+        },
+      }],
+      "已保存行为锁（fact_status=confirmed，重跑提取不再覆盖）",
+      false,
+    )
+  }
+
+  const renderTraitForm = () => (
+    <div className="mt-1 space-y-2 rounded border border-border/50 bg-muted/30 p-2">
+      <div className="grid grid-cols-[1fr_150px] gap-2">
+        <div className="space-y-1">
+          <Label htmlFor="trait-label" className="text-ui-micro">特征标签 (label_cn)</Label>
+          <Input
+            id="trait-label"
+            value={traitLabel}
+            onChange={(e) => setTraitLabel(e.target.value)}
+            placeholder="如：左腿微跛拄木拐"
+          />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-ui-micro">类别 (category)</Label>
+          <Select
+            value={traitCategory}
+            onValueChange={(v) => setTraitCategory(v as RegistryCharacterTrait["category"])}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {TRAIT_CATEGORY_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="trait-visual-cue" className="text-ui-micro">可视锚 (visual_cue_cn)</Label>
+        <Input
+          id="trait-visual-cue"
+          value={traitVisualCue}
+          onChange={(e) => setTraitVisualCue(e.target.value)}
+          placeholder="如：左腿发力滞后拖拽、重心压在右手木拐上，步态一深一浅"
+        />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="trait-kinematic-en" className="text-ui-micro">运动学锁 (kinematic_en)</Label>
+        <Input
+          id="trait-kinematic-en"
+          value={traitKinematicEn}
+          onChange={(e) => setTraitKinematicEn(e.target.value)}
+          placeholder="limps unevenly dragging stiff left leg, leaning on a wooden cane"
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-ui-micro text-muted-foreground">触发场景：</span>
+        {TRAIT_TRIGGER_KEYS.map((key) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => toggleTraitTrigger(key)}
+            className={`rounded border px-1.5 py-0.5 text-ui-micro cursor-pointer ${
+              traitTriggers.includes(key)
+                ? "border-primary bg-primary/10 text-foreground"
+                : "border-border/60 bg-background text-muted-foreground"
+            }`}
+          >
+            {TRAIT_TRIGGER_LABEL[key]}
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="space-y-1">
+          <Label htmlFor="trait-since-chapter" className="text-ui-micro">起始章</Label>
+          <Input
+            id="trait-since-chapter"
+            type="number"
+            min={1}
+            value={traitSinceChapter}
+            onChange={(e) => setTraitSinceChapter(Number(e.target.value) || 1)}
+            className="w-24"
+          />
+        </div>
+        <label className="flex items-center gap-1.5 pb-1 text-ui-micro">
+          <input
+            type="checkbox"
+            checked={traitRequiresFullBody}
+            onChange={(e) => setTraitRequiresFullBody(e.target.checked)}
+          />
+          涉移动/站立镜需 R2 全身图
+        </label>
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="trait-evidence" className="text-ui-micro">原文依据 (evidence)</Label>
+        <Input
+          id="trait-evidence"
+          value={traitEvidence}
+          onChange={(e) => setTraitEvidence(e.target.value)}
+          placeholder="本章原著出处句"
+        />
+      </div>
+      <div className="flex justify-end gap-2">
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => { setTraitFormOpen(false); setEditingTraitId(null) }}
+          disabled={busy}
+          className="h-7 cursor-pointer"
+        >
+          取消
+        </Button>
+        <Button size="xs" onClick={handleSaveTrait} disabled={busy} className="h-7 cursor-pointer">
+          {busyAction === "trait_add" || busyAction === "trait_update" ? <Spinner className="size-3" /> : null}
+          保存特征
+        </Button>
+      </div>
+    </div>
+  )
 
   const handleCreate = () => {
     const baseCode = createBaseCode.trim().toUpperCase()
@@ -372,6 +692,100 @@ export function IdentityEditorDialog({
                   </p>
                 ) : null}
               </div>
+
+              {identity.kind === "character" ? (
+                <div className="space-y-1.5 rounded border border-border/50 bg-muted/15 p-2">
+                  <div className="flex items-center justify-between">
+                    <div className="font-medium text-muted-foreground">持久特征 (traits)</div>
+                    {!traitFormOpen ? (
+                      <Button size="xs" variant="outline" onClick={openNewTrait} disabled={busy} className="h-6 cursor-pointer">
+                        新增特征
+                      </Button>
+                    ) : null}
+                  </div>
+                  {(identity.traits ?? []).length === 0 && !traitFormOpen ? (
+                    <span className="text-muted-foreground">暂无跨章持久特征（步态/体态/微习惯/发声/随身器/感知）</span>
+                  ) : null}
+                  <div className="space-y-1">
+                    {(identity.traits ?? []).map((t) => (
+                      <div key={t.trait_id} className="rounded border border-border/50 bg-background px-2 py-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-muted-foreground">{t.trait_id}</span>
+                            <span className="rounded bg-accent px-1.5 text-ui-micro">
+                              {TRAIT_CATEGORY_LABEL[t.category] ?? t.category}
+                            </span>
+                            <span className="text-foreground">{t.label_cn}</span>
+                            <span className="text-ui-micro text-muted-foreground">
+                              第 {t.since?.chapter ?? 1} 章{t.clear ? `–第 ${t.clear.chapter} 章(已康复)` : "起"}
+                            </span>
+                            {t.requires_full_body ? <span className="text-ui-micro text-primary">R2 全身</span> : null}
+                          </span>
+                          <span className="flex shrink-0 gap-1">
+                            <Button size="xs" variant="ghost" onClick={() => openEditTrait(t)} disabled={busy} className="h-6 cursor-pointer">
+                              编辑
+                            </Button>
+                            {!t.clear ? (
+                              <Button size="xs" variant="ghost" onClick={() => { setClearingTraitId(t.trait_id); setClearChapter(1) }} disabled={busy} className="h-6 cursor-pointer">
+                                标定康复
+                              </Button>
+                            ) : null}
+                            <Button size="xs" variant="ghost" onClick={() => handleRemoveTrait(t)} disabled={busy} className="h-6 cursor-pointer">
+                              删除
+                            </Button>
+                          </span>
+                        </div>
+                        {t.visual_cue_cn ? <p className="text-ui-micro text-muted-foreground">{t.visual_cue_cn}</p> : null}
+                        {clearingTraitId === t.trait_id ? (
+                          <div className="mt-1 flex items-end gap-2 rounded border border-border/50 bg-muted/30 p-2">
+                            <div className="space-y-1">
+                              <Label htmlFor={`trait-clear-chapter-${t.trait_id}`} className="text-ui-micro">康复章号</Label>
+                              <Input
+                                id={`trait-clear-chapter-${t.trait_id}`}
+                                type="number"
+                                min={1}
+                                value={clearChapter}
+                                onChange={(e) => setClearChapter(Number(e.target.value) || 1)}
+                                className="w-24"
+                              />
+                            </div>
+                            <Button size="xs" onClick={handleConfirmClearTrait} disabled={busy} className="h-7 cursor-pointer">确认康复</Button>
+                            <Button size="xs" variant="outline" onClick={() => setClearingTraitId(null)} disabled={busy} className="h-7 cursor-pointer">取消</Button>
+                          </div>
+                        ) : null}
+                        {traitFormOpen && editingTraitId === t.trait_id ? renderTraitForm() : null}
+                      </div>
+                    ))}
+                  </div>
+                  {traitFormOpen && editingTraitId === null ? renderTraitForm() : null}
+                </div>
+              ) : null}
+
+              {identity.kind === "character" ? (
+                <div className="space-y-1.5 rounded border border-border/50 bg-muted/15 p-2">
+                  <div className="font-medium text-muted-foreground">行为锁 (behavior_cn / behavior_en)</div>
+                  <textarea
+                    aria-label="中文行为锁"
+                    value={behaviorCn}
+                    onChange={(e) => setBehaviorCn(e.target.value)}
+                    placeholder="跨章行为/步态/发声约束（中文），留空则由持久特征自动合成"
+                    className="text-ui-body min-h-[56px] w-full resize-y rounded-lg border border-border bg-background px-2.5 py-2 leading-relaxed outline-none focus:border-primary"
+                  />
+                  <textarea
+                    aria-label="英文行为锁"
+                    value={behaviorEn}
+                    onChange={(e) => setBehaviorEn(e.target.value)}
+                    placeholder="English kinematic lock, e.g. limps unevenly dragging stiff left leg"
+                    className="text-ui-body min-h-[56px] w-full resize-y rounded-lg border border-border bg-background px-2.5 py-2 leading-relaxed outline-none focus:border-primary"
+                  />
+                  <div className="flex justify-end">
+                    <Button variant="outline" onClick={handleSaveBehavior} disabled={busy} className="cursor-pointer">
+                      {busyAction === "behavior_locks" ? <Spinner className="size-3.5" /> : null}
+                      保存行为锁
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
 
               <div className="space-y-1.5 rounded border border-border/50 bg-muted/15 p-2">
                 <div className="font-medium text-muted-foreground">合并身份</div>

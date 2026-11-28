@@ -54,6 +54,23 @@ def _identity_looks(reg: AssetRegistry, entity_id: str) -> List[Look]:
     return looks
 
 
+def _render_traits_lines(ident: Identity) -> List[str]:
+    """`### 持久特征与动作约束` 小节行；traits 为空时返回空列表（不改原渲染）。"""
+    if not ident.traits:
+        return []
+    lines: List[str] = ["### 持久特征与动作约束"]
+    for t in ident.traits:
+        span = f"第{t.since.chapter}章"
+        if t.clear is not None:
+            span += f"-第{t.clear.chapter}章"
+        else:
+            span += "起"
+        trig = "+".join(t.triggers)
+        lines.append(f"- [{t.trait_id} | {t.category} | {span} | {trig}] {t.label_cn} — {t.visual_cue_cn}")
+    lines.append("")
+    return lines
+
+
 def _render_character_block(project: str, ident: Identity, looks: Sequence[Look]) -> str:
     from studio_core import cast_lock
 
@@ -71,7 +88,10 @@ def _render_character_block(project: str, ident: Identity, looks: Sequence[Look]
     # 未填充提示词时暴露明确 TODO 占位标记，便于 is_placeholder_block 识别
     has_any_lock_text = any(
         str(getattr(pl, k, "") or "").strip()
-        for k in ("face", "hair", "body", "outfit_form", "outfit_detail", "silhouette", "voice")
+        for k in (
+            "face", "hair", "body", "outfit_form", "outfit_detail", "silhouette",
+            "voice", "master_prompt", "four_panel_prompt",
+        )
     )
     if not has_any_lock_text and not has_cast_rec:
         lines.append("### 锚定三件套 + 发型锚")
@@ -87,6 +107,7 @@ def _render_character_block(project: str, ident: Identity, looks: Sequence[Look]
         lines.append("### H3 音色句")
         lines.append(f"{{{{TODO_VOICE_{ident.base_code}}}}}")
         lines.append("")
+        lines.extend(_render_traits_lines(ident))
         return "\n".join(lines)
 
     if pl.hair.strip() or pl.body.strip():
@@ -111,6 +132,16 @@ def _render_character_block(project: str, ident: Identity, looks: Sequence[Look]
         lines.append(pl.outfit_form.strip())
         lines.append("")
 
+    if pl.four_panel_prompt.strip():
+        lines.append("### 四格板提示词")
+        lines.append(pl.four_panel_prompt.strip())
+        lines.append("")
+
+    if pl.master_prompt.strip():
+        lines.append("### 母图提示词")
+        lines.append(pl.master_prompt.strip())
+        lines.append("")
+
     lines.append("### 英文外观锁（Appearance Lock）")
     en_only = pl.outfit_detail.strip()
     if en_only and not any("\u4e00" <= ch <= "\u9fff" for ch in en_only):
@@ -129,6 +160,15 @@ def _render_character_block(project: str, ident: Identity, looks: Sequence[Look]
     if pl.voice.strip() or (cast_rec and cast_rec.get("voice")):
         lines.append("### H3 音色句")
         lines.append(pl.voice.strip() or str(cast_rec.get("voice") or "").strip())
+        lines.append("")
+
+    lines.extend(_render_traits_lines(ident))
+    if pl.behavior_cn.strip() or pl.behavior_en.strip():
+        lines.append("### 行为动作约束")
+        if pl.behavior_cn.strip():
+            lines.append(pl.behavior_cn.strip())
+        if pl.behavior_en.strip():
+            lines.append(pl.behavior_en.strip())
         lines.append("")
 
     for lk in looks:

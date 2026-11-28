@@ -189,6 +189,7 @@ def create_app() -> FastAPI:
             "restarting": system.restart_pending(),
             "worker_online": bool(online),
             "worker_count": len(online),
+            "worker_ids": [worker["worker_id"] for worker in online],
         }
 
     _OBJECT_FILENAME_RE = re.compile(r"^[0-9a-f]{64}\.(png|jpg|jpeg|webp|bmp|tiff|gif)$")

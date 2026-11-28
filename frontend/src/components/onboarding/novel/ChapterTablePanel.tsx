@@ -2585,6 +2585,7 @@ export function ChapterTablePanel({
                       streamMessages={streamMessages}
                       streamRequest={streamRequest}
                       streamingActive={streamingActive || isCurrentChapterAssetRunning}
+                      isChapterRunning={isCurrentChapterAssetRunning}
                       isAssetExtract={true}
                       isStoryboard={false}
                       existingAssets={activeAssetItems}

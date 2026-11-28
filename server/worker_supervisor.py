@@ -10,8 +10,8 @@ Solid Queue supervisor 与 Compose restart policy 的自愈哲学）。
 
 约束与边界：
 
-- 只拉起，从不杀进程。Worker 生命周期独立于 API 是本仓库的架构前提
-  （dev 热重载会杀掉 API 进程，绝不能连带杀掉正在跑付费任务的 Worker）。
+- 本模块只负责拉起与重启标记，不直接杀进程。API 的重启端点会先写标记，
+   Worker 主动优雅退出；本机旧进程由端点发信号兜底，Docker 跨容器只走标记。
 - Docker Compose 部署里 worker 是受 ``restart: unless-stopped`` 保护
   的独立服务，api 服务显式设置 ``STUDIO_AUTO_SPAWN_WORKER=0`` 关闭本
   机制，避免与 compose 的监督职责重叠。
@@ -22,6 +22,7 @@ Solid Queue supervisor 与 Compose restart policy 的自愈哲学）。
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import subprocess
@@ -46,6 +47,28 @@ SPAWN_COOLDOWN_SEC = 45.0
 LOG_ROTATE_BYTES = 10 * 1024 * 1024
 
 _last_spawn_monotonic = 0.0
+
+
+def note_worker_restart() -> None:
+    """显式重启跳过自愈冷却，避免用户点击后仍被 45 秒防双开窗口挡住。"""
+    global _last_spawn_monotonic
+    _last_spawn_monotonic = 0.0
+
+
+def request_worker_restart(worker_ids: list[str]) -> Path:
+    path = _runtime_dir() / "worker-restart.request"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"worker_ids": worker_ids}, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def worker_restart_requested(worker_id: str) -> bool:
+    path = _runtime_dir() / "worker-restart.request"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return False
+    return worker_id in (payload.get("worker_ids") or [])
 
 
 def auto_spawn_enabled() -> bool:

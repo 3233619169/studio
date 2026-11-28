@@ -107,4 +107,52 @@ describe("AssetInspectorDetail 动作入口", () => {
     expect(screen.getByText("青衫常服")).toBeTruthy()
     expect(screen.getByRole("button", { name: "新增造型" })).toBeEnabled()
   })
+
+  test("默认 Tab 展示更新时间、音色、持久特征与 R2 全身徽章", () => {
+    const identity: RegistryIdentity = {
+      entity_id: "ENT-CHR-001",
+      base_code: "CHR-001",
+      kind: "character",
+      canonical_name: "叶飞",
+      names: [],
+      updated_at: "2099-01-01T00:00:00Z",
+      prompt_locks: {
+        voice: "Voice: low and clear; measured pace.",
+        behavior_cn: "左肩微塌",
+        behavior_en: "left shoulder droops",
+      },
+      traits: [{
+        trait_id: "T-01",
+        category: "posture_body",
+        label_cn: "左肩微塌",
+        visual_cue_cn: "左肩低于右肩",
+        kinematic_en: "left shoulder droops",
+        triggers: ["always"],
+        requires_full_body: true,
+        since: { chapter: 1, segment: 1 },
+        evidence: "原著",
+        fact_status: "confirmed",
+      }],
+    }
+    render(<AssetInspectorDetail asset={makeAsset()} identities={[identity]} />)
+
+    expect(screen.getByText("上次更新：刚刚")).toBeTruthy()
+    expect(screen.getByText(/Voice: low and clear/)).toBeTruthy()
+    expect(screen.getAllByText("左肩微塌").length).toBeGreaterThan(0)
+    expect(screen.getByText("R2 全身")).toBeTruthy()
+    expect(screen.getAllByText("left shoulder droops").length).toBeGreaterThan(0)
+  })
+
+  test("切换资产或刷新 master_prompt 时同步 textarea 草稿", () => {
+    const { rerender } = render(<AssetInspectorDetail asset={makeAsset({ master_prompt: "第一版母图" })} />)
+    const textarea = screen.getByLabelText("叶飞 的母图提示词") as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: "未保存草稿" } })
+    expect(textarea.value).toBe("未保存草稿")
+
+    rerender(<AssetInspectorDetail asset={makeAsset({ master_prompt: "第二版母图" })} />)
+    expect(textarea.value).toBe("第二版母图")
+
+    rerender(<AssetInspectorDetail asset={makeAsset({ code: "CHR-002", name: "张超", master_prompt: "张超母图" })} />)
+    expect((screen.getByLabelText("张超 的母图提示词") as HTMLTextAreaElement).value).toBe("张超母图")
+  })
 })

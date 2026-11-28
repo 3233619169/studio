@@ -2,7 +2,8 @@ import * as React from "react"
 import { Box, Mountain, UserRound } from "lucide-react"
 
 import { cn } from "@/lib/utils"
-import type { AssetListItem } from "@/types"
+import { absoluteTimeLabel, relativeTimeLabel } from "@/lib/relativeTime"
+import type { AssetListItem, RegistryIdentity } from "@/types"
 
 const KIND_META = {
   character: { label: "角色", Icon: UserRound },
@@ -13,6 +14,7 @@ const KIND_META = {
 
 export interface AssetShowcaseCardProps {
   item: AssetListItem
+  identity?: RegistryIdentity
   selected: boolean
   isGenerating: boolean
   lookCount?: number
@@ -22,6 +24,7 @@ export interface AssetShowcaseCardProps {
 
 export function AssetShowcaseCard({
   item,
+  identity,
   selected,
   isGenerating,
   lookCount = 0,
@@ -31,6 +34,9 @@ export function AssetShowcaseCard({
   const imageSrc = item.image_url?.trim() || ""
   const meta = KIND_META[item.kind] ?? KIND_META.prop
   const Icon = meta.Icon
+  const traits = item.traits ?? identity?.traits ?? []
+  const updated = item.updated_at || item.prompt_updated_at || item.media_updated_at || ""
+  const updatedLabel = relativeTimeLabel(updated)
 
   return (
     <button
@@ -82,6 +88,25 @@ export function AssetShowcaseCard({
         <span className="text-ui-micro font-mono text-muted-foreground">
           引用 {referenceCount} 处{lookCount > 0 ? ` · ${lookCount} 造型` : ""}
         </span>
+        <span className="flex flex-wrap items-center gap-1 text-ui-micro">
+          <span className={item.has_prompt ? "text-success-strong" : "text-muted-foreground"}>
+            {item.has_prompt ? "提示词就绪" : "待填提示词"}
+          </span>
+          {traits.slice(0, 2).map((trait, index) => (
+            <span key={`${trait.trait_id}-${index}`} className="rounded bg-info/10 px-1.5 py-0.5 text-info-strong">
+              {trait.label_cn}
+            </span>
+          ))}
+          {traits.length > 2 ? <span className="text-muted-foreground">+{traits.length - 2}</span> : null}
+          {traits.some((trait) => trait.requires_full_body) ? (
+            <span className="rounded bg-primary/10 px-1.5 py-0.5 text-primary">R2全身</span>
+          ) : null}
+        </span>
+        {updated && updatedLabel ? (
+          <span title={absoluteTimeLabel(updated)} className="text-ui-micro text-muted-foreground">
+            {`上次更新：${updatedLabel}`}
+          </span>
+        ) : null}
       </div>
     </button>
   )

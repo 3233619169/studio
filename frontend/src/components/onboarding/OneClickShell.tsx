@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronLeft,
   Clapperboard,
+  Cpu,
   Download,
   FolderOpen,
   List,
@@ -34,8 +35,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
@@ -46,6 +45,7 @@ import { WorkbenchSidebar } from "@/components/onboarding/novel/WorkbenchSidebar
 import { usePolling } from "@/hooks/use-polling"
 import { useTaskEventsStream } from "@/hooks/useTaskEventsStream"
 import { useServiceRestart } from "@/hooks/useServiceRestart"
+import { useWorkerRestart } from "@/hooks/useWorkerRestart"
 import { projectKeyOf, taskBelongsToProject, taskCancelIdOf, taskStopRequestOf, taskViewTargetOf } from "@/lib/novelFlow"
 import { DEFAULT_SCRIPT_VIEW } from "@/lib/novelScriptView"
 import { useWorkspaceState } from "@/lib/workspaceSession"
@@ -398,6 +398,10 @@ export function OneClickShell({
 
   const { data: auth } = useAuthMe()
   const serviceRestart = useServiceRestart()
+  const handleWorkerRecovered = React.useCallback(() => {
+    void loadTasks()
+  }, [loadTasks])
+  const workerRestart = useWorkerRestart({ onRecovered: handleWorkerRecovered })
   const logout = useLogout()
   const showLogout = Boolean(auth?.auth_enabled && auth.user)
   const handleLogout = React.useCallback(async () => {
@@ -510,6 +514,29 @@ export function OneClickShell({
         <Button
           variant="ghost"
           size="icon-sm"
+          onClick={serviceRestart.requestConfirm}
+          disabled={serviceRestart.restarting}
+          aria-label={serviceRestart.restarting ? "API 正在重启" : "重启 API"}
+          title={serviceRestart.restarting ? "API 正在重启…" : "重启 API 服务"}
+          className="size-9 rounded-lg hover:bg-accent"
+        >
+          <RotateCw className={`size-4 ${serviceRestart.restarting ? "animate-spin" : ""}`} />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          onClick={workerRestart.requestConfirm}
+          disabled={workerRestart.restarting}
+          aria-label={workerRestart.restarting ? "Worker 正在重启" : "重启 Worker"}
+          title={workerRestart.restarting ? "Worker 正在重启…" : "重启 Worker"}
+          className={`size-9 rounded-lg hover:bg-accent ${!workerOnline ? "text-destructive" : ""}`}
+        >
+          <Cpu className={`size-4 ${workerRestart.restarting ? "animate-spin" : ""}`} />
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="icon-sm"
           onClick={onOpenSettings}
           aria-label="设置"
           title="设置"
@@ -518,47 +545,29 @@ export function OneClickShell({
           <Settings className="size-4" />
         </Button>
 
-        {/* 低频 + 危险动作收进「更多」：重启会中断请求、退出会结束会话 */}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="更多系统操作"
-              className="size-9 rounded-lg hover:bg-accent"
-            >
-              <MoreHorizontal />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-60">
-            <DropdownMenuLabel className="text-ui-micro text-muted-foreground font-medium">
-              系统
-            </DropdownMenuLabel>
-            <DropdownMenuItem
-              onSelect={() => serviceRestart.requestConfirm()}
-              disabled={serviceRestart.restarting}
-              className="text-ui-label gap-2"
-            >
-              <RotateCw className={serviceRestart.restarting ? "animate-spin" : undefined} />
-              {serviceRestart.restarting ? "API 正在重启…" : "重启 API 服务"}
-            </DropdownMenuItem>
-            <div className="text-ui-micro text-muted-foreground px-2 pb-1">
-              worker 任务不受影响；重启期间页面请求会短暂失败。
-            </div>
-            {showLogout ? (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onSelect={() => void handleLogout()}
-                  className="text-ui-label text-destructive-strong focus:text-destructive-strong gap-2"
-                >
-                  <LogOut />
-                  退出登录
-                </DropdownMenuItem>
-              </>
-            ) : null}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {showLogout ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="更多系统操作"
+                className="size-9 rounded-lg hover:bg-accent"
+              >
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuItem
+                onSelect={() => void handleLogout()}
+                className="text-ui-label text-destructive-strong focus:text-destructive-strong gap-2"
+              >
+                <LogOut />
+                退出登录
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
 
         {detailChapterOpen ? (
           <Button
@@ -735,6 +744,13 @@ export function OneClickShell({
         onOpenChange={serviceRestart.setConfirmOpen}
         restarting={serviceRestart.restarting}
         onConfirm={() => void serviceRestart.requestRestart()}
+      />
+      <RestartServiceDialog
+        open={workerRestart.confirmOpen}
+        onOpenChange={workerRestart.setConfirmOpen}
+        restarting={workerRestart.restarting}
+        onConfirm={() => void workerRestart.requestRestart()}
+        target="worker"
       />
 
       <CommandDialog open={commandOpen} onOpenChange={setCommandOpen}>

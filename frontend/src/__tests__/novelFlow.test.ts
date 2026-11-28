@@ -4759,3 +4759,40 @@ describe("attachFrameActions：F5 重附着帧 → FlowAction（chapter_direct �
     expect(novelFlow.attachFrameActions({}, "progress", {})).toEqual([])
   })
 })
+
+describe("资产进度、心跳去重与单章消息重置", () => {
+  it("progress 不再丢弃，相同心跳文本只保留一条", () => {
+    const started = run(
+      assetEvent("request_started", { chapter: 1, stage: "asset_extract" }),
+      assetEvent("progress", { chapter: 1, phase: "prompt", message: "正在生成人物提示词" }),
+    )
+    expect(last(started).kind).toBe("progress")
+    expect(last(started).text).toBe("正在生成人物提示词")
+    expect(started.request.status).toBe("streaming")
+
+    const repeated = reduceFlow(started, assetEvent("progress", {
+      chapter: 1, phase: "prompt", message: "正在生成人物提示词",
+    }))
+    expect(repeated).toBe(started)
+    expect(repeated.messages.filter((message) => message.kind === "progress")).toHaveLength(2)
+  })
+
+  it("clear_skill_messages 只清指定章节的指定技能", () => {
+    const state = run(
+      { type: "say", skill: FLOW_SKILLS.writer_script, text: "写剧本消息" },
+      assetEvent("progress", { chapter: 1, message: "第一章资产进度" }),
+      assetEvent("progress", { chapter: 2, message: "第二章资产进度" }),
+    )
+    const cleared = reduceFlow(state, {
+      type: "clear_skill_messages", skillId: FLOW_SKILLS.assets.id, chapter: 1,
+    })
+    expect(cleared.messages.map((message) => message.text)).toEqual(["写剧本消息", "第二章资产进度"])
+  })
+
+  it("assets done 同时派发业务事件和 asset_done 标记", () => {
+    expect(novelFlow.attachFrameActions({ stage: "assets", ep: 1 }, "done", {})).toEqual([
+      { type: "asset_event", event: "done", data: {} },
+      { type: "asset_done", chapter: 1 },
+    ])
+  })
+})

@@ -15,7 +15,10 @@ if ROOT not in sys.path:
 
 from studio_core import asset_list  # noqa: E402
 from server.core.db import get_job  # noqa: E402
+from server.routers import assets as assets_router  # noqa: E402
 from tests._stage_runner import run_stage_events  # noqa: E402
+
+_REAL_FILL_PROMPTS = assets_router._fill_prompts
 
 
 async def _run_extract(payload):
@@ -80,7 +83,8 @@ def test_missing_script_emits_error(tmp_path):
     assert "request_started" in names
     assert "error" in names
     err_event = next(e for e in events if e["event"] == "error")
-    assert "剧本尚未生成" in err_event["data"]["error"]
+    # 双通道提取源（原著优先、剧本补白）都缺失时才报错
+    assert "原著切片与剧本均未生成" in err_event["data"]["error"]
 
 
 def test_single_chapter_extraction_success(tmp_path):
@@ -279,3 +283,173 @@ def test_unexpected_failure_emits_error_event(tmp_path, monkeypatch):
     assert job is not None
     assert job["status"] == "failed"
     assert "测试：资产签名计算失败" in (job["error"] or "")
+
+
+def test_fill_prompts_validates_retries_and_forwards_stream_events(tmp_path, monkeypatch):
+    from studio_core import asset_store
+
+    project_dir = str(tmp_path / "drama_prompt_stream")
+    asset_store.mutate_batch(project_dir, expected_revision=0, ops=[
+        {"op": "add_identity", "entity_id": "ENT-CHR-001", "base_code": "CHR-001",
+         "kind": "character", "canonical_name": "叶飞"},
+        {"op": "add_look", "entity_id": "ENT-CHR-001", "variant_type": "base",
+         "label": "常服", "from": {"chapter": 1}, "design_text": "青衫少年"},
+    ])
+    data = {"items": [{"code": "CHR-001", "name": "叶飞", "kind": "character", "chapters": [1]}]}
+    row = {
+        "code": "CHR-001", "kind": "character",
+        "appearance": [
+            "① 脸型骨相：窄长脸", "② 眉形：剑眉", "③ 眼型眼窝：丹凤眼",
+            "④ 瞳色反光：深黑", "⑤ 鼻梁山根：挺拔", "⑥ 唇形唇色：薄唇",
+            "⑦ 下颌线：清晰", "⑧ 耳廓：贴颅", "⑨ 标志性特征：左眉尾小痣",
+            "⑩ 面部肌肉与肤色：冷白",
+        ],
+        "costume": ["① 主色：月白", "② 材质：棉麻", "③ 层次：外袍/腰带",
+                    "④ 纹样：袖口暗纹", "⑤ 配饰：木簪", "⑥ 磨损：袖口起毛"],
+        "height_cm": 175, "head_ratio": 7.5, "age": 17,
+        "appearance_lock": (
+            "Ye Fei: a 17-year-old Chinese man, narrow face with a defined jawline, sword brows, "
+            "almond eyes, deep black irises, straight nose, thin pale lips, close-set ears, "
+            "a small mole at the end of his left brow, cool pale skin; moon-white cross-collar "
+            "long robe, cotton-linen, outer robe over inner garment with a waist sash, dark "
+            "embroidered cuffs, wooden hairpin, slightly frayed cuffs. 175cm."
+        ),
+        "short_lock": "Ye Fei: low black hair; narrow face; moon-white robe.",
+        "voice": "Voice: low and clear; measured pace.",
+    }
+    captured = {}
+
+    class FakeRouter:
+        def __init__(self, **_kwargs):
+            self.cfg = SimpleNamespace(
+                models=SimpleNamespace(text="test-model"),
+                model="test-model",
+                script_reasoning_effort="medium",
+            )
+
+    def fake_build_agent(cfg, **kwargs):
+        captured.update(kwargs)
+        captured["cfg"] = cfg
+        return SimpleNamespace(validate_fn=kwargs["validate_fn"])
+
+    async def fake_stream(agent, _system, _user):
+        invalid = dict(row, height_cm=None)
+        ok, errors = agent.validate_fn(json.dumps(invalid, ensure_ascii=False))
+        assert ok is False
+        assert any("身高" in error for error in errors)
+        valid_raw = json.dumps(row, ensure_ascii=False)
+        assert agent.validate_fn(valid_raw) == (True, [])
+        yield "thinking", "正在核对人物比例。"
+        yield "notice", "正在写入提示词"
+        yield "text", valid_raw
+        await asyncio.sleep(0.1)
+
+    monkeypatch.setattr(assets_router, "ProviderRouter", FakeRouter)
+    monkeypatch.setattr(assets_router, "build_text_agent", fake_build_agent)
+    monkeypatch.setattr(assets_router, "run_agent_stream", fake_stream)
+    monkeypatch.setattr(assets_router, "PROMPT_HEARTBEAT_SECONDS", 0.01)
+    events = []
+    counts, notes = asyncio.run(_REAL_FILL_PROMPTS(
+        project_dir, 1, data, force=True,
+        on_event=lambda kind, payload: events.append((kind, payload)),
+        reasoning_effort="high",
+    ))
+
+    assert counts == {"ok": 1, "failed": 0}, notes
+    assert captured["trace_stage"] == "asset_prompt"
+    assert captured["trace_gate_name"] == "asset_prompt_batch"
+    assert captured["reasoning_effort"] == "high"
+    kinds = [kind for kind, _payload in events]
+    assert "thinking" in kinds
+    assert "progress" in kinds
+    assert "heartbeat" in kinds
+    locks = asset_store.load_registry(project_dir, strict=True).identities["ENT-CHR-001"].prompt_locks
+    assert locks.updated_at
+    assert "叶飞" in locks.master_prompt and "17岁" in locks.master_prompt
+
+
+def test_fill_prompts_uses_larger_budget_and_preserves_accepted_rows_after_final_retry(tmp_path, monkeypatch):
+    from studio_core import asset_store
+
+    project_dir = str(tmp_path / "drama_prompt_final_retry")
+    asset_store.mutate_batch(project_dir, expected_revision=0, ops=[
+        {"op": "add_identity", "entity_id": "ENT-CHR-001", "base_code": "CHR-001",
+         "kind": "character", "canonical_name": "叶飞"},
+        {"op": "add_look", "entity_id": "ENT-CHR-001", "variant_type": "base",
+         "label": "常服", "from": {"chapter": 1}, "design_text": "青衫少年"},
+        {"op": "add_identity", "entity_id": "ENT-CHR-002", "base_code": "CHR-002",
+         "kind": "character", "canonical_name": "张超"},
+        {"op": "add_look", "entity_id": "ENT-CHR-002", "variant_type": "base",
+         "label": "常服", "from": {"chapter": 1}, "design_text": "灰衣少年"},
+    ])
+    data = {"items": [
+        {"code": "CHR-001", "name": "叶飞", "kind": "character", "chapters": [1]},
+        {"code": "CHR-002", "name": "张超", "kind": "character", "chapters": [1]},
+    ]}
+
+    def character_row(code, name, pinyin):
+        return {
+            "code": code, "kind": "character",
+            "appearance": [
+                "① 脸型骨相：窄长脸", "② 眉形：剑眉", "③ 眼型眼窝：丹凤眼",
+                "④ 瞳色反光：深黑", "⑤ 鼻梁山根：挺拔", "⑥ 唇形唇色：薄唇",
+                "⑦ 下颌线：清晰", "⑧ 耳廓：贴颅", "⑨ 标志性特征：左眉尾小痣",
+                "⑩ 面部肌肉与肤色：冷白",
+            ],
+            "costume": ["① 主色：月白", "② 材质：棉麻", "③ 层次：外袍/腰带",
+                        "④ 纹样：袖口暗纹", "⑤ 配饰：木簪", "⑥ 磨损：袖口起毛"],
+            "height_cm": 175, "head_ratio": 7.5, "age": 17,
+            "appearance_lock": (
+                f"{pinyin}: a 17-year-old Chinese man, narrow face with a defined jawline, sword brows, "
+                "almond eyes, deep black irises, straight nose, thin pale lips, close-set ears, "
+                "a small mole at the end of his left brow, cool pale skin; moon-white cross-collar "
+                "long robe, cotton-linen, outer robe over inner garment with a waist sash, dark "
+                "embroidered cuffs, wooden hairpin, slightly frayed cuffs. 175cm."
+            ),
+            "short_lock": f"{pinyin}: low black hair; narrow face; moon-white robe.",
+            "voice": "Voice: low and clear; measured pace.",
+        }
+
+    valid_first = character_row("CHR-001", "叶飞", "Ye Fei")
+    invalid_second = character_row("CHR-002", "张超", "Zhang Chao")
+    invalid_second["height_cm"] = None
+    captured = {}
+
+    class FakeRouter:
+        def __init__(self, **_kwargs):
+            self.cfg = SimpleNamespace(
+                models=SimpleNamespace(text="test-model"),
+                model="test-model",
+                script_reasoning_effort="medium",
+            )
+
+    def fake_build_agent(cfg, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(validate_fn=kwargs["validate_fn"])
+
+    async def fake_stream(agent, _system, _user):
+        first_only = json.dumps(valid_first, ensure_ascii=False)
+        assert agent.validate_fn(first_only)[0] is False
+        both = "\n".join([
+            first_only,
+            json.dumps(invalid_second, ensure_ascii=False),
+        ])
+        assert agent.validate_fn(both)[0] is False
+        final_invalid = json.dumps(invalid_second, ensure_ascii=False)
+        assert agent.validate_fn(final_invalid) == (True, [])
+        yield "text", final_invalid
+
+    monkeypatch.setattr(assets_router, "ProviderRouter", FakeRouter)
+    monkeypatch.setattr(assets_router, "build_text_agent", fake_build_agent)
+    monkeypatch.setattr(assets_router, "run_agent_stream", fake_stream)
+    counts, notes = asyncio.run(_REAL_FILL_PROMPTS(
+        project_dir, 1, data, force=True,
+    ))
+
+    assert captured["max_tokens"] == 12000
+    assert captured["retries"] == 2
+    assert counts == {"ok": 1, "failed": 1}, notes
+    reg = asset_store.load_registry(project_dir, strict=True)
+    assert reg.identities["ENT-CHR-001"].prompt_locks.master_prompt
+    assert "叶飞" in reg.identities["ENT-CHR-001"].prompt_locks.master_prompt
+

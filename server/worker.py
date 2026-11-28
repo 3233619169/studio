@@ -31,6 +31,7 @@ import time
 import uuid
 from typing import Any, Dict, Optional
 
+from server import worker_supervisor
 from server.core.db import (
     cancel_job_record,
     claim_job,
@@ -146,9 +147,6 @@ async def execute_job(job: Dict[str, Any], worker_id: str, db_path: Optional[str
         ep=job.get("ep"),
     )
     stop = asyncio.Event()
-    beat = asyncio.create_task(_lease_heartbeat(ctx, stop))
-    handler_task = asyncio.create_task(handler(ctx))
-    watcher = asyncio.create_task(_cancel_watcher(ctx, handler_task))
 
     # 留痕上下文：任务内所有 LLM 调用归档到 <trace_root>/<job_id>/ 目录，
     # finally 配对复位。
@@ -162,6 +160,10 @@ async def execute_job(job: Dict[str, Any], worker_id: str, db_path: Optional[str
             trace_token = llm_trace.set_context(job_id=job_id)
         except Exception:
             trace_token = None
+
+    beat = asyncio.create_task(_lease_heartbeat(ctx, stop))
+    handler_task = asyncio.create_task(handler(ctx))
+    watcher = asyncio.create_task(_cancel_watcher(ctx, handler_task))
 
     try:
         result = await handler_task
@@ -278,7 +280,14 @@ async def run_pool(
                 in_flight.pop(job_id, None)
                 kinds.pop(job_id, None)
 
+        restart_requested = worker_supervisor.worker_restart_requested(worker_id)
+        if restart_requested and not in_flight:
+            logger.info("worker %s restart requested", worker_id)
+            break
+
         for kind, limit in limits.items():
+            if restart_requested:
+                break
             active = sum(1 for value in kinds.values() if value == kind)
             while active < limit:
                 job = claim_job(worker_id, LEASE_SECONDS, db_path=db_path, kinds=[kind])

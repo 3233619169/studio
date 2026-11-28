@@ -7,6 +7,7 @@ import { MediaReviewDialog } from "@/components/assets/MediaReviewDialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { absoluteTimeLabel, relativeTimeLabel } from "@/lib/relativeTime"
 import type {
   AssetMediaIndex,
   AssetMediaItemResponse,
@@ -313,6 +314,14 @@ export function MediaGrid({
                                     </Badge>
                                   ) : null}
                                 </div>
+                                {entry.created_at && relativeTimeLabel(entry.created_at) ? (
+                                  <div
+                                    title={absoluteTimeLabel(entry.created_at)}
+                                    className="text-ui-micro text-muted-foreground"
+                                  >
+                                    {`生成于 ${relativeTimeLabel(entry.created_at)}`}
+                                  </div>
+                                ) : null}
                                 <div className="flex items-center gap-1 pt-0.5">
                                   <Button
                                     size="xs"

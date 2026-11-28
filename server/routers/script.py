@@ -160,7 +160,17 @@ def _record_chapter_ledger(project_dir: str, chapter: int) -> None:
         plan_item = _load_chapter_plan_item(project_dir, chapter)
         if not plan_item:
             return
-        continuity_ledger.record_episode(project_dir, chapter, plan_item)
+        # record_chapter 是台账唯一入账入口（record_episode 为早已不存在的旧名，
+        # 之前被 try/except 静默吞掉，跨章台账从未真正入账）
+        draft_text = ""
+        draft_path = continuity_ledger.draft_path(project_dir, chapter)
+        if os.path.isfile(draft_path):
+            try:
+                with open(draft_path, "r", encoding="utf-8") as handle:
+                    draft_text = handle.read()
+            except OSError:
+                draft_text = ""
+        continuity_ledger.record_chapter(project_dir, chapter, plan_item, draft_text)
     except Exception as exc:
         logger.warning("continuity_ledger 入账失败（不阻断剧本主链路）: %s", exc)
 

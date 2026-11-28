@@ -115,3 +115,13 @@ def test_app_lifespan_runs_supervisor_loop(monkeypatch):
     after_exit = len(calls)
     time.sleep(0.1)
     assert len(calls) == after_exit  # 关闭 API 后循环停止
+
+
+def test_worker_restart_marker_targets_only_requested_workers(tmp_path, monkeypatch):
+    monkeypatch.setattr(worker_supervisor, "_runtime_dir", lambda: tmp_path)
+
+    path = worker_supervisor.request_worker_restart(["worker-a"])
+
+    assert path == tmp_path / "worker-restart.request"
+    assert worker_supervisor.worker_restart_requested("worker-a") is True
+    assert worker_supervisor.worker_restart_requested("worker-b") is False

@@ -647,6 +647,7 @@ function NovelFlowBody({
    */
   const [streaming, setStreaming] = React.useState(false)
   const streamDepthRef = React.useRef(0)
+  const attachedAssetJobsRef = React.useRef(new Set<string>())
   const beginStream = React.useCallback(() => {
     streamDepthRef.current += 1
     setStreaming(true)
@@ -993,22 +994,6 @@ function NovelFlowBody({
     enabled: Boolean(project),
     intervalMs: 30_000,
     run: refreshLedgerSnapshot,
-  })
-
-  /**
-   * F5 重附着：刷新页面后，把挂载前就在 Worker 里跑的任务接回事件流。
-   * 只回放/续传事件，不重发请求；终态按同一套 reducer 落账。
-   */
-  useActiveJobAttach({
-    jobs: liveJobs,
-    onFrame: React.useCallback(
-      (job: StudioTask, event: string, data: Record<string, unknown>) => {
-        // attach 帧到 FlowAction 的映射抽在 novelFlow.attachFrameActions（唯一真源，
-        // 含 chapter_direct 分支与空转丢弃语义）；这里只负责按序 dispatch。
-        for (const action of attachFrameActions(job.meta, event, data)) dispatch(action)
-      },
-      [dispatch],
-    ),
   })
 
   /** 停一章后台分镜：优先按台账 job id 取消，不碰其它章、不取消整链 */
@@ -2467,6 +2452,37 @@ lastStreamAtRef.current = Date.now()
     [project, applyAssetList],
   )
 
+  /**
+   * F5 重附着：刷新页面后，把挂载前就在 Worker 里跑的任务接回事件流。
+   * 只回放/续传事件，不重发请求；终态按同一套 reducer 落账。
+   */
+  useActiveJobAttach({
+    jobs: liveJobs,
+    onFrame: React.useCallback(
+      (job: StudioTask, event: string, data: Record<string, unknown>) => {
+        const name = flowEventName(event, data)
+        const stage = String(job.meta?.stage || "")
+        const ep = Number(data.ep || data.chapter || job.meta?.ep || 0)
+        const terminal = name === "done" || name === "error" || name === "cancelled"
+        if (ASSET_TASK_STAGES.has(stage) && ep > 0) {
+          if (!attachedAssetJobsRef.current.has(job.id)) {
+            attachedAssetJobsRef.current.add(job.id)
+            setAssetRunningEp(ep)
+            beginStream()
+          }
+          if (terminal) {
+            attachedAssetJobsRef.current.delete(job.id)
+            setAssetRunningEp(null)
+            endStream()
+            void loadAssetList(ep, true)
+          }
+        }
+        for (const action of attachFrameActions(job.meta, event, data)) dispatch(action)
+      },
+      [dispatch, loadAssetList, beginStream, endStream],
+    ),
+  })
+
   /** 接口返回了影响面就直接记下（省一次网络）；镜头数为 0 的边界交给一次重读兜底 */
   const recordAssetImpact = React.useCallback(
     (ep: number, impact?: AssetChangeImpact) => {
@@ -2498,6 +2514,12 @@ lastStreamAtRef.current = Date.now()
     setAssetExtractingScope("single")
     setAssetRunningEp(ep)
     setNotice("")
+    dispatch({ type: "clear_skill_messages", skillId: FLOW_SKILLS.assets.id, chapter: ep })
+    dispatch({
+      type: "asset_event",
+      event: "progress",
+      data: { chapter: ep, message: "正在提交第 " + ep + " 章原文与剧本到资产提取模型..." },
+    })
     beginStream()
     try {
       const result = await llm.run((request) =>

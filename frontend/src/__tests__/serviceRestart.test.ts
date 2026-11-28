@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { hasServiceRecovered, restartWarningOf, type ServiceHealthSnapshot } from "@/lib/serviceRestart"
+import { hasServiceRecovered, hasWorkerRestarted, restartWarningOf, type ServiceHealthSnapshot } from "@/lib/serviceRestart"
 
 /**
  * 重启判定纯函数单测（plan.md §3.1 T1 验收口径）。
@@ -60,6 +60,29 @@ describe("hasServiceRecovered 恢复判定", () => {
     // 契约失败语义：字段缺失按判定式自然处理（undefined === true 不成立）
     const missingOk = { restarting: false, instance_id: "instance-b" } as unknown as ServiceHealthSnapshot
     expect(hasServiceRecovered("instance-a", missingOk)).toBe(false)
+  })
+})
+
+describe("hasWorkerRestarted 恢复判定", () => {
+  it("新 Worker 标识出现且在线 → 判定恢复", () => {
+    expect(hasWorkerRestarted(["worker-a"], {
+      ok: true,
+      worker_online: true,
+      worker_ids: ["worker-a", "worker-b"],
+    })).toBe(true)
+  })
+
+  it("旧心跳仍在但新 Worker 未出现 → 不判定恢复", () => {
+    expect(hasWorkerRestarted(["worker-a"], {
+      ok: true,
+      worker_online: true,
+      worker_ids: ["worker-a"],
+    })).toBe(false)
+  })
+
+  it("离线或缺少在线标识 → 不判定恢复", () => {
+    expect(hasWorkerRestarted([], { ok: true, worker_online: false, worker_ids: [] })).toBe(false)
+    expect(hasWorkerRestarted([], { ok: true, worker_online: true, worker_ids: [] })).toBe(false)
   })
 })
 

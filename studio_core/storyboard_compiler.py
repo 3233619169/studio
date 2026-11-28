@@ -1149,11 +1149,320 @@ def _retention_state(info: Dict[str, Any], asset_map: Dict[str, Dict[str, Any]])
     return "fully_preserved"
 
 
+# ---- 人物持久体征双保险注入 ----------------------------------------------------
+# 静态参考图只锁外貌与材质，运动轨迹必须独立注入（Seedance 双分支纪律：
+# @图片N 锁静态外貌，主体与动作行写具体生物力学步态）。即使上游分镜大模型
+# 偶发漏写体征，确定性编译器也在出片前把活跃 traits 的运动学锚点补回。
+# 零破坏约定：角色无 traits / 无活跃 marks / 无 behavior_* 时所有产物逐字节不变。
+
+# 中文声音/失语描述 → 确定性英文声纹标注（H3 正文严禁汉字）
+# 注意：「哑」单字会误命中「沙哑/嘶哑」，失语只认「哑巴/喑哑/失声/失语」等完整词
+_VOICE_CN_EN_HINTS: Tuple[Tuple[str, str], ...] = (
+    (r"哑巴|喑哑|失声|失语|不能说话|无声", "mute, non-speaking"),
+    (r"口吃|结巴", "stuttering voice"),
+    (r"沙哑|嘶哑", "hoarse raspy voice"),
+    (r"低沉", "low-pitched voice"),
+    (r"气声|虚弱|漏气", "breathy weak voice"),
+    (r"机械", "mechanical synthesized voice"),
+    (r"温柔|轻柔|轻声", "soft gentle voice"),
+    (r"洪亮|浑厚", "resonant full voice"),
+    (r"尖细|高亢", "high-pitched voice"),
+    (r"口音|方言", "thick regional accent"),
+)
+
+# 动作镜触发补强的 category 优先级（预算裁剪顺序：先保硬体征，后补微习惯）
+_TRAIT_PRIORITY = {
+    "gait_disability": 0,
+    "prop_dependency": 1,
+    "vocal_speech": 2,
+    "sensory_limit": 3,
+    "posture_body": 4,
+    "micro_habit": 5,
+}
+
+
+def _resolve_segment_subject_constraints(
+    project_dir: Optional[str],
+    chapter: Optional[int],
+    segment: Optional[int],
+    subjects: List[Dict[str, Any]],
+) -> Dict[str, Dict[str, Any]]:
+    """按主体解析持久约束（active_traits / active_marks / behavior_* / voice）。
+
+    `project_dir` 为空或 `.asset_list.json` 不存在时立即返回 `{}`——无项目
+    上下文的单测零开销、产物零变更。behavior_* 缺省时由活跃 traits 的
+    kinematic_en / visual_cue_cn 去重拼接（各最多 2 条防膨胀）。
+    """
+    if not project_dir or chapter is None:
+        return {}
+    try:
+        from studio_core import asset_store, asset_timeline
+
+        reg = asset_store.load_registry(project_dir, strict=False)
+    except Exception:
+        return {}
+    if not getattr(reg, "identities", None):
+        return {}
+    chapter_no = max(1, int(chapter))
+    seg_no = max(1, int(segment or 1))
+    out: Dict[str, Dict[str, Any]] = {}
+    for s in subjects or []:
+        if not isinstance(s, dict) or s.get("text_only"):
+            continue
+        eid = str(s.get("entity_id") or "").strip() or asset_timeline._resolve_subject_entity_id(reg, s)
+        if not eid:
+            continue
+        ident = reg.identities.get(eid)
+        if ident is None or ident.kind != "character":
+            continue
+        look = None
+        try:
+            res = asset_timeline.resolve_look(reg, eid, chapter_no, seg_no)
+            look = res.look if res is not None else None
+        except Exception:
+            look = None
+        traits = asset_timeline.active_traits(reg, eid, chapter_no, seg_no)
+        marks = asset_timeline.active_marks(reg, eid, look, chapter_no, seg_no)
+        pl = ident.prompt_locks
+        behavior_cn = str(getattr(pl, "behavior_cn", "") or "").strip() if pl else ""
+        behavior_en = str(getattr(pl, "behavior_en", "") or "").strip() if pl else ""
+        voice = str(getattr(pl, "voice", "") or "").strip() if pl else ""
+        if not (traits or marks or behavior_cn or behavior_en or voice):
+            continue
+        if not behavior_en:
+            seen_en: List[str] = []
+            for t in traits:
+                en = str(getattr(t, "kinematic_en", "") or "").strip()
+                if en and en not in seen_en:
+                    seen_en.append(en)
+                if len(seen_en) >= 2:
+                    break
+            behavior_en = "; ".join(seen_en)
+        if not behavior_cn:
+            seen_cn: List[str] = []
+            for t in traits:
+                cue = str(getattr(t, "visual_cue_cn", "") or "").strip() or str(getattr(t, "label_cn", "") or "").strip()
+                if cue and cue not in seen_cn:
+                    seen_cn.append(cue)
+                if len(seen_cn) >= 2:
+                    break
+            behavior_cn = "；".join(seen_cn)
+        out[str(s.get("slot"))] = {
+            "slot": s.get("slot"),
+            "entity_id": eid,
+            "code": _subject_code(s),
+            "name": str(s.get("name") or ident.canonical_name or ""),
+            "canonical_name": ident.canonical_name,
+            "traits": traits,
+            "marks": marks,
+            "behavior_cn": behavior_cn,
+            "behavior_en": behavior_en,
+            "voice": voice,
+            "vocal_speech": any(getattr(t, "category", "") == "vocal_speech" for t in traits),
+        }
+    return out
+
+
+def _voice_en_note(con: Dict[str, Any]) -> str:
+    """中文 voice / 失语标签 → 确定性英文声纹标注；无映射返回空串。"""
+    source = str(con.get("voice") or "")
+    for t in con.get("traits") or []:
+        if getattr(t, "category", "") == "vocal_speech":
+            source += " " + str(getattr(t, "label_cn", "") or "") + " " + str(getattr(t, "visual_cue_cn", "") or "")
+    notes: List[str] = []
+    for pat, en in _VOICE_CN_EN_HINTS:
+        if re.search(pat, source) and en not in notes:
+            notes.append(en)
+    return ", ".join(notes[:3])
+
+
+def _physics_en_clause(con: Dict[str, Any]) -> str:
+    """H3 subject 定义的 persistent physics 子句（无冒号格式，兼容 _clean_defs）。"""
+    en = str(con.get("behavior_en") or "").strip().rstrip(".")
+    return "persistent physics (%s)" % en if en else ""
+
+
+def _subject_lock_cues(con: Dict[str, Any], max_items: int = 2, max_chars: int = 28) -> str:
+    """Subject Lock 中文可视锚：traits（按触发优先级）+ 活跃 marks，总长 ≤ max_chars。"""
+    cues: List[str] = []
+    for t in sorted(
+        con.get("traits") or [],
+        key=lambda x: _TRAIT_PRIORITY.get(getattr(x, "category", ""), 9),
+    ):
+        cue = str(getattr(t, "visual_cue_cn", "") or "").strip() or str(getattr(t, "label_cn", "") or "").strip()
+        if not cue:
+            continue
+        if len(cue) > 14:
+            cue = cue[:14]
+        if cue not in cues:
+            cues.append(cue)
+        if len(cues) >= max_items:
+            break
+    for m in con.get("marks") or []:
+        if len(cues) >= max_items:
+            break
+        label = ("%s%s" % (str(getattr(m, "zone", "") or ""), str(getattr(m, "label", "") or ""))).strip()
+        if label and label not in cues:
+            cues.append(label[:12])
+    text = "、".join(cues)
+    return text[:max_chars] if text else ""
+
+
+def _cue_keywords_present(cue: str, text: str) -> bool:
+    """cue 的核心词（≥2 字 CJK 片段）是否已在文本中出现（去重防膨胀）。"""
+    if not cue:
+        return False
+    tokens = [t for t in re.findall(r"[\u4e00-\u9fff]{2,}", cue)]
+    if not tokens:
+        return cue in text
+    return any(t in text for t in tokens)
+
+
+def _subject_cues_for_shot(con: Dict[str, Any], action_text: str, shot_size: str = "") -> str:
+    """动作镜触发补强短语：trait_matches_action 命中且核心词未出现时给出（按优先级裁剪）。"""
+    from studio_core import asset_timeline
+
+    matched: List[Any] = []
+    for t in con.get("traits") or []:
+        if asset_timeline.trait_matches_action(t, action_text, shot_size):
+            matched.append(t)
+    if not matched:
+        return ""
+    matched.sort(key=lambda x: _TRAIT_PRIORITY.get(getattr(x, "category", ""), 9))
+    cues: List[str] = []
+    for t in matched[:2]:
+        cue = str(getattr(t, "visual_cue_cn", "") or "").strip() or str(getattr(t, "label_cn", "") or "").strip()
+        if not cue or _cue_keywords_present(cue, action_text):
+            continue
+        if len(cue) > 14:
+            cue = cue[:14]
+        cues.append(cue)
+        if len(cues) >= 2:
+            break
+    return "、".join(cues)[:28]
+
+
+def _inject_cn_kinematics(
+    action: str,
+    shot_subjects: List[Dict[str, Any]],
+    constraints_by_slot: Dict[str, Dict[str, Any]],
+    shot_size: str = "",
+    budget: Optional[Dict[str, int]] = None,
+) -> str:
+    """中文动作镜（Seedance / Dreamina）体征补强：在主体锚点括号内补触发短语。
+
+    优先 `（@图片N）` → `（@图片N，短语）`；无图号引用时在名字后补 `（短语）`。
+    每镜每主体最多 1 条最高优先级短语；整段软预算（budget["chars"]）用尽后
+    只保留 gait_disability / prop_dependency / vocal_speech 硬体征。
+    """
+    if not action or not constraints_by_slot:
+        return action
+    result = action
+    for s in shot_subjects:
+        if not isinstance(s, dict):
+            continue
+        con = constraints_by_slot.get(str(s.get("slot"))) or {}
+        if not con:
+            continue
+        cue = _subject_cues_for_shot(con, result, shot_size)
+        if not cue:
+            continue
+        if budget is not None and budget.get("chars", 0) <= 0:
+            priorities = {
+                _TRAIT_PRIORITY.get(getattr(t, "category", ""), 9)
+                for t in (con.get("traits") or [])
+                if cue and (str(getattr(t, "visual_cue_cn", "") or "").strip() or str(getattr(t, "label_cn", "") or "").strip())[:14] in cue
+            }
+            if priorities and min(priorities) > 2:
+                continue
+        anchor = "（@图片%s）" % s.get("slot")
+        pos = result.find(anchor)
+        if pos >= 0:
+            result = result[:pos] + "（@图片%s，%s）" % (s.get("slot"), cue) + result[pos + len(anchor):]
+        else:
+            name = str(con.get("name") or "")
+            if name and name in result:
+                pos = result.find(name)
+                result = result[:pos + len(name)] + "（%s）" % cue + result[pos + len(name):]
+            else:
+                continue
+        if budget is not None:
+            budget["chars"] = budget.get("chars", 0) - len(cue)
+    return result
+
+
+def _speaking_slots(seg: Dict[str, Any]) -> set:
+    """本段有台词的说话人名集合（判定 H3 voice 标注是否携带）。"""
+    speakers: set = set()
+    for sh in seg.get("shots") or []:
+        if not isinstance(sh, dict):
+            continue
+        for d in sh.get("dialogue") or []:
+            if isinstance(d, dict) and str(d.get("speaker") or "").strip():
+                speakers.add(str(d.get("speaker")).strip())
+    return speakers
+
+
+def _inject_en_kinematics(
+    action_en: str,
+    subj_infos: List[Dict[str, Any]],
+    shot_size: str = "",
+) -> str:
+    """H3 英文动作镜体征补强：在 `<Subject N>` 首次出现后插入 `(kinematic_en)`。
+
+    每镜每个主体最多 1 个最高优先级匹配短语；kinematic_en 核心词已在镜内时跳过；
+    无约束主体的镜文本逐字节不变。
+    """
+    if not action_en:
+        return action_en
+    from studio_core import asset_timeline
+
+    result = action_en
+    for x in subj_infos:
+        con = x.get("constraints") or {}
+        traits = [t for t in (con.get("traits") or []) if asset_timeline.trait_matches_action(t, result, shot_size)]
+        if not traits:
+            continue
+        traits.sort(key=lambda t: _TRAIT_PRIORITY.get(getattr(t, "category", ""), 9))
+        inserted = False
+        for t in traits:
+            kin = str(getattr(t, "kinematic_en", "") or "").strip()
+            if not kin:
+                continue
+            core_words = [w.lower() for w in re.findall(r"[A-Za-z]{4,}", kin)]
+            if any(w in result.lower() for w in core_words):
+                continue
+            anchor = f"<Subject {x['slot']}>"
+            pos = result.find(anchor)
+            if pos < 0:
+                name = str(con.get("name") or "")
+                pos = result.find(name) if name else -1
+                if pos < 0:
+                    continue
+                insert_at = pos + len(name)
+            else:
+                insert_at = pos + len(anchor)
+            result = result[:insert_at] + " (" + kin.rstrip(".") + ")" + result[insert_at:]
+            inserted = True
+            break
+        if not inserted:
+            # trait 命中但全部核心词已在镜内：不追加（避免稀释）
+            continue
+    return result
+
+
 def compile_h3_segment(seg: Dict[str, Any], anchors: Dict[str, Dict[str, str]],
                        style_line: str, asset_map: Dict[str, Dict[str, Any]],
                        fallback_style: str = "",
-                       project_dir: Optional[str] = None) -> Tuple[str, List[str]]:
-    """把一段真源编译成 H3 英文六段正文（六段顺序不可调换，模板句式对齐 build_h3 产物）。"""
+                       project_dir: Optional[str] = None,
+                       chapter: Optional[int] = None) -> Tuple[str, List[str]]:
+    """把一段真源编译成 H3 英文六段正文（六段顺序不可调换，模板句式对齐 build_h3 产物）。
+
+    `chapter` 用于读取 Registry v2 的活跃 traits/marks：角色携带持久体征时，
+    subject 定义补 `persistent physics (...)` 与 `voice (...)` 子句、动作镜在
+    `<Subject N>` 后补运动学短语（双保险，分镜漏写也由编译器确定性补回）；
+    无项目上下文或角色无约束时产物逐字节不变。
+    """
     issues: List[str] = []
     seg_id = seg.get("segment_id", 1)
     subjects = seg.get("subjects", [])
@@ -1163,6 +1472,9 @@ def compile_h3_segment(seg: Dict[str, Any], anchors: Dict[str, Dict[str, str]],
     if len(subjects) > IMAGES_LIMIT:
         issues.append(f"WARN: 段 {seg_id} 主体数 {len(subjects)} 超过 {IMAGES_LIMIT}，截断")
         subjects = subjects[:IMAGES_LIMIT]
+
+    constraints_by_slot = _resolve_segment_subject_constraints(
+        project_dir, chapter, seg.get("segment_id"), subjects)
 
     # 主体归档：slot / 锚点 / 类型
     subj_infos: List[Dict[str, Any]] = []
@@ -1174,7 +1486,8 @@ def compile_h3_segment(seg: Dict[str, Any], anchors: Dict[str, Dict[str, str]],
         entry_name = entry.get("name", "")
         name = s.get("name") or entry_name or code
         info = {"slot": s.get("slot", idx + 1), "code": code, "name": name, "kind": kind,
-                "letter": _letter(idx), "_kind": kind, "entity_id": s.get("entity_id", "")}
+                "letter": _letter(idx), "_kind": kind, "entity_id": s.get("entity_id", ""),
+                "constraints": constraints_by_slot.get(str(s.get("slot"))) or {}}
         # 锚点按资产库正式名优先（卡片【主体】里可能写简称），再退卡片名/代码
         anchor_names = [entry_name, name, code, matched_key]
         if kind == "character":
@@ -1208,6 +1521,33 @@ def compile_h3_segment(seg: Dict[str, Any], anchors: Dict[str, Dict[str, str]],
     role_map = {"character": "the appearance", "scene": "the location", "prop": "the prop", "group": "the appearance"}
     L.append("Role: " + "; ".join(
         f"Image {x['slot']} locks {role_map[x['kind']]} of <Subject {x['slot']}>" for x in subj_infos) + ".")
+
+    # 人物持久体征 Subject Lock：persistent physics / voice 子句（英文，无内部编码与汉字）
+    speakers = _speaking_slots(seg)
+    for x in subj_infos:
+        if x["kind"] != "character":
+            continue
+        con = x.get("constraints") or {}
+        if not con:
+            continue
+        body = x.get("lock") or ""
+        add_ons = ""
+        physics = _physics_en_clause(con)
+        if physics:
+            core_words = [w for w in re.findall(r"[a-z]{5,}", physics.lower())]
+            if sum(1 for w in core_words if w in body.lower()) < 2:
+                add_ons += "; " + physics
+        voice_note = _voice_en_note(con)
+        speaks = (
+            con.get("vocal_speech")
+            or (str(con.get("name") or "") in speakers)
+            or (str(con.get("canonical_name") or "") in speakers)
+        )
+        if voice_note and speaks and voice_note.lower() not in body.lower():
+            add_ons += "; voice (%s)" % voice_note
+        if add_ons:
+            idx_in_L = next(i for i, line in enumerate(L) if line.startswith(f"<Subject {x['slot']}> is "))
+            L[idx_in_L] = L[idx_in_L] + add_ons
 
     # [summary]
     summary_en = sanitize_moderation_text(
@@ -1266,6 +1606,8 @@ def compile_h3_segment(seg: Dict[str, Any], anchors: Dict[str, Dict[str, str]],
                 subj = next((code_to_subject[c] for c in speaker_codes
                              if c in code_to_subject), None)
             action_en = _fallback_action_en(sh, (subj or subj_infos[0])["slot"])
+        # 人物持久体征运动学补强：分镜漏写时由编译器在 <Subject N> 后确定性补回
+        action_en = _inject_en_kinematics(action_en, subj_infos, str(sh.get("size") or ""))
         # 防御：LLM 自带时间码前缀时剥掉，切点由代码统一生成
         action_en = re.sub(r"^At\s+\d+:\d+(?:\.\d+)?\s*,\s*(?:the\s+[\w-]+\s+cuts?\s+to\s+)?", "", action_en, flags=re.I).strip()
         if i == 0:
@@ -1691,7 +2033,8 @@ def compile_seedance_segment(seg: Dict[str, Any], asset_map: Dict[str, Any],
                              project_dir: Optional[str] = None,
                              style_zh: Optional[str] = None,
                              fmt: Optional[Dict[str, str]] = None,
-                             ref_plan: Optional[Dict[str, Any]] = None) -> Tuple[str, List[str]]:
+                             ref_plan: Optional[Dict[str, Any]] = None,
+                             chapter: Optional[int] = None) -> Tuple[str, List[str]]:
     """从中文卡直接编译 Seedance 2.0 中文协议正文（@图片N / 镜头N： / {} 台词 / <> 音效），
     取代旧的「英文本回适配」路径——协议标记中文、正文也中文。
 
@@ -1705,6 +2048,8 @@ def compile_seedance_segment(seg: Dict[str, Any], asset_map: Dict[str, Any],
     seg_id = seg.get("segment_id", 1)
     issues: List[str] = []
     subjects = seg.get("subjects", [])
+    constraints_by_slot = _resolve_segment_subject_constraints(
+        project_dir, chapter, seg.get("segment_id"), subjects)
     duration = int(seg.get("duration_sec") or sum(
         float(sh.get("dur_sec") or 0) for sh in seg.get("shots", [])) or 0)
     fmt = fmt or resolve_project_format(project_dir)
@@ -1804,6 +2149,24 @@ def compile_seedance_segment(seg: Dict[str, Any], asset_map: Dict[str, Any],
     # R3 道具保底行的插入点：紧跟场景/站位行之后、镜头行之前
     scene_end = len(L)
 
+    # 人物持久体征 Subject Lock：在 @图片N 锚定描述处紧随括号补充核心物理与随身特征
+    lock_lines: List[str] = []
+    for s in subjects:
+        if not isinstance(s, dict):
+            continue
+        con = constraints_by_slot.get(str(s.get("slot"))) or {}
+        if not con:
+            continue
+        cues = _subject_lock_cues(con)
+        if not cues or cues in "\n".join(L):
+            continue
+        lock_lines.append("%s（@图片%s，%s）。" % (con.get("name") or "", s.get("slot"), cues))
+    if lock_lines:
+        L[scene_end:scene_end] = lock_lines
+        scene_end += len(lock_lines)
+
+    kinematics_budget = {"chars": 140}
+
     for i, sh in enumerate(seg.get("shots", [])):
         ov_by_eid = {
             str(ov.get("entity_id") or ""): str(ov.get("look_uid") or "")
@@ -1829,6 +2192,10 @@ def compile_seedance_segment(seg: Dict[str, Any], asset_map: Dict[str, Any],
         action = _normalize_subject_refs(action, shot_subjects, asset_map, issues, seg_id, style="seedance")
         shot_codes = _shot_codes(sh, shot_subjects, asset_map)
         action = _inline_subject_refs(action, shot_subjects, shot_codes, asset_map)
+        # 人物持久体征动作镜触发补强（分镜漏写时由编译器确定性补回）
+        action = _inject_cn_kinematics(
+            action, shot_subjects, constraints_by_slot,
+            str(sh.get("size") or ""), budget=kinematics_budget)
         L.append(f"镜头{sh.get('no', i + 1)}：{action}".rstrip("："))
         for d in sh.get("dialogue", []):
             line = sanitize_dialogue_text((d.get("line") or "").strip(), issues, seg_id,
@@ -1899,6 +2266,7 @@ def compile_dreamina_segment(
     seg: Dict[str, Any],
     asset_map: Dict[str, Any],
     project_dir: Optional[str] = None,
+    chapter: Optional[int] = None,
 ) -> Tuple[str, List[str]]:
     """将中文分镜卡编译为即梦 Dreamina / 国漫漫剧高燃视频生成标准提示词。
     
@@ -1930,14 +2298,23 @@ def compile_dreamina_segment(
 
     # 2. 空间锚点与场景
     subjects = seg.get("subjects", [])
+    constraints_by_slot = _resolve_segment_subject_constraints(
+        project_dir, chapter, seg.get("segment_id"), subjects)
     char_subjects = [s for s in subjects if _asset_kind(_subject_code(s), _lookup_asset_entry(asset_map, s)[1]) == "character"]
+
+    def _subject_suffix(subj: Dict[str, Any]) -> str:
+        con = constraints_by_slot.get(str(subj.get("slot"))) or {}
+        cues = _subject_lock_cues(con) if con else ""
+        return "（%s）" % cues if cues else ""
+
     if len(char_subjects) >= 2:
         name_1 = char_subjects[0].get("name", "")
         name_2 = char_subjects[1].get("name", "")
-        L.append(f"空间锚点：{name_1}居画面左侧，{name_2}居画面右侧，相距两步相对而立")
+        L.append(f"空间锚点：{name_1}{_subject_suffix(char_subjects[0])}居画面左侧，"
+                 f"{name_2}{_subject_suffix(char_subjects[1])}居画面右侧，相距两步相对而立")
     elif len(char_subjects) == 1:
         name_1 = char_subjects[0].get("name", "")
-        L.append(f"空间锚点：{name_1}居画面中心，主体轮廓清晰")
+        L.append(f"空间锚点：{name_1}{_subject_suffix(char_subjects[0])}居画面中心，主体轮廓清晰")
 
     summary = sanitize_style_collision(
         sanitize_moderation_text((seg.get("summary_cn") or "").strip(), issues, seg_id, project_dir=project_dir),
@@ -1949,6 +2326,7 @@ def compile_dreamina_segment(
 
     # 3. 动作链与分镜描述
     L.append("【分镜动作流】")
+    kinematics_budget = {"chars": 140}
     for i, sh in enumerate(seg.get("shots", [])):
         dur = float(sh.get("dur_sec") or 3.0)
         size = sh.get("size", "中景")
@@ -1957,6 +2335,9 @@ def compile_dreamina_segment(
             sanitize_moderation_text((sh.get("action_cn") or "").strip(), issues, seg_id, project_dir=project_dir),
             project_dir=project_dir, issues=issues, seg_id=seg_id,
         )
+        # 人物持久体征动作镜触发补强（与 Seedance 同口径）
+        action = _inject_cn_kinematics(
+            action, subjects, constraints_by_slot, str(size or ""), budget=kinematics_budget)
         L.append(f"【{dur:g}秒】【{size}，{move}】：{action}；环境反馈：地面微裂碎石向后飞散；无任何文字。")
 
     # 口型字数与时长安全检测
@@ -2358,7 +2739,9 @@ def compile_chapter_text(data: Dict[str, Any], project_dir: str) -> Tuple[str, L
     issues: List[str] = []
     out: List[str] = [f"第 {data.get('chapter', 1)} 章 · H3 镜头提示词（Studio 中文分镜卡编译产物）", ""]
     for seg in data.get("segments", []):
-        body, seg_issues = compile_h3_segment(seg, anchors, style, asset_map, project_dir=project_dir)
+        body, seg_issues = compile_h3_segment(
+            seg, anchors, style, asset_map, project_dir=project_dir,
+            chapter=int(data.get("chapter") or 1))
         issues.extend(seg_issues)
         if not body:
             continue
@@ -2380,7 +2763,8 @@ def compile_chapter_seedance(data: Dict[str, Any], project_dir: str) -> str:  # 
         out.append(f"## 段 {seg.get('segment_id')} · {int(seg.get('duration_sec') or 0)}s")
         out.append("")
         out.append(compile_seedance_segment(
-            seg, asset_map, project_dir, style_zh=style_zh, fmt=fmt)[0])
+            seg, asset_map, project_dir, style_zh=style_zh, fmt=fmt,
+            chapter=int(data.get("chapter") or 1))[0])
         out.append("")
         out.append("---")
         out.append("")
@@ -2394,7 +2778,8 @@ def compile_chapter_dreamina(data: Dict[str, Any], project_dir: str) -> str:
     for seg in data.get("segments", []):
         out.append(f"## 段 {seg.get('segment_id')} · {int(seg.get('duration_sec') or 0)}s")
         out.append("")
-        out.append(compile_dreamina_segment(seg, asset_map, project_dir)[0])
+        out.append(compile_dreamina_segment(
+            seg, asset_map, project_dir, chapter=int(data.get("chapter") or 1))[0])
         out.append("")
         out.append("---")
         out.append("")
@@ -2412,9 +2797,12 @@ def compile_segment_text(data: Dict[str, Any], seg_id: int, project_dir: str) ->
     style = resolve_style_sentence(data, project_dir)
     style_zh = resolve_video_style_zh(project_dir) or _SEEDANCE_STYLE_FALLBACK
     fmt = resolve_project_format(project_dir)
-    h3_body, issues = compile_h3_segment(seg, anchors, style, asset_map, project_dir=project_dir)
+    h3_body, issues = compile_h3_segment(
+        seg, anchors, style, asset_map, project_dir=project_dir,
+        chapter=int(data.get("chapter") or 1))
     seed_body, seed_issues = compile_seedance_segment(
-        seg, asset_map, project_dir, style_zh=style_zh, fmt=fmt)
+        seg, asset_map, project_dir, style_zh=style_zh, fmt=fmt,
+        chapter=int(data.get("chapter") or 1))
     return h3_body, seed_body, issues + seed_issues
 
 
@@ -2610,6 +2998,7 @@ def chapter_card_sys_prompt(project_dir: Optional[str] = None) -> str:
         "5. 画风中枢统领与防打架铁律：画面描述中严禁大模型擅自添加 UE5、3D模型、8K、光追、宣纸留白、赛璐璐等全局画风介质词，画风完全由系统画风中枢通过 [EN] style 接管，分镜只专注物理动作与空间调度。\n"
         "6. 奇观调度（异象/强者首次出场/法相神兽/巨物同框/双角色特效对撞时启用）：①天地异象只选「背景/环境/身体/规则」一等为主，并给一个可见证据与一次人物-环境物理交互，禁「天地变色」类抽象词；②强者首次登场走三拍——环境先反应、局部先到、全貌+权力几何（众人退/让/跪/抬头），必须给独立建立镜；③巨物与人同框锁人物占画幅比例并给前景参照物，禁同一角色无原因忽大忽小；④双角色特效按「本体主色/武器色/特效色/残影色/冲击帧色/爆裂粒子色」六维同源派生，对立色相、全片不互换；⑤一段一主构图（三分/中心对称/对角线/框架/引导线/三角形/低角度巨物），构图与运镜配对，段内不换主构图。细则见 references/spectacle-direction.md，数值真源仍回各机检脚本。\n"
         "7. 字段卫生铁律：CHR-001/SCN-001/PRP-001 等内部编号只能出现在【主体】与台词说话人映射，画面和 [EN] 正文严禁出现；英文槽位必须写完整英文，禁止中文回退、空值、TODO、[EN]/[Shot N] 等控制标记；没有环境声或配乐时显式写 N/A。\n"
+        "8. 人物持久体征与动作继承铁律：只要【主体/资产信息】中的人物带有持久特征（如瘸腿、拄拐、轮椅、独臂、失明、失语、左撇子、伤痕）或音色限制，无论对应剧本片段是否重复写出，只要该镜涉及对应动作/状态，中文 `画面：` 与英文 `[EN] shot k:` 必须写出具体可见的身体力学细节（如左腿发力滞后拖拽、重心压在木拐上、侧耳倾听不直视对方），严禁退化成普通的「大步走来/直视对方/开口回答」。\n"
     )
 
 
@@ -2641,6 +3030,7 @@ def segment_card_sys_prompt(seg_id: int, project_dir: Optional[str] = None) -> s
         "③天地异象只选背景/环境/身体/规则一等为主并给可见证据；强者首次登场给独立建立镜+环境反应+众人反应。\n"
         "④巨物与人同框锁人物占画幅比例并给前景参照物；双角色特效按本体/武器/特效/残影/冲击帧/粒子六维同源、全片不互换；一段一主构图并与运镜配对。\n"
         "⑤内部资产编号（look_id，如 CHR-001、CHR-001-O1）只能出现在【主体】，画面和 [EN] 正文只写名称或 <Subject N>；英文槽位不得为空、不得中文回退、不得含 TODO 或控制标记，无内容写 N/A。\n"
+        "⑥人物持久体征与动作继承铁律：只要【主体/资产信息】中的人物带有持久特征（如瘸腿、拄拐、轮椅、独臂、失明、失语、左撇子、伤痕）或音色限制，只要该镜涉及对应动作/状态，中文 `画面：` 与英文 `[EN] shot k:` 必须写出具体可见的身体力学细节，严禁退化成普通的「大步走来/直视对方/开口回答」。\n"
     )
 
 

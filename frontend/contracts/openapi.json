@@ -319,6 +319,30 @@
         "title": "AddNameOp",
         "type": "object"
       },
+      "AddTraitOp": {
+        "additionalProperties": false,
+        "properties": {
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "op": {
+            "const": "add_trait",
+            "title": "Op",
+            "type": "string"
+          },
+          "trait": {
+            "$ref": "#/components/schemas/CharacterTrait"
+          }
+        },
+        "required": [
+          "op",
+          "entity_id",
+          "trait"
+        ],
+        "title": "AddTraitOp",
+        "type": "object"
+      },
       "AssetBatchMutationRequest": {
         "additionalProperties": false,
         "properties": {
@@ -335,15 +359,19 @@
                   "add_look": "#/components/schemas/AddLookOp",
                   "add_mark": "#/components/schemas/AddMarkOp",
                   "add_name": "#/components/schemas/AddNameOp",
+                  "add_trait": "#/components/schemas/AddTraitOp",
                   "clear_mark": "#/components/schemas/ClearMarkOp",
+                  "clear_trait": "#/components/schemas/ClearTraitOp",
                   "confirm_name": "#/components/schemas/ConfirmNameOp",
                   "merge_identity": "#/components/schemas/MergeIdentityOp",
                   "rekey_look": "#/components/schemas/RekeyLookOp",
+                  "remove_trait": "#/components/schemas/RemoveTraitOp",
                   "retire_look": "#/components/schemas/RetireLookOp",
                   "set_proposal": "#/components/schemas/SetProposalOp",
                   "split_identity": "#/components/schemas/SplitIdentityOp",
                   "update_identity": "#/components/schemas/UpdateIdentityOp",
-                  "update_look": "#/components/schemas/UpdateLookOp"
+                  "update_look": "#/components/schemas/UpdateLookOp",
+                  "update_trait": "#/components/schemas/UpdateTraitOp"
                 },
                 "propertyName": "op"
               },
@@ -377,6 +405,18 @@
                 },
                 {
                   "$ref": "#/components/schemas/ClearMarkOp"
+                },
+                {
+                  "$ref": "#/components/schemas/AddTraitOp"
+                },
+                {
+                  "$ref": "#/components/schemas/UpdateTraitOp"
+                },
+                {
+                  "$ref": "#/components/schemas/ClearTraitOp"
+                },
+                {
+                  "$ref": "#/components/schemas/RemoveTraitOp"
                 },
                 {
                   "$ref": "#/components/schemas/MergeIdentityOp"
@@ -561,6 +601,11 @@
             "title": "Aspect Ratio",
             "type": "string"
           },
+          "created_at": {
+            "default": "",
+            "title": "Created At",
+            "type": "string"
+          },
           "file": {
             "title": "File",
             "type": "string"
@@ -607,6 +652,17 @@
             ],
             "title": "Provider Policy",
             "type": "string"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
           },
           "role": {
             "enum": [
@@ -1198,6 +1254,101 @@
         "title": "ChapterMatrixItem",
         "type": "object"
       },
+      "CharacterTrait": {
+        "additionalProperties": false,
+        "description": "跨章持久物理/行为/感官/语言特征（运动学锁），与一次性 `Mark` 相区分。",
+        "properties": {
+          "category": {
+            "enum": [
+              "gait_disability",
+              "posture_body",
+              "micro_habit",
+              "vocal_speech",
+              "prop_dependency",
+              "sensory_limit"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "clear": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarkPoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence": {
+            "default": "",
+            "title": "Evidence",
+            "type": "string"
+          },
+          "fact_status": {
+            "default": "script",
+            "enum": [
+              "script",
+              "proposal",
+              "confirmed"
+            ],
+            "title": "Fact Status",
+            "type": "string"
+          },
+          "kinematic_en": {
+            "default": "",
+            "title": "Kinematic En",
+            "type": "string"
+          },
+          "label_cn": {
+            "minLength": 1,
+            "title": "Label Cn",
+            "type": "string"
+          },
+          "requires_full_body": {
+            "default": false,
+            "title": "Requires Full Body",
+            "type": "boolean"
+          },
+          "since": {
+            "$ref": "#/components/schemas/FromPoint"
+          },
+          "trait_id": {
+            "pattern": "^T-\\d{2,}$",
+            "title": "Trait Id",
+            "type": "string"
+          },
+          "triggers": {
+            "items": {
+              "enum": [
+                "locomotion",
+                "standing",
+                "hand_action",
+                "speaking",
+                "listening",
+                "closeup_face",
+                "always"
+              ],
+              "type": "string"
+            },
+            "title": "Triggers",
+            "type": "array"
+          },
+          "visual_cue_cn": {
+            "default": "",
+            "title": "Visual Cue Cn",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trait_id",
+          "category",
+          "label_cn",
+          "since"
+        ],
+        "title": "CharacterTrait",
+        "type": "object"
+      },
       "ClearMarkOp": {
         "additionalProperties": false,
         "properties": {
@@ -1225,6 +1376,35 @@
           "clear"
         ],
         "title": "ClearMarkOp",
+        "type": "object"
+      },
+      "ClearTraitOp": {
+        "additionalProperties": false,
+        "properties": {
+          "clear": {
+            "$ref": "#/components/schemas/MarkPoint"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "op": {
+            "const": "clear_trait",
+            "title": "Op",
+            "type": "string"
+          },
+          "trait_id": {
+            "title": "Trait Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "entity_id",
+          "trait_id",
+          "clear"
+        ],
+        "title": "ClearTraitOp",
         "type": "object"
       },
       "ComfyTestRequest": {
@@ -2421,6 +2601,13 @@
             "title": "Worker Count",
             "type": "integer"
           },
+          "worker_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Worker Ids",
+            "type": "array"
+          },
           "worker_online": {
             "default": false,
             "title": "Worker Online",
@@ -2661,6 +2848,24 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "traits": {
+            "items": {
+              "$ref": "#/components/schemas/CharacterTrait"
+            },
+            "title": "Traits",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
           }
         },
         "required": [
@@ -3403,6 +3608,11 @@
             "title": "Marks Added",
             "type": "array"
           },
+          "master_prompt": {
+            "default": "",
+            "title": "Master Prompt",
+            "type": "string"
+          },
           "parent_uid": {
             "anyOf": [
               {
@@ -3438,6 +3648,17 @@
           "uid": {
             "title": "Uid",
             "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
           },
           "variant_type": {
             "enum": [
@@ -4048,6 +4269,16 @@
       "PromptLocks": {
         "additionalProperties": false,
         "properties": {
+          "behavior_cn": {
+            "default": "",
+            "title": "Behavior Cn",
+            "type": "string"
+          },
+          "behavior_en": {
+            "default": "",
+            "title": "Behavior En",
+            "type": "string"
+          },
           "body": {
             "default": "",
             "title": "Body",
@@ -4068,9 +4299,19 @@
             "title": "Fact Status",
             "type": "string"
           },
+          "four_panel_prompt": {
+            "default": "",
+            "title": "Four Panel Prompt",
+            "type": "string"
+          },
           "hair": {
             "default": "",
             "title": "Hair",
+            "type": "string"
+          },
+          "master_prompt": {
+            "default": "",
+            "title": "Master Prompt",
             "type": "string"
           },
           "outfit_detail": {
@@ -4098,6 +4339,11 @@
               }
             ],
             "title": "Source Lock Hash"
+          },
+          "updated_at": {
+            "default": "",
+            "title": "Updated At",
+            "type": "string"
           },
           "voice": {
             "default": "",
@@ -4318,6 +4564,31 @@
           "new_look_id"
         ],
         "title": "RekeyLookOp",
+        "type": "object"
+      },
+      "RemoveTraitOp": {
+        "additionalProperties": false,
+        "properties": {
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "op": {
+            "const": "remove_trait",
+            "title": "Op",
+            "type": "string"
+          },
+          "trait_id": {
+            "title": "Trait Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "entity_id",
+          "trait_id"
+        ],
+        "title": "RemoveTraitOp",
         "type": "object"
       },
       "RepeatCheckRequest": {
@@ -6756,6 +7027,169 @@
         "title": "UpdateSegmentPromptRequest",
         "type": "object"
       },
+      "UpdateTraitOp": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "gait_disability",
+                  "posture_body",
+                  "micro_habit",
+                  "vocal_speech",
+                  "prop_dependency",
+                  "sensory_limit"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "clear": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarkPoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "clear_end": {
+            "default": false,
+            "title": "Clear End",
+            "type": "boolean"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          },
+          "fact_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "script",
+                  "proposal",
+                  "confirmed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fact Status"
+          },
+          "kinematic_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kinematic En"
+          },
+          "label_cn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Cn"
+          },
+          "op": {
+            "const": "update_trait",
+            "title": "Op",
+            "type": "string"
+          },
+          "requires_full_body": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requires Full Body"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FromPoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trait_id": {
+            "title": "Trait Id",
+            "type": "string"
+          },
+          "triggers": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "locomotion",
+                    "standing",
+                    "hand_action",
+                    "speaking",
+                    "listening",
+                    "closeup_face",
+                    "always"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Triggers"
+          },
+          "visual_cue_cn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visual Cue Cn"
+          }
+        },
+        "required": [
+          "op",
+          "entity_id",
+          "trait_id"
+        ],
+        "title": "UpdateTraitOp",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -6830,6 +7264,35 @@
           "video_model"
         ],
         "title": "VideoModelRequest",
+        "type": "object"
+      },
+      "WorkerRestartResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "restarting": {
+            "title": "Restarting",
+            "type": "boolean"
+          },
+          "worker_count": {
+            "title": "Worker Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "restarting",
+          "worker_count",
+          "message"
+        ],
+        "title": "WorkerRestartResponse",
         "type": "object"
       }
     }
@@ -12571,6 +13034,28 @@
           }
         },
         "summary": "Restart System",
+        "tags": [
+          "System"
+        ]
+      }
+    },
+    "/api/system/restart-worker": {
+      "post": {
+        "description": "仅在台账为空时重启 Worker；新提交在切换窗口内熔断，防止重复付费。",
+        "operationId": "restart_worker_api_system_restart_worker_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerRestartResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Restart Worker",
         "tags": [
           "System"
         ]

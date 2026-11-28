@@ -209,14 +209,119 @@ def record_chapter(project_dir: str, chapter: int, plan_item: Dict[str, Any],
     batches.sort(key=lambda row: int(row.get("chapter") or 0))
     continuity["batches"] = batches
     continuity["schema_version"] = LEDGER_SCHEMA_VERSION
+    # 人物持久状态投影（NstAgent State Sheet）：把 Registry v2 的 traits/marks
+    # 快照进台账，下一章写剧本提示词直接读到
+    try:
+        continuity["characters"] = project_character_states(project_dir, chapter)
+    except Exception:
+        continuity.setdefault("characters", {})
     ledgers["continuity"] = continuity
     save(project_dir, ledgers)
     return ledgers
 
 
+def project_character_states(project_dir: str, chapter: int) -> Dict[str, Dict[str, Any]]:
+    """Registry v2 → 角色跨章状态投影（NstAgent State Sheet 模式，纯只读）。
+
+    筛出在 `<= chapter` 已登场（look.from.chapter 或任一 trait/mark 的
+    since.chapter 不晚于本章）且 `status == "active"` 的人物，逐人给出当前
+    look、活跃 traits、活跃 marks、别名与音色。`.asset_list.json` 缺失或
+    损坏时安全返回 `{}`（旧项目零依赖可用）。
+    """
+    from studio_core import asset_store, asset_timeline
+
+    try:
+        reg = asset_store.load_registry(project_dir, strict=False)
+    except Exception:
+        return {}
+    if not reg.identities:
+        return {}
+    chapter_no = max(1, int(chapter or 1))
+    out: Dict[str, Dict[str, Any]] = {}
+    for ident in sorted(reg.identities.values(), key=lambda x: x.base_code):
+        if ident.kind != "character" or ident.status != "active" or ident.merged_into:
+            continue
+        ent_looks = [lk for lk in reg.looks.values() if lk.entity_id == ident.entity_id]
+        candidates = [
+            min((int(lk.from_point.chapter) for lk in ent_looks), default=None),
+            min((int(t.since.chapter) for t in ident.traits), default=None),
+            min((int(m.since.chapter) for m in ident.marks), default=None),
+        ]
+        if not any(c is not None and c <= chapter_no for c in candidates):
+            continue
+        try:
+            res = asset_timeline.resolve_look(reg, ident.entity_id, chapter_no, 1)
+        except Exception:
+            res = None
+        look = res.look if res is not None else None
+        traits = asset_timeline.active_traits(reg, ident.entity_id, chapter_no)
+        marks = asset_timeline.active_marks(reg, ident.entity_id, look, chapter_no)
+        aliases = [
+            n.text for n in ident.names
+            if n.kind != "canonical" and n.text != ident.canonical_name
+        ]
+        out[ident.entity_id] = {
+            "code": ident.base_code,
+            "name": ident.canonical_name,
+            "aliases": aliases[:6],
+            "look_label": str(look.label or "") if look is not None else "",
+            "look_variation": str(look.variation_text or "") if look is not None else "",
+            "traits": [
+                {
+                    "trait_id": t.trait_id,
+                    "category": t.category,
+                    "label_cn": t.label_cn,
+                    "visual_cue_cn": t.visual_cue_cn,
+                    "triggers": list(t.triggers),
+                    "requires_full_body": bool(t.requires_full_body),
+                }
+                for t in traits
+            ],
+            "marks": [
+                {"zone": m.zone, "kind": m.kind, "label": m.label, "severity": m.severity}
+                for m in marks
+            ],
+            "voice": str(ident.prompt_locks.voice or "") if ident.prompt_locks else "",
+        }
+    return out
+
+
+def _character_state_lines(characters: Any) -> List[str]:
+    """人物持久特征台账行（固定格式，写剧本 LLM 据此忠实延续体征）。"""
+    rows = {k: v for k, v in (characters or {}).items() if isinstance(v, dict)}
+    if not rows:
+        return []
+    lines = ["【人物持久特征与当前状态台账（至本集仍然生效）】"]
+    for row in list(rows.values())[:12]:
+        aliases = "、".join(str(a) for a in (row.get("aliases") or []) if str(a).strip())
+        alias_part = ("别名：%s｜" % aliases) if aliases else ""
+        constraints = [
+            "%s(%s): %s" % (
+                str(t.get("label_cn") or "")[:40],
+                "+".join(str(x) for x in (t.get("triggers") or ["always"])),
+                str(t.get("visual_cue_cn") or t.get("label_cn") or "")[:80],
+            )
+            for t in (row.get("traits") or []) if isinstance(t, dict)
+        ]
+        marks = [
+            "%s·%s" % (str(m.get("zone") or ""), str(m.get("label") or ""))
+            for m in (row.get("marks") or []) if isinstance(m, dict)
+        ]
+        parts = [
+            "当前造型=%s" % (str(row.get("look_label") or "") or "未定妆"),
+            "持久物理/行为约束=[%s]" % ("；".join(constraints) if constraints else "无"),
+            "当前伤痕/标记=[%s]" % ("；".join(marks) if marks else "无"),
+            "音色=%s" % (str(row.get("voice") or "") or "未定"),
+        ]
+        lines.append("- %s（%s编码：%s）：%s" % (
+            str(row.get("name") or "")[:40], alias_part,
+            str(row.get("code") or "")[:20], "；".join(parts)))
+    return lines
+
+
 def context_lines(project_dir: str, chapter: int,
                   plan: Optional[Dict[str, Any]] = None) -> List[str]:
-    """本章入口上下文（纯只读）：上章契约 + 上章正文末段 + 未兑现钩子 + 人物状态。
+    """本章入口上下文（纯只读）：上章契约 + 上章正文末段 + 未兑现钩子 + 人物持久特征台账。
 
     与章节计划的分工：章节计划讲「全剧怎么排」，这里讲「上一章刚发生了什么」。
     返回的是逐行文本，由 ``server.script_project_context`` 拼进
@@ -265,12 +370,16 @@ def context_lines(project_dir: str, chapter: int,
         for row in open_hooks[:6]:
             lines.append("  · %s：%s" % (str(row.get("id") or "")[:40],
                                         str(row.get("question") or "")[:140]))
-    if isinstance(continuity, dict):
-        characters = continuity.get("characters")
-        if isinstance(characters, dict) and characters:
-            lines.append("- 人物状态台账：")
-            for key, value in list(characters.items())[:8]:
-                lines.append("  · %s：%s" % (str(key)[:40], str(value)[:120]))
+    # 人物持久特征台账：优先台账快照，缺省时兜底实时投影（旧项目从未重跑
+    # record_chapter 也能立即可用）；台账里存的是旧版字符串行时同样兜底
+    characters = continuity.get("characters") if isinstance(continuity, dict) else None
+    if isinstance(characters, dict) and any(isinstance(v, dict) for v in characters.values()):
+        lines.extend(_character_state_lines(characters))
+    else:
+        try:
+            lines.extend(_character_state_lines(project_character_states(project_dir, chapter)))
+        except Exception:
+            pass
     return lines
 
 

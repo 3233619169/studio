@@ -280,12 +280,35 @@ function pickMediaEntry(
   )
 }
 
+function plainPromptText(value: unknown): string {
+  return String(value ?? '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/^\s*```[^\n]*\n?/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+function latestIso(...values: Array<string | null | undefined>): string {
+  let latest = ''
+  let latestTime = Number.NEGATIVE_INFINITY
+  for (const value of values) {
+    if (!value) continue
+    const parsed = Date.parse(value)
+    if (!Number.isFinite(parsed)) continue
+    if (parsed > latestTime) {
+      latest = value
+      latestTime = parsed
+    }
+  }
+  return latest
+}
+
 /**
  * `/api/assets/list` 只返回 registry/media 真源。旧图库组件仍按 `AssetListItem`
  * 渲染，这里从 identities/looks/media_index 确定性派生兼容视图；
  * 媒体 URL 一律走 `mediaObjectUrl`，不拼 `/assets/ref/`。
  */
-function deriveAssetItems(resp: AssetListV2Response): AssetListItem[] {
+export function deriveAssetItems(resp: AssetListV2Response): AssetListItem[] {
   const identities = resp.identities ?? []
   const looks = resp.looks ?? []
   const mediaIndex = resp.media_index ?? {}
@@ -324,7 +347,25 @@ function deriveAssetItems(resp: AssetListV2Response): AssetListItem[] {
     const firstChapter = chapterList[0]
     // registry 的 prompt_locks 才是母图提示词真源；旧投影只带 description，
     // 会让「档案」永远显示“未生成独立母图提示词”。
-    const masterPrompt = String(ident.prompt_locks?.outfit_form ?? '').trim()
+    const rawMasterPrompt = plainPromptText(ident.prompt_locks?.master_prompt ?? '')
+    const fallbackForm = plainPromptText(ident.prompt_locks?.outfit_form ?? '')
+    const masterPrompt = rawMasterPrompt || fallbackForm
+    const fourPanelPrompt = plainPromptText(ident.prompt_locks?.four_panel_prompt ?? '')
+    const costumeText = ident.kind === 'character' ? plainPromptText(ident.prompt_locks?.outfit_form ?? '') : ''
+    const appearanceText = String(ident.prompt_locks?.face ?? '').trim()
+    const appearanceLock = String(ident.prompt_locks?.outfit_detail ?? '').trim()
+    const shortLock = String(ident.prompt_locks?.silhouette ?? '').trim()
+    const voice = String(ident.prompt_locks?.voice ?? '').trim()
+    const behaviorCn = String(ident.prompt_locks?.behavior_cn ?? '').trim()
+    const behaviorEn = String(ident.prompt_locks?.behavior_en ?? '').trim()
+    const promptUpdatedAt = String(ident.prompt_locks?.updated_at ?? '').trim()
+    const validMediaTimes = entLooks.flatMap((look) =>
+      Object.values(mediaIndex[look.uid] ?? {}).flat()
+        .filter((entry) => entry.status !== 'rejected' && entry.integrity !== 'missing')
+        .map((entry) => entry.created_at),
+    )
+    const mediaUpdatedAt = latestIso(baseEntry?.created_at, ...validMediaTimes)
+    const updatedAt = latestIso(mediaUpdatedAt, promptUpdatedAt, base?.updated_at, ident.updated_at)
     const hasPrompt = Boolean(masterPrompt)
     items.push({
       code: ident.base_code,
@@ -343,6 +384,19 @@ function deriveAssetItems(resp: AssetListV2Response): AssetListItem[] {
       video_ready: Boolean(baseEntry?.video_ready),
       has_video_ready: Boolean(baseEntry?.video_ready),
       master_prompt: masterPrompt,
+      four_panel_prompt: fourPanelPrompt,
+      costume_text: costumeText,
+      appearance_text: appearanceText,
+      appearance_lock: appearanceLock,
+      short_lock: shortLock,
+      voice,
+      behavior_cn: behaviorCn,
+      behavior_en: behaviorEn,
+      traits: ident.traits ?? [],
+      marks: ident.marks ?? [],
+      prompt_updated_at: promptUpdatedAt,
+      media_updated_at: mediaUpdatedAt,
+      updated_at: updatedAt,
       has_prompt: hasPrompt,
       prompt_status: hasPrompt ? 'ready' : 'pending',
       prompt_baseline: false,
@@ -353,6 +407,24 @@ function deriveAssetItems(resp: AssetListV2Response): AssetListItem[] {
       const lookChapter = Math.max(1, Number(lk.from?.chapter ?? 1))
       const lookKind = ident.kind as AssetListItemKind
       const lookEntry = pickMediaEntry(mediaIndex, lk.uid, 'appearance')
+      const explicitLookPrompt = plainPromptText(lk.master_prompt ?? '')
+      const lookDetail = (lk.variation_text || lk.design_text || '').trim()
+      const lookLabel = (lk.label || lk.look_id || '').trim()
+      const lookClause =
+        lookLabel || lookDetail
+          ? lookDetail && lookLabel && lookDetail !== lookLabel
+            ? `子造型/子空间限定：${lookLabel}，${lookDetail}`
+            : `子造型/子空间限定：${lookLabel || lookDetail}`
+          : ''
+      const derivedLookPrompt =
+        explicitLookPrompt ||
+        (masterPrompt
+          ? lookClause
+            ? `${masterPrompt.replace(/[；;。.]+$/, '')}；${lookClause}。`
+            : masterPrompt
+          : '')
+      const lookHasPrompt = Boolean(derivedLookPrompt)
+      const lookPromptUpdatedAt = lk.master_prompt ? String(lk.updated_at ?? '').trim() : promptUpdatedAt
       items.push({
         code: lk.look_id,
         kind: lookKind,
@@ -369,10 +441,22 @@ function deriveAssetItems(resp: AssetListV2Response): AssetListItem[] {
         image_url: lookEntry ? mediaObjectUrl(lookEntry.file) : '',
         video_ready: Boolean(lookEntry?.video_ready),
         has_video_ready: Boolean(lookEntry?.video_ready),
-        // 变体/子空间需要自己的母图提示词，不能借用父身份的 prompt_locks。
-        master_prompt: '',
-        has_prompt: false,
-        prompt_status: 'pending',
+        master_prompt: derivedLookPrompt,
+        four_panel_prompt: fourPanelPrompt,
+        costume_text: costumeText,
+        appearance_text: appearanceText,
+        appearance_lock: appearanceLock,
+        short_lock: shortLock,
+        voice,
+        behavior_cn: behaviorCn,
+        behavior_en: behaviorEn,
+        traits: ident.traits ?? [],
+        marks: ident.marks ?? [],
+        prompt_updated_at: lookPromptUpdatedAt,
+        media_updated_at: latestIso(lookEntry?.created_at),
+        updated_at: latestIso(lookEntry?.created_at, lk.updated_at, ident.updated_at, lookPromptUpdatedAt),
+        has_prompt: lookHasPrompt,
+        prompt_status: lookHasPrompt ? 'ready' : 'pending',
         prompt_baseline: false,
       })
     }
@@ -1012,13 +1096,26 @@ export const api = {
     )
   },
   getSystemHealth() {
-    return get<{ ok: boolean; auth_enabled?: boolean; instance_id?: string; restarting?: boolean }>(
+    return get<{
+      ok: boolean
+      auth_enabled?: boolean
+      instance_id?: string
+      restarting?: boolean
+      worker_online?: boolean
+      worker_count?: number
+      worker_ids?: string[]
+    }>(
       '/api/system/health',
     )
   },
   restartService() {
     return post<{ ok: boolean; restarting: boolean; instance_id: string; message?: string }>(
       '/api/system/restart',
+    )
+  },
+  restartWorker() {
+    return post<{ ok: boolean; restarting: boolean; worker_count: number; message?: string }>(
+      '/api/system/restart-worker',
     )
   },
   cancelLLMRequest(requestId: string, project: string) {

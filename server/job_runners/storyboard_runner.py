@@ -28,7 +28,7 @@ async def run_storyboard_stream(ctx: JobContext) -> Dict[str, Any]:
     from server.core.script_state import require_ready
     from server.core.structured_llm import run_storyboard_batches
     from server.state import get_active_project_dir
-    from studio_core import llm_trace, video_model
+    from studio_core import asset_timeline, llm_trace, video_model
     from studio_core.asset_manager import list_assets
     from studio_core.compilers import get_h3_segments_response
     from studio_core.storyboard_compiler import (
@@ -72,10 +72,10 @@ async def run_storyboard_stream(ctx: JobContext) -> Dict[str, Any]:
         script_content = f"第 {chapter} 章正文：主角登场，在议事大厅遭遇重大冲突，誓死抗争并力挽狂澜。"
 
     all_assets = list_assets(target_dir)
-    assets_desc = "\n".join(
-        [f"- {a.get('code')}: {a.get('name')} ({a.get('role', '')}, {a.get('kind', '')})"
-         for a in all_assets[:15]]
-    ) or "- CHR-001: 主角 (冷峻坚毅)\n- CHR-002: 配角 (傲慢冷艳)\n- SCN-001: 议事大厅 (室内)"
+    # 全量资产结构化卡片（本章出场优先）：角色带持久 traits/marks/音色，取消 [:15] 强截断
+    assets_desc = asset_timeline.format_storyboard_assets_context(target_dir, chapter)
+    if not assets_desc:
+        assets_desc = "- （暂无已建档资产，按剧本出场人物直接分镜）"
 
     t0 = time.time()
     ctx.emit("request_started", {"status": "started", "request_id": req_id, "chapter": chapter})
@@ -233,6 +233,7 @@ async def run_storyboard_segment(ctx: JobContext) -> Dict[str, Any]:
     from server.core.provider_router import ProviderRouter
     from server.core.structured_llm import LLMValidationError, build_text_agent, run_agent_stream
     from server.state import get_active_project_dir
+    from studio_core import asset_timeline
     from studio_core.asset_manager import list_assets
     from studio_core.compilers import get_h3_segments_response
 
@@ -258,9 +259,8 @@ async def run_storyboard_segment(ctx: JobContext) -> Dict[str, Any]:
 
     all_assets = list_assets(target_dir)
     script_text = find_script_text(target_dir, chapter)
-    assets_hint = "\n".join(
-        [f"- {a['code']}: {a.get('name', '')} ({a.get('role', '')})" for a in all_assets[:12]]
-    )
+    # 本段资产上下文：全量卡片（本章出场优先），取消 [:12] 强截断
+    assets_hint = asset_timeline.format_storyboard_assets_context(target_dir, chapter, seg_id)
 
     sys_p = _segment_card_sys_prompt(seg_id, target_dir=target_dir,
                                      signals=_signals_for(target_dir, chapter))

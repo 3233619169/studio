@@ -524,6 +524,8 @@ export type FlowAction =
    * 生命周期事件（request_started / request_finished）只落请求状态与一句过程提示。
    */
   | { type: "asset_event"; event: string; data: Record<string, unknown> }
+  | { type: "clear_skill_messages"; skillId: FlowSkill["id"]; chapter?: number }
+  | { type: "asset_done"; chapter?: number }
   /* 出分镜：与写剧本同构的每章状态与流式事件；事件随 chapter 带入（一次请求只出一章） */
   | { type: "storyboard_event"; chapter: number; event: string; data: Record<string, unknown> }
   | { type: "storyboard_started"; chapter: number }
@@ -1616,6 +1618,23 @@ function assetDoneDegraded(data: Record<string, unknown>): boolean {
     : false
 }
 
+function isSameAsLastSkillMessage(
+  state: FlowState,
+  skill: FlowSkill,
+  kind: FlowMessage["kind"],
+  text: string,
+  chapter?: number,
+): boolean {
+  const last = state.messages.at(-1)
+  return Boolean(
+    last &&
+      last.skill.id === skill.id &&
+      last.chapter === chapter &&
+      last.kind === kind &&
+      last.text === text,
+  )
+}
+
 function reduceAssetEvent(
   state: FlowState,
   event: string,
@@ -1651,6 +1670,23 @@ function reduceAssetEvent(
       // 只剩状态条收尾：结束说明由页面按结果（成功 / 降级 / 失败 / 停止）给一次，
       // 不再往消息流追加第二条「已返回」，避免同一件事说两遍
       return lifecycle ?? state
+    }
+
+    case "progress": {
+      const text = humanProgress(event, data) || (typeof data.message === "string" ? data.message.trim() : "")
+      if (!text) return state
+      const nextRequest =
+        data.phase === "prompt" || text.includes("思考") || text.includes("生成")
+          ? requestWithModelOutput(state.request)
+          : state.request
+      if (isSameAsLastSkillMessage(state, FLOW_SKILLS.assets, "progress", text, ep)) {
+        return nextRequest === state.request ? state : commit(state, { request: nextRequest })
+      }
+      return appendFrom(
+        state,
+        [{ skill: FLOW_SKILLS.assets, kind: "progress", text, chapter: ep, phase }],
+        { request: nextRequest },
+      )
     }
 
     case "thinking":
@@ -1991,6 +2027,18 @@ export function reduceFlow(state: FlowState, action: FlowAction): FlowState {
     case "asset_event":
       return reduceAssetEvent(state, action.event, action.data)
 
+    case "clear_skill_messages": {
+      const messages = state.messages.filter(
+        (message) =>
+          message.skill.id !== action.skillId ||
+          (action.chapter !== undefined && message.chapter !== action.chapter),
+      )
+      return messages.length === state.messages.length ? state : commit(state, { messages })
+    }
+
+    case "asset_done":
+      return state
+
     case "storyboard_event": {
       const ep = toIntegerPositive(action.chapter)
       if (ep === null) return state
@@ -2310,7 +2358,9 @@ export function attachFrameActions(
     return actions
   }
   if (stage === "assets") {
-    return [{ type: "asset_event", event: name, data }]
+    const actions: FlowAction[] = [{ type: "asset_event", event: name, data }]
+    if (name === "done") actions.push({ type: "asset_done", chapter: ep })
+    return actions
   }
   return []
 }

@@ -85,6 +85,38 @@ def _empty_ref_plan(
     return plan.model_dump(by_alias=True, mode="json")
 
 
+def _segment_force_full_body(
+    reg: Any,
+    chapter: int,
+    seg: Dict[str, Any],
+) -> bool:
+    """本段主体是否携带 `requires_full_body=True` 的活跃 trait。
+
+    涉下半身残障/步态/拐杖/轮椅/义肢的主体，移动/站立镜必须索取
+    `full_body_proportion`（R2 全身参考），R1 半身图会默认补全健康双腿。
+    """
+    if reg is None or not getattr(reg, "identities", None):
+        return False
+    chapter_no = max(1, int(chapter or 1))
+    try:
+        seg_id = int(seg.get("segment_id") or 1)
+    except (TypeError, ValueError):
+        seg_id = 1
+    for subj in seg.get("subjects") or []:
+        if not isinstance(subj, dict) or subj.get("text_only"):
+            continue
+        eid = asset_timeline._resolve_subject_entity_id(reg, subj)
+        if not eid:
+            continue
+        ident = reg.identities.get(eid)
+        if ident is None:
+            continue
+        for t in asset_timeline.resolve_active_traits_for_entity(ident, chapter_no, seg_id):
+            if t.requires_full_body:
+                return True
+    return False
+
+
 def ensure_chapter_ref_plans(
     project_dir: str,
     data: Dict[str, Any],
@@ -109,7 +141,8 @@ def ensure_chapter_ref_plans(
         if seg_id < 1:
             continue
         needs = asset_timeline.derive_ref_needs(
-            project_dir, chapter, seg_id, storyboard=data, registry=reg, media_index=media_idx
+            project_dir, chapter, seg_id, storyboard=data, registry=reg, media_index=media_idx,
+            force_full_body_for_motion=_segment_force_full_body(reg, chapter, seg),
         )
         for feed_model in asset_media.MODELS:
             if not reg.looks:
@@ -167,7 +200,8 @@ def resolve_segment_ref_plan(
         )
         if target_seg is not None and reg.looks:
             needs = asset_timeline.derive_ref_needs(
-                project_dir, chapter, segment_id, storyboard=sb_data, registry=reg, media_index=media_idx
+                project_dir, chapter, segment_id, storyboard=sb_data, registry=reg, media_index=media_idx,
+                force_full_body_for_motion=_segment_force_full_body(reg, chapter, target_seg),
             )
             plan_obj = asset_media.build_ref_plan(
                 project_dir,
@@ -511,11 +545,13 @@ def segments_from_storyboard_json(project_dir: str, chapter: int) -> List[Dict[s
             seg_id = seg.get("segment_id", 0)
             try:
                 h3_body, _h3_issues = compile_h3_segment(
-                    seg, anchors, style, asset_map, project_dir=project_dir
+                    seg, anchors, style, asset_map, project_dir=project_dir,
+                    chapter=chapter,
                 )
                 sd_body, _sd_issues = compile_seedance_segment(
                     seg, asset_map, project_dir, style_zh=style_zh, fmt=fmt,
                     ref_plan=resolve_segment_ref_plan(project_dir, chapter, int(seg_id or 1), "seedance20", data=data),
+                    chapter=chapter,
                 )
                 if h3_body:
                     compiled_h3[seg_id] = h3_body
@@ -538,7 +574,8 @@ def segments_from_storyboard_json(project_dir: str, chapter: int) -> List[Dict[s
         if reg.looks and seg_id >= 1:
             try:
                 needs = asset_timeline.derive_ref_needs(
-                    project_dir, chapter, int(seg_id), storyboard=data, registry=reg, media_index=media_idx
+                    project_dir, chapter, int(seg_id), storyboard=data, registry=reg, media_index=media_idx,
+                    force_full_body_for_motion=_segment_force_full_body(reg, chapter, seg),
                 )
                 plan_obj = asset_media.build_ref_plan(
                     project_dir,

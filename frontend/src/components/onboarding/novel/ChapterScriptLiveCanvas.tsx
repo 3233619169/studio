@@ -28,6 +28,9 @@ export interface LiveDramaAssetItem {
   four_panel_prompt?: string
   appearance_lock?: string
   has_prompt?: boolean
+  voice?: string
+  traits?: Array<{ label_cn: string; category?: string; requires_full_body?: boolean }>
+  marks?: Array<{ label: string }>
 }
 
 export interface ChapterScriptLiveCanvasProps {
@@ -35,6 +38,7 @@ export interface ChapterScriptLiveCanvasProps {
   streamMessages?: readonly FlowMessage[]
   streamRequest?: FlowRequestState
   streamingActive?: boolean
+  isChapterRunning?: boolean
 
   isAssetExtract?: boolean
   isStoryboard?: boolean
@@ -72,6 +76,9 @@ export interface LiveDramaReasoningState {
     master_prompt?: string
     four_panel_prompt?: string
     appearance_lock?: string
+    voice?: string
+    traits?: Array<{ label_cn: string; category?: string; requires_full_body?: boolean }>
+    marks?: Array<{ label: string }>
   }>
   sceneNames: string[]
   scenePlans: LiveDramaScenePlan[]
@@ -180,29 +187,124 @@ function extractLiveDramaState(
     master_prompt?: string
     four_panel_prompt?: string
     appearance_lock?: string
+    voice?: string
+    traits?: Array<{ label_cn: string; category?: string; requires_full_body?: boolean }>
+    marks?: Array<{ label: string }>
   }> = []
-  const charsMatch = /"characters"\s*:\s*\[([\s\S]*?)(\]|$)/.exec(rawJson)
-  if (charsMatch) {
-    const charRegex = /"name"\s*:\s*"([^"]+)"(?:[\s\S]*?"role"\s*:\s*"([^"]+)")?/g
-    let cm = charRegex.exec(charsMatch[1])
-    while (cm !== null) {
-      const charName = cm[1]
-      const charRole = cm[2] || ""
-      if (charName && !characters.some((c) => c.name === charName)) {
-        characters.push({ name: charName, role: charRole })
-      }
-      cm = charRegex.exec(charsMatch[1])
+  type LiveCharacter = (typeof characters)[number]
+  const asRecord = (value: unknown): Record<string, unknown> | null =>
+    value !== null && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null
+  const textOf = (value: unknown): string => (typeof value === "string" ? value.trim() : "")
+  const characterFromValue = (value: unknown): LiveCharacter | null => {
+    const row = asRecord(value)
+    if (!row) return null
+    const name = textOf(row.name)
+    if (!name) return null
+    const traits = Array.isArray(row.traits)
+      ? row.traits.flatMap((item) => {
+          const trait = asRecord(item)
+          const label = textOf(trait?.label_cn)
+          if (!trait || !label) return []
+          return [{
+            label_cn: label,
+            category: textOf(trait.category),
+            requires_full_body: trait.requires_full_body === true,
+          }]
+        })
+      : []
+    const marks = Array.isArray(row.marks)
+      ? row.marks.flatMap((item) => {
+          const mark = asRecord(item)
+          const label = textOf(mark?.label)
+          return mark && label ? [{ label }] : []
+        })
+      : []
+    return {
+      name,
+      role: textOf(row.role_tag) || textOf(row.role),
+      voice: textOf(row.voice),
+      traits,
+      marks,
+      has_prompt: row.has_prompt === true,
+      master_prompt: textOf(row.master_prompt),
+      four_panel_prompt: textOf(row.four_panel_prompt),
+      appearance_lock: textOf(row.appearance_lock),
     }
-  } else {
-    const charRegex = /"name"\s*:\s*"([^"]+)"\s*,\s*"role"\s*:\s*"([^"]+)"/g
-    let m: RegExpExecArray | null = charRegex.exec(rawJson)
-    while (m !== null) {
-      const charName = m[1]
-      const charRole = m[2]
-      if (charName && !characters.some((c) => c.name === charName)) {
-        characters.push({ name: charName, role: charRole })
+  }
+  const characterFromFragment = (fragment: string): LiveCharacter | null => {
+    const nameMatch = /"name"\s*:\s*"([^"]+)"/.exec(fragment)
+    if (!nameMatch) return null
+    const role = /"(?:role_tag|role)"\s*:\s*"([^"]*)"/.exec(fragment)?.[1] || ""
+    const voice = /"voice"\s*:\s*"([^"]*)"/.exec(fragment)?.[1] || ""
+    const traits: NonNullable<LiveCharacter["traits"]> = []
+    const traitsMatch = /"traits"\s*:\s*\[([\s\S]*?)(?:\]|$)/.exec(fragment)
+    if (traitsMatch) {
+      const traitRegex = /\{[^{}]*\}/g
+      let traitMatch = traitRegex.exec(traitsMatch[1])
+      while (traitMatch !== null) {
+        try {
+          const parsed = characterFromValue({ name: nameMatch[1], traits: [JSON.parse(traitMatch[0])] })
+          if (parsed?.traits?.[0]) traits.push(parsed.traits[0])
+        } catch {
+          const label = /"label_cn"\s*:\s*"([^"]+)"/.exec(traitMatch[0])?.[1]
+          if (label) traits.push({ label_cn: label })
+        }
+        traitMatch = traitRegex.exec(traitsMatch[1])
       }
-      m = charRegex.exec(rawJson)
+    }
+    const marks: NonNullable<LiveCharacter["marks"]> = []
+    const marksMatch = /"marks"\s*:\s*\[([\s\S]*?)(?:\]|$)/.exec(fragment)
+    if (marksMatch) {
+      const markRegex = /\{[^{}]*\}/g
+      let markMatch = markRegex.exec(marksMatch[1])
+      while (markMatch !== null) {
+        try {
+          const parsed = characterFromValue({ name: nameMatch[1], marks: [JSON.parse(markMatch[0])] })
+          if (parsed?.marks?.[0]) marks.push(parsed.marks[0])
+        } catch {
+          const label = /"label"\s*:\s*"([^"]+)"/.exec(markMatch[0])?.[1]
+          if (label) marks.push({ label })
+        }
+        markMatch = markRegex.exec(marksMatch[1])
+      }
+    }
+    return { name: nameMatch[1], role, voice, traits, marks }
+  }
+
+  let parsedRoot: unknown = null
+  try {
+    parsedRoot = JSON.parse(rawJson)
+  } catch {
+    parsedRoot = null
+  }
+  const parsedCharacters = asRecord(parsedRoot)?.characters
+  if (Array.isArray(parsedCharacters)) {
+    for (const value of parsedCharacters) {
+      const character = characterFromValue(value)
+      if (character && !characters.some((item) => item.name === character.name)) characters.push(character)
+    }
+  }
+
+  const charsMatch = /"characters"\s*:\s*\[([\s\S]*?)(\]|$)/.exec(rawJson)
+  if (characters.length === 0 && charsMatch) {
+    const starts = Array.from(charsMatch[1].matchAll(/"name"\s*:\s*"([^"]+)"/g))
+    for (let index = 0; index < starts.length; index += 1) {
+      const start = starts[index].index ?? 0
+      const end = starts[index + 1]?.index ?? charsMatch[1].length
+      const character = characterFromFragment(charsMatch[1].slice(start, end))
+      if (character && !characters.some((item) => item.name === character.name)) characters.push(character)
+    }
+  } else if (characters.length === 0) {
+    const charRegex = /"name"\s*:\s*"([^"]+)"\s*,\s*"(?:role_tag|role)"\s*:\s*"([^"]*)"/g
+    let match: RegExpExecArray | null
+    while ((match = charRegex.exec(rawJson)) !== null) {
+      const name = match[1]
+      const role = match[2]
+      if (name && !characters.some((item) => item.name === name)) {
+        characters.push({ name, role })
+      }
     }
   }
 
@@ -290,11 +392,19 @@ function extractLiveDramaState(
             has_prompt: it.has_prompt ?? Boolean(it.master_prompt),
             master_prompt: it.master_prompt,
             four_panel_prompt: it.four_panel_prompt,
+            appearance_lock: it.appearance_lock,
+            voice: it.voice,
+            traits: it.traits,
+            marks: it.marks,
           })
         } else {
           existing.has_prompt = it.has_prompt ?? Boolean(it.master_prompt)
           existing.master_prompt = it.master_prompt
           existing.four_panel_prompt = it.four_panel_prompt
+          existing.appearance_lock = it.appearance_lock || existing.appearance_lock
+          existing.voice = it.voice || existing.voice
+          existing.traits = it.traits?.length ? it.traits : existing.traits
+          existing.marks = it.marks?.length ? it.marks : existing.marks
         }
       } else if (it.kind === "scene") {
         if (!sceneNames.includes(it.name)) sceneNames.push(it.name)
@@ -312,6 +422,10 @@ function extractLiveDramaState(
         c.has_prompt = match.has_prompt ?? Boolean(match.master_prompt)
         c.master_prompt = match.master_prompt
         c.four_panel_prompt = match.four_panel_prompt
+        c.appearance_lock = match.appearance_lock || c.appearance_lock
+        c.voice = match.voice || c.voice
+        c.traits = match.traits?.length ? match.traits : c.traits
+        c.marks = match.marks?.length ? match.marks : c.marks
       }
     }
   }
@@ -379,9 +493,11 @@ function stepLabelFor(text: string): string {
 function LiveThinkingLog({
   text,
   isStreaming,
+  fallbackText = "模型深度思考推演中…",
 }: {
   text: string
   isStreaming?: boolean
+  fallbackText?: string
 }) {
   const scrollRef = React.useRef<HTMLDivElement>(null)
   const isAutoScrollLockedRef = React.useRef(true)
@@ -421,7 +537,7 @@ function LiveThinkingLog({
         ) : isStreaming ? (
           <div className="flex items-center gap-2 py-1 text-muted-foreground animate-pulse select-none">
             <Sparkles className="size-3.5 text-primary/70 shrink-0" />
-            <span>模型深度思考推演中…</span>
+            <span>{fallbackText}</span>
           </div>
         ) : null}
       </div>
@@ -535,6 +651,7 @@ export function ChapterScriptLiveCanvas({
   streamMessages = [],
   streamRequest,
   streamingActive = false,
+  isChapterRunning = false,
 
   isAssetExtract: propIsAssetExtract,
   isStoryboard: propIsStoryboard,
@@ -595,11 +712,17 @@ export function ChapterScriptLiveCanvas({
   // 过程区是否仍在跑：必须同时满足「有请求在跑」+「全流最后一条消息就是本章本技能」。
   // 否则批量连写时，看第 2 章的画布会被第 5 章的流点亮，显示成「正在思考」。
   const lastStreamMessage = streamMessages.at(-1)
+  const lastScopedMessage = scopedMessages.at(-1)
   const traceRunning = Boolean(
     streamingActive &&
-      lastStreamMessage &&
-      lastStreamMessage.skill.id === scopeSkillId &&
-      (lastStreamMessage.chapter ?? num) === num,
+      (isChapterRunning === true ||
+        (lastStreamMessage &&
+          lastStreamMessage.skill.id === scopeSkillId &&
+          (lastStreamMessage.chapter ?? num) === num) ||
+        (modeIsAssetExtract &&
+          lastScopedMessage &&
+          lastScopedMessage.kind === "progress" &&
+          !lastScopedMessage.text.includes("完成"))),
   )
 
   // C-STREAM@1：tool 模式下后端不把模型 JSON 参数增量转发为 text 事件，正文没有逐字流。
@@ -772,7 +895,15 @@ export function ChapterScriptLiveCanvas({
                       ))
                     : null}
                   {reasoningText || traceRunning ? (
-                    <LiveThinkingLog text={reasoningText} isStreaming={traceRunning} />
+                    <LiveThinkingLog
+                      text={reasoningText}
+                      isStreaming={traceRunning}
+                      fallbackText={
+                        modeIsAssetExtract
+                          ? "正在分析剧本与生成资产提示词，等待模型思考流回传..."
+                          : undefined
+                      }
+                    />
                   ) : null}
                 </ChainOfThought>
               ) : null}
@@ -1147,6 +1278,9 @@ export function ChapterScriptLiveCanvas({
                           const masterPrompt = c.master_prompt || matched?.master_prompt || ""
                           const fourPanelPrompt = c.four_panel_prompt || matched?.four_panel_prompt || ""
                           const appearanceLock = c.appearance_lock || matched?.appearance_lock || ""
+                          const voice = c.voice || matched?.voice || ""
+                          const traits = c.traits ?? matched?.traits ?? []
+                          const marks = c.marks ?? matched?.marks ?? []
                           return (
                             <div
                               key={c.name}
@@ -1212,9 +1346,38 @@ export function ChapterScriptLiveCanvas({
                                     英文外观锁
                                   </span>
                                 )}
-                                <span>·</span>
-                                <span>音色句已建档</span>
+                                {voice ? (
+                                  <span className="inline-flex items-center gap-1 text-success-strong" title={voice}>
+                                    <Check className="size-3" /> 音色已建档
+                                  </span>
+                                ) : null}
                               </div>
+
+                              {traits.length > 0 || marks.length > 0 ? (
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {traits.map((trait, index) => (
+                                    <Badge
+                                      key={`trait-${index}`}
+                                      variant="outline"
+                                      size="sm"
+                                      className="border-info/30 bg-info/10 text-info-strong"
+                                      title={trait.category}
+                                    >
+                                      {trait.label_cn}{trait.requires_full_body ? " · R2 全身" : ""}
+                                    </Badge>
+                                  ))}
+                                  {marks.map((mark, index) => (
+                                    <Badge
+                                      key={`mark-${index}`}
+                                      variant="outline"
+                                      size="sm"
+                                      className="border-border/60 bg-warning/10 text-warning-strong"
+                                    >
+                                      {mark.label}
+                                    </Badge>
+                                  ))}
+                                </div>
+                              ) : null}
                             </div>
                           )
                         })}

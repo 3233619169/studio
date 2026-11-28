@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
 
+import { deriveAssetItems } from "@/api/actions"
+
 import {
   assetImageGenerateBodyOf,
   assetImagePreviewBodyOf,
@@ -8,7 +10,7 @@ import {
   assetStateBadge,
   resolveAssetImageTarget,
 } from "@/lib/novelFlow"
-import type { AssetListItem, RegistryIdentity, RegistryLook } from "@/types"
+import type { AssetListItem, AssetListV2Response, RegistryIdentity, RegistryLook } from "@/types"
 
 /**
  * C-ASSET-UI@1 的纯函数单测：只读展示的文案映射与出图请求构造。
@@ -200,5 +202,142 @@ describe("② 出图请求构造与顺序口径", () => {
     const orphan: AssetListItem = { code: "CHR-999", kind: "character", name: "路人" } as AssetListItem
     expect(resolveAssetImageTarget(orphan, identities, looks)).toBeNull()
     expect(resolveAssetImageTarget(orphan, [], [])).toBeNull()
+  })
+})
+
+describe("deriveAssetItems 多锁与时间投影", () => {
+  it("优先 master_prompt，并透出服装、音色、特征、行为锁和三类更新时间", () => {
+    const identity: RegistryIdentity = {
+      entity_id: "ENT-CHR-001",
+      base_code: "CHR-001",
+      kind: "character",
+      canonical_name: "叶飞",
+      names: [],
+      updated_at: "2026-11-28T08:00:00Z",
+      traits: [{
+        trait_id: "T-01",
+        category: "posture_body",
+        label_cn: "左肩微塌",
+        visual_cue_cn: "左肩低于右肩",
+        kinematic_en: "left shoulder droops",
+        triggers: ["always"],
+        requires_full_body: true,
+        since: { chapter: 1, segment: 1 },
+        evidence: "原著",
+        fact_status: "confirmed",
+      }],
+      marks: [],
+      prompt_locks: {
+        master_prompt: "```text\n叶飞正面定妆母图\n```",
+        outfit_form: "① 主色：月白\n② 材质：棉麻",
+        face: "① 脸型骨相：窄长脸",
+        outfit_detail: "Ye Fei: narrow face.",
+        silhouette: "Ye Fei: low black hair.",
+        voice: "Voice: low and clear.",
+        behavior_cn: "左肩微塌",
+        behavior_en: "left shoulder droops",
+        four_panel_prompt: "叶飞四格板",
+        updated_at: "2026-11-28T09:00:00Z",
+      },
+    }
+    const look: RegistryLook = {
+      uid: "LK-1",
+      entity_id: "ENT-CHR-001",
+      look_id: "CHR-001",
+      variant_type: "base",
+      label: "常服",
+      from: { chapter: 1, segment: 1 },
+      updated_at: "2026-11-28T08:30:00Z",
+    }
+    const response: AssetListV2Response = {
+      revision: 1,
+      identities: [identity],
+      looks: [look],
+      proposals: [],
+      diagnostics: { chapter: 1 },
+      media_index: {
+        "LK-1": {
+          appearance: [{
+            look_uid: "LK-1",
+            role: "appearance",
+            media_id: "m1",
+            object_id: "o1",
+            version: 1,
+            sha256: "a".repeat(64),
+            file: "assets/objects/aaa.png",
+            status: "approved",
+            integrity: "ok",
+            created_at: "2026-11-28T10:00:00Z",
+          }],
+        },
+      },
+    }
+
+    const [item] = deriveAssetItems(response)
+    expect(item.master_prompt).toBe("叶飞正面定妆母图")
+    expect(item.four_panel_prompt).toBe("叶飞四格板")
+    expect(item.costume_text).toContain("月白")
+    expect(item.voice).toBe("Voice: low and clear.")
+    expect(item.behavior_cn).toBe("左肩微塌")
+    expect(item.traits?.[0].label_cn).toBe("左肩微塌")
+    expect(item.prompt_updated_at).toBe("2026-11-28T09:00:00Z")
+    expect(item.media_updated_at).toBe("2026-11-28T10:00:00Z")
+    expect(item.updated_at).toBe("2026-11-28T10:00:00Z")
+    expect(item.has_prompt).toBe(true)
+  })
+
+  it("非 base Look 从父母图确定性派生提示词，并优先采用自身正文", () => {
+    const identity: RegistryIdentity = {
+      entity_id: "ENT-SCN-003",
+      base_code: "SCN-003",
+      kind: "scene",
+      canonical_name: "古神塔",
+      names: [],
+      updated_at: "2026-11-28T08:00:00Z",
+      prompt_locks: {
+        master_prompt: "古神塔场景母图，16:9 横构图。",
+        updated_at: "2026-11-28T09:00:00Z",
+      },
+    }
+    const base: RegistryLook = {
+      uid: "LK-3",
+      entity_id: "ENT-SCN-003",
+      look_id: "SCN-003",
+      variant_type: "base",
+      label: "默认",
+      from: { chapter: 1 },
+    }
+    const variant: RegistryLook = {
+      uid: "LK-31",
+      entity_id: "ENT-SCN-003",
+      look_id: "SCN-003-O1",
+      variant_type: "outfit",
+      label: "古神塔前",
+      variation_text: "塔前石阶",
+      from: { chapter: 1 },
+      updated_at: "2026-11-28T10:00:00Z",
+    }
+    const response: AssetListV2Response = {
+      revision: 2,
+      identities: [identity],
+      looks: [base, variant],
+      proposals: [],
+      diagnostics: { chapter: 1 },
+      media_index: {},
+    }
+
+    const derived = deriveAssetItems(response).find((item) => item.code === "SCN-003-O1")
+    expect(derived?.master_prompt).toBe("古神塔场景母图，16:9 横构图；子造型/子空间限定：古神塔前，塔前石阶。")
+    expect(derived?.has_prompt).toBe(true)
+    expect(derived?.prompt_status).toBe("ready")
+    expect(derived?.prompt_updated_at).toBe("2026-11-28T09:00:00Z")
+
+    const explicit = deriveAssetItems({
+      ...response,
+      looks: [base, { ...variant, master_prompt: "古神塔前专属母图，雨后石阶。" }],
+    }).find((item) => item.code === "SCN-003-O1")
+    expect(explicit?.master_prompt).toBe("古神塔前专属母图，雨后石阶。")
+    expect(explicit?.has_prompt).toBe(true)
+    expect(explicit?.prompt_updated_at).toBe("2026-11-28T10:00:00Z")
   })
 })

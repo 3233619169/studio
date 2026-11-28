@@ -1,5 +1,5 @@
 {
-  "catalog_sha": "sha256:de131d913ebf942fcfe3d88fc93939f72ce0ece8f9531879eb8da52753b005f6",
+  "catalog_sha": "sha256:0f51c306f97d8e7c4e429a82185d69b111470884f15d0a362706da1da7f82b85",
   "fragments": {
     "action.beat": {
       "doc": "references/action-craft.md",
@@ -18,7 +18,7 @@
       "section": "资产六条 / 年龄锚 / 原文依据",
       "source_sha": "sha256:7325b8cd335a3891a264ee4a08c90a4d9eb03168db7a03c261c573e390d41654",
       "target": "asset_prompt",
-      "text": "资产提示词必须自包含：画风句、画幅规格、深景深、明亮均匀曝光、纯白底、无文字、不拼版。\n年龄锚与原文依据只能来自资产卡或原著；缺失就返回待补字段，不许凭空生成。",
+      "text": "资产提示词必须自包含：画风句、画幅规格、深景深、明亮均匀曝光、纯白底、无文字、不拼版。\n原文依据只能摘自资产卡或原著（无直接描写则注明「原著无直接描写」）；角色身高、头身比与年龄锚必须为合理正数估值（缺明写数字时按人物年龄段与体型描述推定，禁止输出 null 或「待定」）。",
       "trigger": "always"
     },
     "blocking.group": {

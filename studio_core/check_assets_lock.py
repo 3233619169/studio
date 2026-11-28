@@ -39,23 +39,29 @@ CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
 # 16 个类别 → 合法英文词（命中任意一个即算"英文侧写了这一类"）。
 # 这张表就是"中英同源"的可执行定义：中文写了哪一类，英文锁里就必须有对应词。
 CATEGORY_EN = [
-    ("脸型骨相", r"\b(face|jawline|cheekbones?|chin)\b"),
-    ("眉形", r"\bbrows?\b"),
-    ("眼型", r"\beyes?\b"),
+    ("脸型骨相", r"\b(face|facial|jawline|cheekbones?|chin)\b"),
+    ("眉形", r"\b(eyebrows?|brows?)\b"),
+    ("眼型", r"\b(eye(s|\s+shape|\s+socket)?)\b"),
     ("瞳色", r"\b(irises?|pupils?|eyes?)\b"),
     ("鼻梁", r"\bnose\b"),
-    ("唇形", r"\b(lips?|lip peaks?)\b"),
+    ("唇形", r"\b(lips?|lip\s+peaks?)\b"),
     ("下颌线", r"\b(jaw(line)?|chin)\b"),
     ("耳廓", r"\bears?\b"),
-    ("标志性特征", r"\b(mole|scar|birthmark|freckles?|dimple|tattoo|notch|burn mark|"
-                  r"scabbard|hilt|emblem|sigil|earring|pin)\b"),
+    ("标志性特征", r"\b(mole|scar|birthmark|freckles?|dimple|tattoo|notch|burn\s+mark|"
+                  r"scabbard|hilt|emblem|sigil|earring|pin|mark|veins?|streak|bruise|"
+                  r"wrinkle|callus|blind|limp|bandage|cane|wheelchair|signature)\b"),
     ("肤色", r"\bskin\b"),
-    ("服装主色", r"\b(robe|dress|coat|gown|jacket|shirt|tunic|hanfu|cloak|trousers|skirt)\b"),
-    ("材质", r"\b(silk|brocade|cotton|linen|wool|leather|satin|gauze|hemp|damask)\b"),
-    ("层次", r"\b(layer(s|ed)?|over|under|sash|belt|inner|outer)\b"),
-    ("纹样", r"\b(embroidery|embroidered|pattern(ed)?|motif|jacquard|cloud)\b"),
-    ("配饰", r"\b(hairpin|crown|hook|pendant|jade|ring|bracelet|sash|buckle|necklace)\b"),
-    ("磨损", r"\b(frayed|worn|scuffed|patched|cracked|faded|tarnished|threadbare)\b"),
+    ("服装主色", r"\b(robe|dress|coat|gown|jacket|shirt|tunic|hanfu|cloak|trousers|"
+                r"skirt|garment|outfit|attire|clothes|clothing|armor|armour|shorts?)\b"),
+    ("材质", r"\b(silk|brocade|cotton|linen|wool|leather|satin|gauze|hemp|damask|"
+              r"fabric|cloth|canvas|velvet|metal|steel|iron|fur|felt)\b"),
+    ("层次", r"\b(layer(s|ed)?|single-layer|double-layer|over|under|sash|belt|inner|outer|waist|collar|sleeve)\b"),
+    ("纹样", r"\b(embroidery|embroidered|pattern(ed)?|motif|jacquard|cloud|trim|"
+              r"stitch(ed|ing)?|weave|woven|stripe[ds]?|plain|solid|unadorned|border|hem)\b"),
+    ("配饰", r"\b(hairpin|crown|hook|pendant|jade|ring|bracelet|sash|buckle|necklace|"
+              r"accessor(y|ies)|rope|tag|cord|belt|pouch|charm|talisman|sheath|scabbard|ornament|boots?)\b"),
+    ("磨损", r"\b(frayed|worn|scuffed|patched|cracked|faded|tarnished|threadbare|"
+              r"wear|clean|intact|pristine|unworn|neatly|scorch(ed)?|stain(s|ed)?|torn|tears?|mud|dirty|ragged|blood-stained)\b"),
 ]
 
 VOICE_TIMBRE = r"\b(low|high|deep|bright|rough|smooth|clear|hoarse|husky|soft|cold|dry|warm|thin|nasal|gravelly)\b"

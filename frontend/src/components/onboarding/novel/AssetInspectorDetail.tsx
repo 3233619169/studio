@@ -5,12 +5,14 @@ import type { H3SegmentPayload } from "@/api/streaming"
 import { api } from "@/api/actions"
 import { IdentityEditorDialog } from "@/components/assets/IdentityEditorDialog"
 import { LookEditorDialog } from "@/components/assets/LookEditorDialog"
+import { traitLifecycleText, TRAIT_CATEGORY_LABEL } from "@/components/assets/traitLabels"
 import { MediaGrid } from "@/components/assets/MediaGrid"
 import { notify } from "@/components/onboarding/novel/useAssetMediaActions"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Spinner } from "@/components/ui/spinner"
 import { plainPromptText } from "@/lib/promptText"
+import { absoluteTimeLabel, relativeTimeLabel } from "@/lib/relativeTime"
 import { cn } from "@/lib/utils"
 import type { AssetListItem, AssetMediaIndex, RegistryIdentity, RegistryLook } from "@/types"
 
@@ -71,17 +73,35 @@ export function AssetInspectorDetail({
   const [editingLook, setEditingLook] = React.useState<RegistryLook | null>(null)
   const [identityEditorOpen, setIdentityEditorOpen] = React.useState(false)
   const names = identity?.names?.filter((name) => name.text) ?? []
-  const marks = identity?.marks ?? []
+  const marks = asset.marks ?? identity?.marks ?? []
+  const traits = asset.traits ?? identity?.traits ?? []
+  const voice = asset.voice || identity?.prompt_locks?.voice || ""
+  const behaviorCn = asset.behavior_cn || identity?.prompt_locks?.behavior_cn || ""
+  const behaviorEn = asset.behavior_en || identity?.prompt_locks?.behavior_en || ""
   const description = (asset.description || asset.purpose || "").trim()
   const referencedSegments = storyboardSegments.filter((segment) => segment.ref_images?.some((ref) => ref.code === asset.code))
   const initialPrompt = React.useMemo(() => plainPromptText(asset.master_prompt), [asset.master_prompt])
   const [draft, setDraft] = React.useState(initialPrompt)
+  React.useEffect(() => {
+    setDraft(initialPrompt)
+  }, [asset.code, initialPrompt])
   const [saving, setSaving] = React.useState(false)
   const [copied, setCopied] = React.useState(false)
   const editable = Boolean(project) && Boolean(onSaved)
   const dirty = draft.trim() !== initialPrompt.trim()
   const promptReady = Boolean(asset.has_prompt) && !asset.prompt_baseline
   const generateDisabled = isGenerating || !canRun || !promptReady
+  const promptUpdated = asset.prompt_updated_at || identity?.prompt_locks?.updated_at || ""
+  const mediaUpdated = asset.media_updated_at || ""
+  const updated = asset.updated_at || promptUpdated || mediaUpdated || identity?.updated_at || ""
+  const updatedLabel = relativeTimeLabel(updated)
+  const promptLocks = [
+    ["四格板提示词", plainPromptText(asset.four_panel_prompt ?? identity?.prompt_locks?.four_panel_prompt)],
+    ["服装 6 项", plainPromptText(asset.costume_text ?? (asset.kind === "character" ? identity?.prompt_locks?.outfit_form : ""))],
+    ["外观 10 项 / 设定结构", String(asset.appearance_text ?? identity?.prompt_locks?.face ?? "").trim()],
+    ["英文外观锁（Appearance Lock）", String(asset.appearance_lock ?? identity?.prompt_locks?.outfit_detail ?? "").trim()],
+    ["短锁", String(asset.short_lock ?? identity?.prompt_locks?.silhouette ?? "").trim()],
+  ].filter((entry): entry is [string, string] => Boolean(entry[1]))
 
   const handleCopy = () => {
     const text = draft.trim() || description || asset.name
@@ -89,6 +109,14 @@ export function AssetInspectorDetail({
     void navigator.clipboard.writeText(text)
     setCopied(true)
     window.setTimeout(() => setCopied(false), 1500)
+  }
+
+  const copyPromptLock = (text: string) => {
+    if (!navigator.clipboard) return
+    void navigator.clipboard.writeText(text).then(
+      () => notify({ type: "success", msg: "提示词已复制" }),
+      () => notify({ type: "error", msg: "复制失败，请手动选择文本" }),
+    )
   }
 
   const handleSave = async () => {
@@ -123,6 +151,20 @@ export function AssetInspectorDetail({
           <h2 className="text-ui-heading min-w-0 truncate font-semibold tracking-tight text-foreground">{asset.name}</h2>
           <span className="shrink-0 font-mono text-ui-micro text-muted-foreground">{asset.code}</span>
           <span className="ml-auto shrink-0 rounded-full bg-accent px-2 py-0.5 text-ui-micro text-muted-foreground">{KIND_LABEL[asset.kind]}</span>
+        </div>
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-ui-micro text-muted-foreground">
+          {updated && updatedLabel ? (
+            <span title={absoluteTimeLabel(updated)}>{`上次更新：${updatedLabel}`}</span>
+          ) : (
+            <span>上次更新：暂无记录</span>
+          )}
+          {promptUpdated && mediaUpdated && promptUpdated !== mediaUpdated ? (
+            <>
+              <span title={absoluteTimeLabel(promptUpdated)}>{`提示词 ${relativeTimeLabel(promptUpdated)}`}</span>
+              <span>·</span>
+              <span title={absoluteTimeLabel(mediaUpdated)}>{`出图 ${relativeTimeLabel(mediaUpdated)}`}</span>
+            </>
+          ) : null}
         </div>
 
         <div
@@ -188,6 +230,74 @@ export function AssetInspectorDetail({
             <h3 className="text-ui-label font-semibold text-foreground">设定描述</h3>
             <p className="text-ui-label line-clamp-3 leading-relaxed text-body-ink">{description || "（暂无设定描述）"}</p>
           </section>
+
+          {asset.kind === "character" || traits.length > 0 || marks.length > 0 || voice || behaviorCn || behaviorEn ? (
+            <section className="space-y-2 border-t border-border pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-ui-label font-semibold text-foreground">角色特征与声音档案</h3>
+                {project && onSaved ? (
+                  <Button size="xs" variant="outline" className="h-6" onClick={() => setIdentityEditorOpen(true)}>
+                    <Fingerprint className="size-3" />编辑特征 / 身份
+                  </Button>
+                ) : null}
+              </div>
+              <div className="rounded-md border border-border/60 bg-muted/15 p-2.5 text-ui-micro space-y-2">
+                <div>
+                  <span className="text-muted-foreground">H3 音色句：</span>
+                  <span className="text-body-ink">{voice || "（暂无音色句）"}</span>
+                </div>
+                <div className="space-y-1">
+                  <span className="text-muted-foreground">持久特征</span>
+                  {traits.length > 0 ? traits.map((trait) => (
+                    <div key={trait.trait_id} className="rounded border border-border/50 bg-background/60 px-2 py-1">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="rounded bg-accent px-1">{TRAIT_CATEGORY_LABEL[trait.category] ?? trait.category}</span>
+                        <span className="font-medium text-foreground">{trait.label_cn}</span>
+                        <span className="text-muted-foreground">{traitLifecycleText(trait)}</span>
+                        {trait.requires_full_body ? <span className="text-primary">R2 全身</span> : null}
+                      </div>
+                      {trait.visual_cue_cn ? <p className="text-muted-foreground">{trait.visual_cue_cn}</p> : null}
+                      {trait.kinematic_en ? <p className="font-mono text-muted-foreground">{trait.kinematic_en}</p> : null}
+                    </div>
+                  )) : <p className="text-muted-foreground">暂无持久特征</p>}
+                </div>
+                {behaviorCn || behaviorEn ? (
+                  <div>
+                    <span className="text-muted-foreground">行为动作锁：</span>
+                    <span className="text-body-ink">{behaviorCn || "—"}</span>
+                    {behaviorEn ? <p className="font-mono text-muted-foreground">{behaviorEn}</p> : null}
+                  </div>
+                ) : null}
+                {marks.some((mark) => !mark.clear) ? (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-muted-foreground">外伤 / 状态标记：</span>
+                    {marks.filter((mark) => !mark.clear).map((mark) => (
+                      <span key={mark.mark_id} className="rounded bg-warning/10 px-1.5 py-0.5 text-warning-strong">{mark.label}</span>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            </section>
+          ) : null}
+
+          {promptLocks.length > 0 ? (
+            <details className="rounded-md border border-border/60 bg-muted/10">
+              <summary className="cursor-pointer px-3 py-2 text-ui-label font-semibold text-foreground">资产提示词分层详情</summary>
+              <div className="space-y-2 border-t border-border/60 p-3">
+                {promptLocks.map(([label, text]) => (
+                  <div key={label} className="space-y-1 rounded border border-border/50 bg-background/60 p-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-ui-micro font-medium text-foreground">{label}</span>
+                      <Button size="icon-xs" variant="ghost" className="size-6" aria-label={`复制${label}`} onClick={() => copyPromptLock(text)}>
+                        <Copy className="size-3" />
+                      </Button>
+                    </div>
+                    <p className="line-clamp-4 whitespace-pre-wrap break-words text-ui-micro leading-relaxed text-muted-foreground select-text">{text}</p>
+                  </div>
+                ))}
+              </div>
+            </details>
+          ) : null}
         </TabsContent>
 
         <TabsContent value="refs" className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
@@ -246,7 +356,29 @@ export function AssetInspectorDetail({
               <span className="text-muted-foreground">别名</span><span className="text-right">{[...(asset.aliases ?? []), ...names.map((name) => name.text)].filter((name, index, all) => all.indexOf(name) === index).join(" / ") || "—"}</span>
             </div>
             {marks.length > 0 ? <p className="text-ui-micro text-muted-foreground">{marks.map((mark) => mark.label).join(" · ")}</p> : null}
-            {project ? <Button size="xs" variant="outline" className="h-7" onClick={() => setIdentityEditorOpen(true)} disabled={!onSaved}><Fingerprint className="size-3" />{identity ? "编辑身份 / 别名 / 合并" : "新增身份"}</Button> : null}
+            {(identity?.traits ?? []).length > 0 ? (
+              <div className="space-y-1">
+                <span className="text-ui-micro text-muted-foreground">持久特征与动作约束</span>
+                {(identity?.traits ?? []).map((trait) => (
+                  <div key={trait.trait_id} className="rounded border border-border/50 bg-muted/15 px-2 py-1 text-ui-micro">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="font-mono text-muted-foreground">{trait.trait_id}</span>
+                      <span className="rounded bg-accent px-1">{TRAIT_CATEGORY_LABEL[trait.category] ?? trait.category}</span>
+                      <span className="text-foreground">{trait.label_cn}</span>
+                      <span className="text-muted-foreground">{traitLifecycleText(trait)}</span>
+                      {trait.requires_full_body ? <span className="text-primary">R2 全身</span> : null}
+                    </div>
+                    {trait.visual_cue_cn ? <p className="text-muted-foreground">{trait.visual_cue_cn}</p> : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {identity?.prompt_locks?.behavior_cn || identity?.prompt_locks?.behavior_en ? (
+              <p className="text-ui-micro text-muted-foreground">
+                行为锁：{identity?.prompt_locks?.behavior_cn || "—"} / {identity?.prompt_locks?.behavior_en || "—"}
+              </p>
+            ) : null}
+            {project ? <Button size="xs" variant="outline" className="h-7" onClick={() => setIdentityEditorOpen(true)} disabled={!onSaved}><Fingerprint className="size-3" />{identity ? "编辑身份 / 别名 / 特征" : "新增身份"}</Button> : null}
           </section>
         </TabsContent>
 

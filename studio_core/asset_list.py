@@ -291,6 +291,21 @@ def _strip_internal(data: Dict[str, Any]) -> Dict[str, Any]:
 load_registry = asset_store.load_registry
 
 
+def _latest_iso(*values: Any) -> str:
+    parsed: List[Tuple[datetime, str]] = []
+    for value in values:
+        if not isinstance(value, str) or not value.strip():
+            continue
+        try:
+            stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=datetime.now().astimezone().tzinfo)
+        parsed.append((stamp, value))
+    return max(parsed, key=lambda item: item[0])[1] if parsed else ""
+
+
 def _project_registry(project: str) -> Dict[str, Any]:
     """私有 legacy 投影：仅供 04 重建 / 迁移编排读取，只委托 `asset_store.load_registry`。
 
@@ -337,7 +352,11 @@ def _project_registry(project: str) -> Dict[str, Any]:
             "first_chapter": first_chapter,
             "chapters": chapters,
             "source": "registry",
-            "updated_at": "",
+            "updated_at": _latest_iso(
+                ident.prompt_locks.updated_at if ident.prompt_locks else "",
+                base.updated_at if base else "",
+                ident.updated_at,
+            ),
         })
         for lk in ent_looks:
             if lk.variant_type == "base":
@@ -358,7 +377,7 @@ def _project_registry(project: str) -> Dict[str, Any]:
                 "first_chapter": lk_chap,
                 "chapters": [lk_chap],
                 "source": "registry",
-                "updated_at": "",
+                "updated_at": _latest_iso(lk.updated_at, ident.updated_at),
             })
     items.sort(key=_code_sort_key)
     return {

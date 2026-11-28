@@ -27,7 +27,7 @@ import json
 import os
 import re
 import sys
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 
 # A1-A6 判定与块切分（唯一一把尺）
@@ -43,6 +43,7 @@ from studio_core.drama_format import (  # noqa: E402
 PROMPT_PHASE = "prompt"
 PROMPT_BATCH_CHARACTER = "character"
 PROMPT_BATCH_SCENE_PROP = "scene_prop"
+PROMPT_BATCH_CHUNK_SIZE = 4
 
 GROUP_KIND = "group"
 GROUP_CN = "群像"
@@ -174,6 +175,8 @@ def _extract_locks_from_row_and_block(kind: str, rendered_block: str, row: Optio
         lock_sec = check_assets_lock.section(rendered_block, "英文外观锁")
         short_sec = check_assets_lock.section(rendered_block, "短锁")
         voice_sec = check_assets_lock.section(rendered_block, "音色句")
+        master_sec = plain_prompt_text(check_assets_lock.section(rendered_block, "母图"))
+        four_panel_sec = plain_prompt_text(check_assets_lock.section(rendered_block, "四格板"))
         anchor_sec = check_assets_lock.section(rendered_block, "锚定三件套")
         age_line = _anchor_value(anchor_sec, "年龄锚")
         body_line = _anchor_value(anchor_sec, "体型锚")
@@ -188,9 +191,13 @@ def _extract_locks_from_row_and_block(kind: str, rendered_block: str, row: Optio
             "hair": hair_combined,
             "body": body_line,
             "outfit_form": costume_sec,
+            "master_prompt": master_sec,
+            "four_panel_prompt": four_panel_sec,
             "outfit_detail": lock_sec,
             "silhouette": short_sec,
             "voice": voice_sec,
+            "behavior_cn": str(row.get("behavior_cn") or "").strip(),
+            "behavior_en": str(row.get("behavior_en") or "").strip(),
             "fact_status": "confirmed",
         }
     if kind == "scene":
@@ -250,6 +257,9 @@ def _persist_prompt_locks(
     locks_patch = dict(locks_patch or {})
     if str(locks_patch.get("outfit_form") or "").strip():
         locks_patch["outfit_form"] = strip_leading_english_style(locks_patch["outfit_form"])
+    if str(locks_patch.get("master_prompt") or "").strip():
+        locks_patch["master_prompt"] = strip_leading_english_style(locks_patch["master_prompt"])
+    locks_patch["updated_at"] = asset_store._now_iso()
 
     reg = asset_store.load_registry(project, strict=False)
     target_ident = None
@@ -269,6 +279,13 @@ def _persist_prompt_locks(
     if target_ident is not None:
         existing = target_ident.prompt_locks.model_dump() if target_ident.prompt_locks else {}
         merged = {**existing, **locks_patch}
+        # 模型未提供行为锁时，从持久 traits 确定性回填（已定稿值不覆盖）
+        if str(kind or "") == "character" and target_ident.traits:
+            synth = compile_behavior_locks(target_ident)
+            if not str(merged.get("behavior_cn") or "").strip() and synth["behavior_cn"]:
+                merged["behavior_cn"] = synth["behavior_cn"]
+            if not str(merged.get("behavior_en") or "").strip() and synth["behavior_en"]:
+                merged["behavior_en"] = synth["behavior_en"]
         PromptLocks.model_validate(merged)
         ops.append({
             "op": "update_identity",
@@ -365,6 +382,36 @@ def _as_positive_int(value: Any) -> Optional[int]:
     return number if number >= 1 else None
 
 
+def _parse_positive_int_like(value: Any) -> Optional[int]:
+    parsed = _as_positive_int(value)
+    if parsed is not None:
+        return parsed
+    raw = str(value or "").strip()
+    if re.match(r"^-\d", raw):
+        return None
+    match = re.search(r"\d+(?:\.\d+)?", raw)
+    if not match:
+        return None
+    parsed = int(round(float(match.group(0))))
+    return parsed if parsed > 0 else None
+
+
+def _parse_positive_float_like(value: Any) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        parsed = 0.0
+    if parsed <= 0:
+        raw = str(value or "").strip()
+        if re.match(r"^-\d", raw):
+            return 0.0
+        match = re.search(r"\d+(?:\.\d+)?", raw)
+        if not match:
+            return 0.0
+        parsed = float(match.group(0))
+    return parsed if parsed > 0 else 0.0
+
+
 def _appears_in_chapter(item: Dict[str, Any], chapter: int) -> bool:
     """本章出现：`chapters` 含 chapter，或 `first_chapter == chapter`（await 首次出现那条）。"""
     first = _as_positive_int(item.get("first_chapter"))
@@ -459,6 +506,40 @@ def prompt_state(project: str, code: str, name: str, kind: str) -> Dict[str, str
             None,
         )
         if ident is None:
+            clean_code = str(code or "").strip().upper()
+            matched_look = (
+                next(
+                    (
+                        lk
+                        for lk in reg.looks.values()
+                        if clean_code and lk.look_id.upper() == clean_code and lk.status != "retired"
+                    ),
+                    None,
+                )
+                if clean_code
+                else None
+            )
+            if matched_look is not None and matched_look.variant_type != "base":
+                parent_ident = reg.identities.get(matched_look.entity_id)
+                if parent_ident is None or parent_ident.kind != kind:
+                    return {"state": "missing", "master_prompt": "", "block_title": ""}
+                parent_master = ""
+                if parent_ident.prompt_locks:
+                    parent_master = plain_prompt_text(parent_ident.prompt_locks.master_prompt) or plain_prompt_text(
+                        parent_ident.prompt_locks.outfit_form
+                    )
+                composed = _compose_variant_look_prompt(
+                    parent_master,
+                    matched_look.label,
+                    matched_look.variation_text,
+                    matched_look.design_text,
+                    str(getattr(matched_look, "master_prompt", "") or ""),
+                )
+                return {
+                    "state": "ready" if composed else "pending",
+                    "master_prompt": composed,
+                    "block_title": (f"{parent_ident.canonical_name}·{matched_look.label}" if matched_look.label else matched_look.look_id),
+                }
             ident = next(
                 (
                     i
@@ -476,15 +557,10 @@ def prompt_state(project: str, code: str, name: str, kind: str) -> Dict[str, str
         block = asset_render.render_asset_block(project, ident, registry=reg)
         state = "pending" if TODO_MARK in block else "ready"
         master = ""
-        # 英文外观锁是 H3 的 subject_definitions 输入，不是资产图母图提示词。
-        # 资产档案的 master_prompt 只能取中文母图/母版/提示词块。
-        for keyword in ("母图", "母版", "提示词"):
-            master = plain_prompt_text(check_assets_lock.section(block, keyword))
-            if master and TODO_MARK not in master:
-                break
-            master = ""
-        if not master and ident.prompt_locks:
-            master = plain_prompt_text(ident.prompt_locks.outfit_form)
+        if ident.prompt_locks:
+            master = plain_prompt_text(ident.prompt_locks.master_prompt) or plain_prompt_text(
+                ident.prompt_locks.outfit_form
+            )
         master = strip_leading_english_style(master)
         return {
             "state": state,
@@ -610,6 +686,31 @@ def strip_leading_english_style(text: str) -> str:
     return (keep + raw[first_cjk.start():]).lstrip(" \t\r\n,.;:，。；：、")
 
 
+def _compose_variant_look_prompt(
+    parent_master: str,
+    label: str,
+    variation_text: str = "",
+    design_text: str = "",
+    explicit_master: str = "",
+) -> str:
+    """非 base 造型/子空间提示词统一派生：优先自定义正文，其次在父身份母图基础上追加子造型限定。"""
+    explicit = strip_leading_english_style(plain_prompt_text(explicit_master))
+    if explicit:
+        return explicit
+    base = strip_leading_english_style(plain_prompt_text(parent_master))
+    if not base:
+        return ""
+    clean_label = str(label or "").strip()
+    detail = str(variation_text or design_text or "").strip()
+    if not clean_label and not detail:
+        return base
+    if detail and clean_label and detail != clean_label:
+        clause = f"子造型/子空间限定：{clean_label}，{detail}"
+    else:
+        clause = f"子造型/子空间限定：{clean_label or detail}"
+    return f"{base.rstrip('；;。.')}；{clause}。"
+
+
 def asset_style_reference(project: str) -> str:
     """03-画风锁.md 的「资产图画风句」正文（中文，压成一行）；缺失返回空串。
 
@@ -706,11 +807,74 @@ def _occupied_signature_features(char_text: str) -> List[Tuple[str, str]]:
     return out
 
 
-def _identity_context_line(reg: Any, code: str, name: str, limit: int = 200) -> str:
-    """registry 身份设定行（base 造型 design_text + marks）；只有名字时返回空串。
+# R1 静态白底定妆上下文的体征过滤：静态可观测道具/体表标记可进，
+# 动态运动词（走路/一瘸一拐/挥舞）严禁进 R1——运动学锚只走分镜与视频编译阶段。
+_R1_PROP_NOUN_RE = re.compile(r"木拐|拐杖|单拐|双拐|轮椅|义肢|假肢|导盲杖|盲杖|墨镜|眼罩|氧气瓶|助行器")
+_R1_MOTION_RE = re.compile(r"走|步|行|跑|奔|迈|踏|冲|退|拖|挥|举|起立|起身|移动|步态|步幅|发力|重心|拖拽")
+_R1_VOCAL_STATIC_RE = re.compile(r"哑|失声|失语|闭口|无声|口型")
+
+
+def _trait_static_cues(traits: Any) -> List[str]:
+    """活跃 traits → R1 静态可观测线索（只留静态项，剥掉动态运动描写）。"""
+    out: List[str] = []
+    seen: set = set()
+    for t in traits or ():
+        label = str(getattr(t, "label_cn", "") or "").strip()
+        if not label:
+            continue
+        visual = str(getattr(t, "visual_cue_cn", "") or "").strip()
+        category = str(getattr(t, "category", "") or "")
+        if category == "prop_dependency":
+            nouns = _R1_PROP_NOUN_RE.findall(label) or _R1_PROP_NOUN_RE.findall(visual)
+            cue = ("随身%s" % nouns[0]) if nouns else ("随身" + label)
+        elif category == "gait_disability":
+            nouns = _R1_PROP_NOUN_RE.findall(label) or _R1_PROP_NOUN_RE.findall(visual)
+            cue = ("手握%s上端" % nouns[0]) if nouns else ""
+        elif category == "vocal_speech":
+            cue = "闭口神态（不张口说话）" if _R1_VOCAL_STATIC_RE.search(label) else ""
+        else:
+            cue = label if not _R1_MOTION_RE.search(label) else ""
+        if not cue or cue in seen:
+            continue
+        seen.add(cue)
+        out.append(cue)
+    return out
+
+
+def compile_behavior_locks(ident: Any, chapter: Optional[int] = None) -> Dict[str, str]:
+    """从持久 traits 确定性合成 `behavior_cn` / `behavior_en`（无 traits 返回空值）。
+
+    定妆行为锁是全周期状态：默认取 `clear is None` 的持久特征；显式传 `chapter`
+    时按 `[since, clear)` 区间取当章活跃 traits。短语截前 3 条防膨胀。
+    """
+    from studio_core import asset_timeline
+
+    traits = list(getattr(ident, "traits", None) or [])
+    if chapter is not None:
+        traits = asset_timeline.resolve_active_traits_for_entity(ident, int(chapter))
+    else:
+        traits = [t for t in traits if t.clear is None]
+    cue_cn: List[str] = []
+    kin_en: List[str] = []
+    for t in traits:
+        cue = str(getattr(t, "visual_cue_cn", "") or "").strip() or str(getattr(t, "label_cn", "") or "").strip()
+        if cue and cue not in cue_cn:
+            cue_cn.append(cue)
+        en = str(getattr(t, "kinematic_en", "") or "").strip()
+        if en and en not in kin_en:
+            kin_en.append(en)
+    return {"behavior_cn": "；".join(cue_cn[:3]), "behavior_en": "; ".join(kin_en[:3])}
+
+
+def _identity_context_line(reg: Any, code: str, name: str, limit: int = 200, chapter: int = 1) -> str:
+    """registry 身份设定行（base 造型 design_text + 活跃 marks + 静态体征线索）。
 
     只有名字的身份不构成设定信息，交回「无原文描写」分支由模型按题材推导。
+    R1 静态白底上下文只放静态可观测项（助行器/体表标记/闭口神态）；
+    涉及 `requires_full_body` 的 traits 追加 R2 全身图静态部位提示。
     """
+    from studio_core import asset_timeline
+
     ident = next((it for it in getattr(reg, "identities", {}).values()
                   if str(it.base_code) == str(code or "")
                   or _same_entity(it.canonical_name, name)), None)
@@ -719,13 +883,29 @@ def _identity_context_line(reg: Any, code: str, name: str, limit: int = 200) -> 
     look = next((lk for lk in getattr(reg, "looks", {}).values()
                  if lk.entity_id == ident.entity_id and lk.variant_type == "base"
                  and lk.status == "active"), None)
+    chapter_no = _as_positive_int(chapter) or 1
     parts: List[str] = []
     design = str(getattr(look, "design_text", "") or "").strip()
     if design and not _same_entity(design, ident.canonical_name):
         parts.append(design)
-    marks = "、".join(str(m.label).strip() for m in ident.marks if str(m.label).strip())
+    active_mark_rows = asset_timeline.active_marks(reg, ident.entity_id, look, chapter_no)
+    marks = "、".join(str(m.label).strip() for m in active_mark_rows if str(m.label).strip())
     if marks:
         parts.append("痕迹：" + marks)
+    traits = asset_timeline.resolve_active_traits_for_entity(ident, chapter_no)
+    static_cues = _trait_static_cues(traits)
+    if static_cues:
+        parts.append("静态体征（必须体现在外观与随身器上）：" + "、".join(static_cues))
+    if any(getattr(t, "requires_full_body", False) for t in traits):
+        parts.append(
+            "全身比例图（R2）必须呈现相关静态部位与助行器结构"
+            "（如拐杖拄地受力、裤管空荡或轮椅座架），不得补全健康双腿")
+    voice = ""
+    pl = getattr(ident, "prompt_locks", None)
+    if pl is not None:
+        voice = str(getattr(pl, "voice", "") or "").strip()
+    if voice:
+        parts.append("音色：" + voice)
     if not parts:
         return ""
     return ("%s（%s）" % (ident.canonical_name, "；".join(parts)))[:limit]
@@ -779,7 +959,63 @@ def _character_context_lines(face: str, siblings: List[Tuple[str, str]],
 
 
 # ─────────────── 块模板（契约 C-ASSET-PROMPT@1 的写回形状） ───────────────
-def _render_character(code: str, name: str, block: str, row: Dict[str, Any]
+def _master_prompt_piece(text: Any) -> str:
+    value = re.sub(r"^[①②③④⑤⑥⑦⑧⑨⑩]\s*", "", str(text or "").strip())
+    value = re.sub(r"\{\{TODO_[^}]*\}\}", "", value)
+    value = re.sub(r"8k|ue5", "", value, flags=re.I)
+    value = value.replace("浅景深", "深景深").replace("待填槽", "")
+    return re.sub(r"\s+", " ", value).strip(" ；;，,。")
+
+
+def _compose_character_master_prompt(
+    project: str,
+    code: str,
+    name: str,
+    age: int,
+    gender: str,
+    body_sentence: str,
+    hair: str,
+    appearance_lines_or_text: Any,
+    costume_lines: Any,
+    static_traits: Optional[Sequence[str]] = None,
+) -> str:
+    appearance = (
+        str(appearance_lines_or_text or "").splitlines()
+        if isinstance(appearance_lines_or_text, str)
+        else list(appearance_lines_or_text or [])
+    )
+    costume = str(costume_lines or "").splitlines() if isinstance(costume_lines, str) else list(costume_lines or [])
+    face_parts: List[str] = []
+    for marker in ("⑩", "⑨", "①", "③"):
+        line = next((str(item or "") for item in appearance if str(item or "").lstrip().startswith(marker)), "")
+        cleaned = _master_prompt_piece(line)
+        if cleaned and cleaned not in face_parts:
+            face_parts.append(cleaned)
+    details = face_parts + [
+        cleaned for item in costume
+        if (cleaned := _master_prompt_piece(item))
+    ]
+    details.extend(
+        cleaned for item in static_traits or []
+        if (cleaned := _master_prompt_piece(item))
+    )
+    style = _master_prompt_piece(asset_style_reference(project))
+    lead = "，".join(
+        _master_prompt_piece(part)
+        for part in (name, f"{age}岁", gender, body_sentence, hair)
+        if _master_prompt_piece(part)
+    )
+    middle = ("；" + "；".join(dict.fromkeys(details))) if details else ""
+    prefix = f"{style}；" if style else ""
+    return _strip_punct_glue(
+        f"{prefix}{lead}{middle}。3:4 正面半身定妆照，姿态中性居中站姿，脸部占画面上三分之一，"
+        "柔和正面主光，光比 1:2，85mm 中长焦，深景深，纯白背景（#FFFFFF），"
+        "背景无渐变、无投影、无多余人物、无道具、无文字、无水印。"
+    )
+
+
+def _render_character(code: str, name: str, block: str, row: Dict[str, Any],
+                      project: str = "", static_traits: Optional[Sequence[str]] = None
                       ) -> Tuple[Optional[str], str]:
     """角色块：静态正文取自骨架原文，语义字段取自模型行。
 
@@ -815,17 +1051,16 @@ def _render_character(code: str, name: str, block: str, row: Dict[str, Any]
     if not appearance_lock or not short_lock or not voice:
         return None, "英文外观锁 / 短锁 / 音色句有空项"
 
-    height = _as_positive_int(row.get("height_cm"))
-    age = _as_positive_int(row.get("age"))
-    try:
-        head_ratio = float(row.get("head_ratio"))
-    except (TypeError, ValueError):
-        head_ratio = 0.0
+    height = _parse_positive_int_like(row.get("height_cm"))
+    age = _parse_positive_int_like(row.get("age"))
+    head_ratio = _parse_positive_float_like(row.get("head_ratio"))
     if height is None or age is None or head_ratio <= 0:
         return None, "身高 / 头身比 / 年龄缺失或不是正数"
 
-    gender = _anchor_value(anchor, "性别锚") or "待定（面部线条清晰）"
-    hair = _anchor_value(anchor, "发型锚") or "待定"
+    gender = _anchor_value(anchor, "性别锚") or "面部线条清晰"
+    gender = gender.replace("待定", "").strip("（）() ") or "面部线条清晰"
+    hair = _anchor_value(anchor, "发型锚") or "发型整洁利落"
+    hair = hair.replace("待定", "").strip("（）() ") or "发型整洁利落"
     body = _strip_measure(_anchor_value(anchor, "体型锚"))
 
     preamble = _preamble(block) or (
@@ -833,6 +1068,16 @@ def _render_character(code: str, name: str, block: str, row: Dict[str, Any]
     body_sentence = "身高约 %dcm，头身比 %s" % (height, _format_number(head_ratio))
     if body:
         body_sentence += "，" + body
+    if (
+        not master.strip()
+        or TODO_MARK in master
+        or "按块内内容落进画面" in master
+        or "按锚定三件套与设定" in master
+    ):
+        master = _compose_character_master_prompt(
+            project, code, name, age, gender, body_sentence, hair,
+            face_text, costume, static_traits,
+        )
     short_lock = short_lock.strip()
     r2_prompt = ("3:4 角色单图，同一角色，3/4 侧脸或全身单图二选一；"
                  "1536×2048，纯白背景 #FFFFFF、深景深、柔光、无手部遮挡、无文字水印；"
@@ -870,13 +1115,26 @@ def _format_number(value: float) -> str:
     return ("%g" % value)
 
 
+def _final_section(block: str, kw: str) -> str:
+    """小节正文；整节只是 `{{TODO_` 占位（可带围栏）时返回空串。
+
+    场景骨架块的 `### 母图提示词` 未填充时整节就是 `{{TODO_SCENE_MASTER_…}}`，
+    直接 `section()` 会把占位文本当真实母图提示词渲染进成品块（随后只能靠
+    `_validate_block` 事后拦截）。渲染层就应该视其为缺失。
+    """
+    text = check_assets_lock.section(block, kw)
+    if not text or TODO_MARK in text:
+        return ""
+    return text
+
+
 def _render_scene(code: str, name: str, block: str, row: Dict[str, Any]
                   ) -> Tuple[Optional[str], str]:
     """场景块：母版五件事表格 + 母版成品块 + H3 空间句。
 
     支持结构化字段：source_basis、coordinate、scale、ground、air、fixed_objects、master_prompt、space。
     """
-    master_prompt = _text_field(row, "master_prompt") or check_assets_lock.section(block, "母图")
+    master_prompt = _text_field(row, "master_prompt") or _final_section(block, "母图")
     space = _text_field(row, "space")
     if not master_prompt:
         return None, "缺场景母图提示词"
@@ -1128,6 +1386,35 @@ def write_prompt_section(project: str, kind: str, name: str, code: str, body: st
     if not clean_body:
         raise ValueError("提示词正文为空")
     reg = asset_store.load_registry(project, strict=False)
+    clean_code = str(code or "").strip().upper()
+    matched_look = next(
+        (
+            lk
+            for lk in reg.looks.values()
+            if clean_code and lk.look_id.upper() == clean_code and lk.variant_type != "base"
+        ),
+        None,
+    )
+    if matched_look is not None:
+        old_body = plain_prompt_text(getattr(matched_look, "master_prompt", "") or "")
+        stored_body = strip_leading_english_style(clean_body)
+        asset_store.mutate_batch(
+            project,
+            expected_revision=reg.revision,
+            ops=[{
+                "op": "update_look",
+                "look_uid": matched_look.uid,
+                "patch": {"master_prompt": stored_body, "fact_status": "confirmed"},
+            }],
+        )
+        return {
+            "path": asset_store.registry_path(project),
+            "created_block": False,
+            "created_section": not bool(old_body),
+            "replaced_section": True,
+            "before_hash": "sha256:" + __import__("hashlib").sha256(old_body.encode("utf-8")).hexdigest(),
+            "after_hash": "sha256:" + __import__("hashlib").sha256(clean_body.encode("utf-8")).hexdigest(),
+        }
     existing_ident = next(
         (
             i
@@ -1136,11 +1423,16 @@ def write_prompt_section(project: str, kind: str, name: str, code: str, body: st
         ),
         None,
     )
-    old_body = existing_ident.prompt_locks.outfit_form if (existing_ident and existing_ident.prompt_locks) else ""
+    old_body = (
+        (existing_ident.prompt_locks.master_prompt or existing_ident.prompt_locks.outfit_form)
+        if (existing_ident and existing_ident.prompt_locks)
+        else ""
+    )
     before_hash = "sha256:" + __import__("hashlib").sha256(old_body.encode("utf-8")).hexdigest()
     after_hash = "sha256:" + __import__("hashlib").sha256(clean_body.encode("utf-8")).hexdigest()
 
-    patch = {"outfit_form": clean_body, "fact_status": "confirmed"}
+    prompt_field = "master_prompt" if kind == "character" else "outfit_form"
+    patch = {prompt_field: clean_body, "fact_status": "confirmed"}
     _persist_prompt_locks(project, kind, name, code, patch)
     return {
         "path": asset_store.registry_path(project),
@@ -1244,6 +1536,7 @@ def _batch_system_prompt(batch: str) -> str:
     shape = ("%s\n%s" % (_CHARACTER_FIELDS, _GROUP_FIELDS) if batch == PROMPT_BATCH_CHARACTER
              else "%s\n%s" % (_SCENE_FIELDS, _PROP_FIELDS))
     return (
+        (
         "你是影视美术设定师，为资产块补齐语义字段：已定稿字段照抄，占位字段按输入依据推导。"
         "只输出 JSONL：一行一个 JSON 对象，禁止外层数组、禁止解释文字、禁止 Markdown 代码块。"
         "一行对应一条资产，code 必须原样照抄输入里给出的图号。\n"
@@ -1258,6 +1551,7 @@ def _batch_system_prompt(batch: str) -> str:
         "2. 角色 costume 必须恰好 6 条，编号 ①~⑥，分别为主色/材质/层次/纹样/配饰/磨损；\n"
         "3. appearance_lock 必须是英文，覆盖脸型骨相、眉形、眼型、瞳色、鼻梁、唇形、下颌线、"
         "耳廓、标志性特征、肤色、服装主色、材质、层次、纹样、配饰、磨损 16 类；"
+        "必须显式写出清晰可读的类别英文词（如 brows/eyebrows、ear/ears、accessories/belt/hairpin、wear/frayed/clean 等）；"
         "不得出现任何汉字，人名写拼音；数字必须与 height_cm/age 一致；\n"
         "4. short_lock 是英文三段式（发型；骨相；服制主色），不超过 20 词；\n"
         "5. voice 是英文一句，必须同时含音色词（low/rough/clear…）与语速词（pace/measured…）；\n"
@@ -1275,6 +1569,15 @@ def _batch_system_prompt(batch: str) -> str:
         "禁「统一着装」空话；demographics 写年龄性别构成；height_band 写身高区间与体格；"
         "headcount 必须**含人数带**（如「同框 3~5 人，最多 10 人」）；scene_bind 绑 SCN- 图号；"
         "grade 默认 B 级；**不许写任何个体五官、名字、台词**——有台词或特写者先升 CHR-。"
+        + (
+            "9. 角色 height_cm 必须为 140~210 的正整数，head_ratio 必须为 5~9 的正数"
+            "（成年/少年默认 7 或 7.5），age 必须为正整数；原著或设定卡未写明具体岁数时，"
+            "必须依据身份与年龄词推定合理正整数——儿童 8~12、少年/杂役或年轻弟子 15~18、"
+            "青年 20~30、中年 35~50、老年 55~75；严禁输出 null、0、负数或「待定」；"
+            "appearance_lock 中的年龄与身高数字必须与 age/height_cm 一致。\n"
+            if batch == PROMPT_BATCH_CHARACTER else ""
+        )
+        )
         % shape
     ) + _contract_suffix()
 
@@ -1320,7 +1623,7 @@ def _batch_user_prompt(project: str, chapter: int, batch: str,
                         if not _same_entity(sib_name, item["name"])]
             lines.extend(_character_context_lines(
                 face, siblings,
-                _identity_context_line(reg, item["code"], item["name"]),
+                _identity_context_line(reg, item["code"], item["name"], chapter=chapter),
                 _source_excerpt(source_text, item["name"]), genre))
         elif item["kind"] == "scene":
             excerpt = _scene_source_excerpt(source_text, item["name"])
@@ -1375,63 +1678,65 @@ def fill_prompts(
     kind_stats = {kind: {"ok": 0, "failed": 0} for kind in KIND_CN_ITEM}
 
     for batch_key, kinds in batches:
-        items = [t for t in targets if t["kind"] in kinds]
-        if not items:
+        all_items = [t for t in targets if t["kind"] in kinds]
+        if not all_items:
             continue
-        info = {"batch": batch_key, "phase": PROMPT_PHASE,
-                "items": [{"code": t["code"], "name": t["name"]} for t in items]}
-        if on_batch_start is not None:
-            _safe_call(on_batch_start, info)
-        raw = ""
-        batch_ok = False
-        written = 0
-        try:
+        for chunk_start in range(0, len(all_items), PROMPT_BATCH_CHUNK_SIZE):
+            items = all_items[chunk_start:chunk_start + PROMPT_BATCH_CHUNK_SIZE]
+            info = {"batch": batch_key, "phase": PROMPT_PHASE,
+                    "items": [{"code": t["code"], "name": t["name"]} for t in items]}
+            if on_batch_start is not None:
+                _safe_call(on_batch_start, info)
+            raw = ""
+            batch_ok = False
+            written = 0
             try:
-                raw = call_model(info, build_messages(project, target_chapter, batch_key, items, data))
-                batch_ok = True
-            except InterruptedError:
-                notes.append("提示词生成已停止，已写回的条目保留；可重新提取补全")
-                return counts, notes
-            except Exception as exc:
-                if is_account_balance_error(exc):
-                    notes.append(BALANCE_NOTE)
+                try:
+                    raw = call_model(info, build_messages(project, target_chapter, batch_key, items, data))
+                    batch_ok = True
+                except InterruptedError:
+                    notes.append("提示词生成已停止，已写回的条目保留；可重新提取补全")
                     return counts, notes
-                notes.append("本批提示词生成失败：%s；可重新提取补全" % str(exc)[:120])
+                except Exception as exc:
+                    if is_account_balance_error(exc):
+                        notes.append(BALANCE_NOTE)
+                        return counts, notes
+                    notes.append("本批提示词生成失败：%s；可重新提取补全" % str(exc)[:120])
 
-            rows = parse_jsonl(raw) if batch_ok else []
-            by_code: Dict[str, Dict[str, Any]] = {}
-            for row in rows:
-                code = str(row.get("code") or "").strip().upper()
-                if code:
-                    by_code[code] = row
+                rows = parse_jsonl(raw) if batch_ok else []
+                by_code: Dict[str, Dict[str, Any]] = {}
+                for row in rows:
+                    code = str(row.get("code") or "").strip().upper()
+                    if code:
+                        by_code[code] = row
 
-            parsed = [t for t in items if t["code"] in by_code]
-            for index, target in enumerate(items):
-                kind = target["kind"]
-                row = by_code.get(target["code"])
-                if row is None:
-                    counts["failed"] += 1
-                    kind_stats[kind]["failed"] += 1
-                    notes.append("第 %s 条提示词没生成：模型输出里没有这一条；可重新提取补全"
-                                 % target["code"])
-                    continue
-                ok, reason = _write_one(project, target, row)
-                if ok:
-                    counts["ok"] += 1
-                    kind_stats[kind]["ok"] += 1
-                    written += 1
-                else:
-                    counts["failed"] += 1
-                    kind_stats[kind]["failed"] += 1
-                    notes.append("第 %s 条提示词没生成：%s；可重新提取补全"
-                                 % (target["code"], reason))
+                parsed = [t for t in items if t["code"] in by_code]
+                for index, target in enumerate(items):
+                    kind = target["kind"]
+                    row = by_code.get(target["code"])
+                    if row is None:
+                        counts["failed"] += 1
+                        kind_stats[kind]["failed"] += 1
+                        notes.append("第 %s 条提示词没生成：模型输出里没有这一条；可重新提取补全"
+                                     % target["code"])
+                        continue
+                    ok, reason = _write_one(project, target, row)
+                    if ok:
+                        counts["ok"] += 1
+                        kind_stats[kind]["ok"] += 1
+                        written += 1
+                    else:
+                        counts["failed"] += 1
+                        kind_stats[kind]["failed"] += 1
+                        notes.append("第 %s 条提示词没生成：%s；可重新提取补全"
+                                     % (target["code"], reason))
 
-            if batch_ok and len(parsed) < len(items):
-                notes.append("本章%s提示词只生成了前 %d 条，其余保持占位，可重新提取补全"
-                             % (_BATCH_LABEL[batch_key], len(parsed)))
-        finally:
-            if on_batch_finish is not None:
-                _safe_call(on_batch_finish, info, bool(batch_ok and written), written)
+                if batch_ok and len(parsed) < len(items):
+                    notes.append("本章%s提示词只生成了前 %d 条，其余保持占位，可重新提取补全"
+                                 % (_BATCH_LABEL[batch_key], len(parsed)))
+            finally:
+                if on_batch_finish is not None:
+                    _safe_call(on_batch_finish, info, bool(batch_ok and written), written)
 
     if counts["ok"]:
         notes.append("✓ 已生成 %d 条提示词并写入 registry（人物 %d / 群像 %d / 场景 %d / 道具 %d）"
@@ -1449,11 +1754,12 @@ def _safe_call(callback: Callable[..., Any], *args: Any) -> None:
         pass
 
 
-def _memory_skeleton_block(project: str, kind: str, code: str, name: str) -> str:
+def _memory_skeleton_block(project: str, kind: str, code: str, name: str,
+                           registry: Any = None) -> str:
     """当 registry 字符尚未填充四格板/母图小节时，构造内存骨架块供 `_render_character` 校验。"""
     from studio_core import asset_render, asset_store, build_assets
 
-    reg = asset_store.load_registry(project, strict=False)
+    reg = registry if registry is not None else asset_store.load_registry(project, strict=False)
     ident = next(
         (
             i
@@ -1480,8 +1786,28 @@ def _memory_skeleton_block(project: str, kind: str, code: str, name: str) -> str
 def _write_one(project: str, target: Dict[str, str], row: Dict[str, Any]
                ) -> Tuple[bool, str]:
     """内存渲染 + A1–A11 预校验 + 写回 registry `prompt_locks`（绝不写 MD 文件）。"""
+    from studio_core import asset_store
+
     kind = target["kind"]
-    block_text = _memory_skeleton_block(project, kind, target["code"], target["name"])
+    reg = asset_store.load_registry(project, strict=False)
+    ident = next(
+        (
+            item for item in reg.identities.values()
+            if (target["code"] and item.base_code == target["code"].upper())
+            or (target["name"] and _same_entity(item.canonical_name, target["name"]))
+        ),
+        None,
+    )
+    block_text = _memory_skeleton_block(project, kind, target["code"], target["name"], registry=reg)
+    if kind == "character" and ident is not None:
+        master = check_assets_lock.section(block_text, "母图")
+        if not master.strip() or TODO_MARK in master or "按块内内容落进画面" in master or "按锚定三件套与设定" in master:
+            composed, _reason = _render_character(
+                target["code"], target["name"], block_text, row,
+                project=project, static_traits=_trait_static_cues(ident.traits),
+            )
+            if composed:
+                block_text = composed
 
     new_block, reason = render_block(kind, target["code"], target["name"], block_text, row)
     if new_block is None:
@@ -1784,7 +2110,9 @@ def cmd_selftest(_args: Any = None) -> int:
         assert "左脸颊一道三厘米旧疤" in user_text, user_text
         assert "③ 外观 10 项尚无定稿" in user_text, user_text
         assert "已定稿外观 10 项" not in user_text, user_text
-        assert user_text.count("3D CG stylized") == 1, "STYLE 块在单个提示词内只注入一次"
+        # 此阶段画风气文件只有英文 STYLE 块（无「资产图画风句」小节）：
+        # 资产生图提示词绝不注入英文 STYLE 块（R1 单注入语义）
+        assert "3D CG stylized" not in user_text, "资产生图不得注入英文 STYLE 块：%s" % user_text
         for glued in ("。，", "，。", "。。", "，，", "、、", "；；"):
             assert glued not in user_text, "提示词出现标点粘连 %r" % glued
         assert _strip_punct_glue("压平光影。，她转身") == "压平光影。她转身"
@@ -1806,6 +2134,10 @@ def cmd_selftest(_args: Any = None) -> int:
         assert "男性角色默认长发" in genre_text and "短发仅限现代题材或原文写明" in genre_text, \
             genre_text
         assert "禁现代便服" in genre_text, genre_text
+        # 资产图画风句只注入一次（中文画风句进提示词，英文 STYLE 块绝不注入）
+        assert genre_text.count("国风玄幻游戏美术") == 1, \
+            "资产图画风句在单个提示词内只注入一次：%s" % genre_text
+        assert "3D CG stylized" not in genre_text, "资产生图不得注入英文 STYLE 块"
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

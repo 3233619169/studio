@@ -25,6 +25,7 @@ from studio_core import (
 from studio_core.contracts import (
     AssetDeps,
     AssetRegistry,
+    CharacterTrait,
     Identity,
     Look,
     Mark,
@@ -34,7 +35,15 @@ from studio_core.contracts import (
 from studio_core.storyboard_compiler import load_storyboard
 
 _FULL_SIZES = frozenset(("全景", "远景", "大全景"))
-_FULL_ACTION_RE = re.compile(r"全身|走远|站起|奔驰")
+_FULL_ACTION_RE = re.compile(
+    r"全身|走远|站起|奔驰|走路|行走|步行|走近|走来|走出|走进|离去|迈步|跛|瘸|拄拐|轮椅|义肢|"
+    r"奔跑|小跑|踱步|起立|转身走|walk|limp|cane|wheelchair",
+    re.IGNORECASE)
+# 「涉移动/站立」判定：force_full_body_for_motion 时的宽松动作面
+_MOTION_STANCE_RE = re.compile(
+    r"走|步|行|跑|奔|冲|退|迈|踏|跨|转|移动|移步|站|立|起身|起立|走来|走近|离去|"
+    r"walk|step|run|move|stand|rise|approach|turn|enter|exit",
+    re.IGNORECASE)
 _SIDE_ACTION_RE = re.compile(r"侧身|侧脸|侧对|斜侧")
 _SIDE_MOVE_RE = re.compile(r"横移|环绕")
 _BACK_ACTION_RE = re.compile(r"背对|背影|转身离去|走向深处")
@@ -136,6 +145,88 @@ def active_marks(
     outfit = [m for m in rows if m.target == "outfit" and m.mark_id in added]
     concealed = set(look.concealed_marks or []) if look is not None else set()
     return [m for m in (body + outfit) if m.mark_id not in concealed]
+
+
+def resolve_active_traits_for_entity(
+    ident: Identity,
+    chapter: int,
+    segment: Optional[int] = None,
+) -> List[CharacterTrait]:
+    """实体视角的活跃 traits：与 `active_marks` 相同的 `[since, clear)` 半开区间。"""
+    point = (int(chapter), int(segment or 1))
+    rows: List[CharacterTrait] = []
+    for t in ident.traits:
+        since_pt = (int(t.since.chapter), int(t.since.segment or 1))
+        if point < since_pt:
+            continue
+        if t.clear is not None:
+            clear_pt = (int(t.clear.chapter), int(t.clear.segment or 1))
+            if point >= clear_pt:
+                continue
+        rows.append(t)
+    return rows
+
+
+def active_traits(
+    registry: AssetRegistry,
+    entity_id: str,
+    chapter: int,
+    segment: Optional[int] = None,
+) -> List[CharacterTrait]:
+    """registry 视角的活跃 traits（merge 后自动跟随 target 身份）。"""
+    ident = _follow_target_identity(registry, entity_id) or registry.identities.get(entity_id)
+    if not ident:
+        return []
+    return resolve_active_traits_for_entity(ident, int(chapter), segment)
+
+
+# trait 触发场景 → 确定性中英双语动作词（分镜/提示词按镜触发补强用）
+_TRAIT_TRIGGER_RES: Dict[str, "re.Pattern[str]"] = {
+    "locomotion": re.compile(
+        r"走|步|行|跑|奔|冲|退|迈|踏|进|出|转|跨|爬|登|落|瘸|跛|拐|踱|起立|起身|走近|走进|走出|离去|"
+        r"\b(walk|walks|walking|step|steps|limp|limps|limping|drag|run|runs|stride|strides|"
+        r"enter|enters|exit|exits|turn|turns|cross|approach|retreat|hobble)\b",
+        re.IGNORECASE),
+    "standing": re.compile(
+        r"站|立|停|守|对峙|伫立|\b(stand|stands|standing|rise|rises|wait|halt)\b",
+        re.IGNORECASE),
+    "hand_action": re.compile(
+        r"拿|抓|握|递|接|端|写|举|拔|挥|拍|推|拉|摸|持|拄|"
+        r"\b(hold|holds|grab|grabs|pick|write|draw|lift|reach|grip|grips|lean|leaning)\b",
+        re.IGNORECASE),
+    "speaking": re.compile(
+        r"说|讲|喊|叫|问|答|笑|哭|喘|低语|开口|"
+        r"\b(speak|speaks|say|says|talk|whisper|shout|murmur)\b",
+        re.IGNORECASE),
+    "listening": re.compile(
+        r"听|侧耳|循声|回头|\b(listen|listens|hear|hears|turn)\b",
+        re.IGNORECASE),
+    "closeup_face": re.compile(
+        r"特写|近景|盯|看|凝视|注视|眯|眨|闭眼|"
+        r"\b(close-up|closeup|gaze|look|looks|stare|stares|eyes|eye)\b",
+        re.IGNORECASE),
+}
+_CLOSEUP_SHOT_SIZES = frozenset(("特写", "大特写", "近景"))
+
+
+def trait_matches_action(trait: CharacterTrait, text: str, shot_size: str = "") -> bool:
+    """判断某镜动作文本是否命中 trait 的触发场景（`always` 恒真）。"""
+    if "always" in trait.triggers:
+        return True
+    norm_text = str(text or "")
+    if shot_size in _CLOSEUP_SHOT_SIZES and "closeup_face" in trait.triggers:
+        return True
+    for trigger in trait.triggers:
+        if trigger == "always":
+            return True
+        if trigger == "closeup_face":
+            if _TRAIT_TRIGGER_RES["closeup_face"].search(norm_text):
+                return True
+            continue
+        pattern = _TRAIT_TRIGGER_RES.get(trigger)
+        if pattern is not None and pattern.search(norm_text):
+            return True
+    return False
 
 
 def _extract_override(
@@ -506,8 +597,14 @@ def derive_ref_needs(
     storyboard: Optional[Dict[str, Any]] = None,
     registry: Optional[AssetRegistry] = None,
     media_index: Optional[Dict[str, Dict[MediaRole, List[Dict[str, Any]]]]] = None,
+    force_full_body_for_motion: bool = False,
 ) -> RefNeeds:
-    """§10.3 确定性推导段级额外参考视图需求（不调用 LLM）。"""
+    """§10.3 确定性推导段级额外参考视图需求（不调用 LLM）。
+
+    `force_full_body_for_motion=True`（本段主体携带 `requires_full_body` 活跃
+    trait，由调用方传入）时，任何涉移动/站立的动作镜都强制索取
+    `full_body_proportion`（R2 全身参考），避免 R1 半身图补全健康双腿。
+    """
     sb = storyboard if storyboard is not None else load_storyboard(project, int(chapter))
     if not isinstance(sb, dict):
         return RefNeeds()
@@ -561,6 +658,12 @@ def derive_ref_needs(
 
         if has_char_or_group and (size in _FULL_SIZES or _FULL_ACTION_RE.search(action)):
             full = True
+        if (
+            force_full_body_for_motion
+            and has_char_or_group
+            and (_FULL_ACTION_RE.search(action) or _MOTION_STANCE_RE.search(action))
+        ):
+            full = True
         if _SIDE_ACTION_RE.search(action) or _SIDE_MOVE_RE.search(move):
             side = True
         if _BACK_ACTION_RE.search(action):
@@ -580,6 +683,85 @@ def derive_ref_needs(
                 break
 
     return RefNeeds(full=full, side=side, back=back, reverse=reverse, state_view=state_view)
+
+
+def format_storyboard_assets_context(
+    project_dir: str,
+    chapter: int,
+    segment: Optional[int] = None,
+    limit: int = 60,
+) -> str:
+    """分镜导演上下文：全量资产结构化卡片（本章出场优先，取消 [:15]/[:12] 强截断）。
+
+    为每个角色输出持久 traits / 活跃 marks / 音色 / 造型摘要，供分镜 LLM 把
+    人物体征落进具体动作与神态；场景/道具输出一行摘要。
+    """
+    reg = asset_store.load_registry(project_dir, strict=False)
+    if not reg.identities:
+        return ""
+
+    seg = int(segment or 1)
+    in_chapter: List[Identity] = []
+    others: List[Identity] = []
+    for ident in sorted(reg.identities.values(), key=lambda x: x.base_code):
+        if ident.merged_into or ident.status != "active":
+            continue
+        ent_looks = [lk for lk in reg.looks.values() if lk.entity_id == ident.entity_id]
+        visible = bool(ent_looks) and any(int(lk.from_point.chapter) <= int(chapter) for lk in ent_looks)
+        has_state = bool(resolve_active_traits_for_entity(ident, int(chapter), seg)) or bool(
+            active_marks(reg, ident.entity_id, None, int(chapter), seg)
+        )
+        if visible or has_state:
+            in_chapter.append(ident)
+        else:
+            others.append(ident)
+
+    ordered = (in_chapter + others)[:max(1, int(limit))]
+
+    def _active_look(eid: str) -> Optional[Look]:
+        try:
+            res = resolve_look(reg, eid, int(chapter), seg)
+        except ValueError:
+            res = None
+        return res.look if res is not None else None
+
+    lines: List[str] = []
+    for ident in ordered:
+        code = ident.base_code
+        aliases = [n.text for n in ident.names if n.kind != "canonical" and n.text != ident.canonical_name]
+        alias_txt = "（别名：%s）" % "、".join(aliases[:4]) if aliases else ""
+        if ident.kind in ("character", "group"):
+            look = _active_look(ident.entity_id)
+            look_txt = "%s %s" % (look.look_id, look.label) if look else "未定妆"
+            voice = ident.prompt_locks.voice.strip() if ident.prompt_locks else ""
+            lines.append(
+                "- %s：%s%s｜当前造型：%s｜音色：%s"
+                % (code, ident.canonical_name, alias_txt, look_txt, voice or "未定")
+            )
+            traits = resolve_active_traits_for_entity(ident, int(chapter), seg)
+            for t in traits:
+                trigger = "+".join(t.triggers)
+                lines.append(
+                    "  · 持久特征[必须体现在相关动作/神态/声音中]：%s -> %s (trigger=%s%s)"
+                    % (t.label_cn, t.visual_cue_cn or t.label_cn, trigger,
+                       ", requires_full_body" if t.requires_full_body else "")
+                )
+            marks = active_marks(reg, ident.entity_id, look, int(chapter), seg)
+            for m in marks:
+                lines.append("  · 当前阶段状态：%s · %s (%s)" % (m.zone, m.label, m.severity))
+            summary = ""
+            if look is not None:
+                summary = str(look.design_text or "").strip()
+            if not summary and ident.prompt_locks:
+                summary = str(ident.prompt_locks.face or ident.prompt_locks.body or "").strip()
+            if summary:
+                lines.append("  · 外观摘要：%s" % summary[:120])
+        else:
+            look = _active_look(ident.entity_id)
+            summary = str(look.design_text or "").strip()[:120] if look is not None else ""
+            lines.append("- %s：%s%s｜%s" % (code, ident.canonical_name, alias_txt, summary or "未定妆"))
+
+    return "\n".join(lines)
 
 
 def _cast_rank_for(project: str, ident: Identity) -> str:

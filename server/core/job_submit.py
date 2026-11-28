@@ -8,6 +8,7 @@ model; the browser then subscribes to ``/api/tasks/{id}/events``.
 
 from __future__ import annotations
 
+import threading
 import uuid
 from typing import Any, Dict, Optional
 
@@ -26,6 +27,24 @@ WORKER_OFFLINE_DETAIL = {
         "请先运行 scripts/start_worker.ps1 后重试。"
     ),
 }
+WORKER_RESTARTING_DETAIL = {
+    "code": "worker.restarting",
+    "message": "Worker 正在重启，请稍后重新提交任务。",
+}
+
+_worker_restart_lock = threading.Lock()
+_worker_restart_pending = False
+
+
+def worker_restart_pending() -> bool:
+    with _worker_restart_lock:
+        return _worker_restart_pending
+
+
+def set_worker_restart_pending(pending: bool) -> None:
+    global _worker_restart_pending
+    with _worker_restart_lock:
+        _worker_restart_pending = bool(pending)
 
 
 def ensure_worker_online(db_path: Optional[str] = None) -> None:
@@ -34,6 +53,8 @@ def ensure_worker_online(db_path: Optional[str] = None) -> None:
     向 SQLite 插入注定卡死的 queued 记录只会让用户对着「进行中」空转，
     还可能消耗付费令牌；这里直接 503 让前端给出可执行的指引。
     """
+    if worker_restart_pending():
+        raise HTTPException(status_code=503, detail=dict(WORKER_RESTARTING_DETAIL))
     if not workers_online(db_path=db_path):
         raise HTTPException(status_code=503, detail=dict(WORKER_OFFLINE_DETAIL))
 

@@ -242,12 +242,20 @@ class HealthResponse(ApiModel):
     # Worker 存活感知：前端据此展示「Worker 离线」告警并阻断入队重试。
     worker_online: bool = False
     worker_count: int = 0
+    worker_ids: List[str] = Field(default_factory=list)
 
 
 class RestartResponse(ApiModel):
     ok: bool
     restarting: bool
     instance_id: str
+    message: str
+
+
+class WorkerRestartResponse(ApiModel):
+    ok: bool
+    restarting: bool
+    worker_count: int
     message: str
 
 

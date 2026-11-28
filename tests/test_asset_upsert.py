@@ -54,7 +54,7 @@ def test_upsert_replaces_section_and_keeps_card_fields(tmp_path):
                                           f"第 {i} 版母图提示词：深景深，纯白，3:4。")
     reg = asset_store.load_registry(p, strict=True)
     assert len(reg.identities) == 1
-    assert "第 9 版母图提示词" in (reg.identities["ENT-CHR-001"].prompt_locks.outfit_form or "")
+    assert "第 9 版母图提示词" in (reg.identities["ENT-CHR-001"].prompt_locks.master_prompt or "")
     rendered = asset_render.render_prompt_md(p, "character", registry=reg, write=False)
     assert rendered.count("## 角色：叶飞") == 1
 
@@ -72,7 +72,7 @@ def test_update_prompt_api_autofills_and_upserts(tmp_path):
     assert any("深景深" in x for x in body["validation"]["auto_fixed"])
     from studio_core import asset_store
     reg = asset_store.load_registry(p, strict=True)
-    assert "叶飞半身像" in (reg.identities["ENT-CHR-001"].prompt_locks.outfit_form or "")
+    assert "叶飞半身像" in (reg.identities["ENT-CHR-001"].prompt_locks.master_prompt or "")
 
 
 def test_update_prompt_api_422_when_source_fields_missing(tmp_path):

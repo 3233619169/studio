@@ -24,6 +24,24 @@ EntityStatus = Literal["active", "retired"]
 MarkTarget = Literal["body", "outfit"]
 MarkSeverity = Literal["light", "medium", "heavy"]
 
+TraitCategory = Literal[
+    "gait_disability",
+    "posture_body",
+    "micro_habit",
+    "vocal_speech",
+    "prop_dependency",
+    "sensory_limit",
+]
+TraitTrigger = Literal[
+    "locomotion",
+    "standing",
+    "hand_action",
+    "speaking",
+    "listening",
+    "closeup_face",
+    "always",
+]
+
 MediaRole = Literal[
     "appearance",
     "state_view",
@@ -100,6 +118,24 @@ class Mark(BaseModel):
     clear: MarkPoint | None = None
 
 
+class CharacterTrait(BaseModel):
+    """跨章持久物理/行为/感官/语言特征（运动学锁），与一次性 `Mark` 相区分。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    trait_id: str = Field(pattern=r"^T-\d{2,}$")
+    category: TraitCategory
+    label_cn: str = Field(min_length=1)
+    visual_cue_cn: str = ""
+    kinematic_en: str = ""
+    triggers: list[TraitTrigger] = Field(default_factory=lambda: ["always"])
+    requires_full_body: bool = False
+    since: FromPoint
+    clear: MarkPoint | None = None
+    evidence: str = ""
+    fact_status: FactStatus = "script"
+
+
 class GroupCount(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -117,6 +153,11 @@ class PromptLocks(BaseModel):
     outfit_detail: str = ""
     silhouette: str = ""
     voice: str = ""
+    behavior_cn: str = ""
+    behavior_en: str = ""
+    master_prompt: str = ""
+    four_panel_prompt: str = ""
+    updated_at: str = ""
     source_lock_hash: str | None = None
     fact_status: FactStatus = "script"
 
@@ -137,7 +178,9 @@ class Identity(BaseModel):
     retired_at_chapter: int | None = Field(default=None, ge=1)
     merged_into: str | None = None
     marks: list[Mark] = Field(default_factory=list)
+    traits: list[CharacterTrait] = Field(default_factory=list)
     distinct_from: list[str] = Field(default_factory=list)
+    updated_at: str | None = None
 
     @field_validator("base_code")
     @classmethod
@@ -174,6 +217,8 @@ class Look(BaseModel):
     fact_status: FactStatus = "script"
     status: EntityStatus = "active"
     retired_at_chapter: int | None = Field(default=None, ge=1)
+    master_prompt: str = ""
+    updated_at: str | None = None
 
     @field_validator("uid")
     @classmethod
@@ -315,6 +360,10 @@ class RegistryEvent(BaseModel):
         "look.retire",
         "mark.add",
         "mark.clear",
+        "trait.add",
+        "trait.update",
+        "trait.clear",
+        "trait.remove",
         "proposal.add",
         "proposal.resolve",
         "batch",
@@ -562,6 +611,8 @@ class AssetMediaItemResponse(BaseModel):
     provider_policy: ProviderPolicy = "unknown"
     frame_key: FrameKey | None = None
     video_ready: bool = False
+    created_at: str = ""
+    reviewed_at: str | None = None
 
 
 class AssetListResponse(BaseModel):
@@ -694,6 +745,50 @@ class ClearMarkOp(BaseModel):
     clear: MarkPoint
 
 
+class AddTraitOp(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["add_trait"]
+    entity_id: str
+    trait: CharacterTrait
+
+
+class UpdateTraitOp(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["update_trait"]
+    entity_id: str
+    trait_id: str
+    category: TraitCategory | None = None
+    label_cn: str | None = None
+    visual_cue_cn: str | None = None
+    kinematic_en: str | None = None
+    triggers: list[TraitTrigger] | None = None
+    requires_full_body: bool | None = None
+    since: FromPoint | None = None
+    clear: MarkPoint | None = None
+    clear_end: bool = False
+    evidence: str | None = None
+    fact_status: FactStatus | None = None
+
+
+class ClearTraitOp(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["clear_trait"]
+    entity_id: str
+    trait_id: str
+    clear: MarkPoint
+
+
+class RemoveTraitOp(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["remove_trait"]
+    entity_id: str
+    trait_id: str
+
+
 class MergeIdentityOp(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -733,6 +828,10 @@ RegistryOp = Annotated[
         ConfirmNameOp,
         AddMarkOp,
         ClearMarkOp,
+        AddTraitOp,
+        UpdateTraitOp,
+        ClearTraitOp,
+        RemoveTraitOp,
         MergeIdentityOp,
         SplitIdentityOp,
         SetProposalOp,

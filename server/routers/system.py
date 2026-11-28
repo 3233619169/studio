@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import os
+import signal
+import socket
 import sys
 import threading
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from server.api_contract import contract_router
@@ -20,18 +22,21 @@ except ImportError:
     pipeline_spec = None
 
 from server.config import load_config, save_config
-from server.core.db import cancel_by_id_or_request_id
+from server import worker_supervisor
+from server.core import job_submit
+from server.core.db import cancel_by_id_or_request_id, list_jobs, workers_online
 from server.core.pricing import quote
 from server.core.provider_router import ProviderRouter
 from server.core.task_manager import task_manager
 from server.runtime import INSTANCE_ID, RESTART_EXIT_CODE
-from server.schemas import OkResponse, PaidPreview, RestartResponse, SettingsResponse
+from server.schemas import OkResponse, PaidPreview, RestartResponse, SettingsResponse, WorkerRestartResponse
 from server.state import get_active_project_dir, get_workspace_root
 
 router = contract_router(tags=["System"])
 
 _restart_lock = threading.Lock()
 _restart_pending = False
+_worker_restart_lock = threading.Lock()
 
 
 def restart_pending() -> bool:
@@ -109,6 +114,25 @@ async def get_pipeline_manifest(
     }
 
 
+def _signal_local_worker_processes(workers: List[Dict[str, Any]]) -> None:
+    local_hostname = socket.gethostname()
+    errors = []
+    for worker in workers:
+        if worker.get("hostname") != local_hostname:
+            continue
+        pid = int(worker.get("pid") or 0)
+        if pid <= 0 or pid == os.getpid():
+            continue
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            continue
+        except OSError as exc:
+            errors.append(f"pid={pid}: {exc}")
+    if errors:
+        raise RuntimeError("；".join(errors))
+
+
 @router.post("/api/system/restart", response_model=RestartResponse)
 async def restart_system():
     """请求 API 进程退出并由启动器重启。
@@ -134,6 +158,46 @@ async def restart_system():
         "message": ("API 服务即将重启（开发热重载）；worker 中的排队任务继续执行"
                     if dev_reload else "API 服务即将重启；worker 中的排队任务继续执行"),
     }
+
+
+@router.post("/api/system/restart-worker", response_model=WorkerRestartResponse)
+async def restart_worker():
+    """仅在台账为空时重启 Worker；新提交在切换窗口内熔断，防止重复付费。"""
+    with _worker_restart_lock:
+        if job_submit.worker_restart_pending():
+            raise HTTPException(status_code=409, detail="Worker 重启已在进行中")
+
+        online = workers_online()
+        if not online:
+            raise HTTPException(status_code=409, detail="Worker 当前不在线，无法重启")
+
+        job_submit.set_worker_restart_pending(True)
+        try:
+            queued, _ = list_jobs(status="queued", limit=1)
+            running, _ = list_jobs(status="running", limit=1)
+            if queued or running:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Worker 队列仍有排队中或运行中的任务，请等待任务清空后再重启",
+                )
+
+            worker_ids = [worker["worker_id"] for worker in online]
+            worker_supervisor.request_worker_restart(worker_ids)
+            worker_supervisor.note_worker_restart()
+            _signal_local_worker_processes(online)
+
+            return {
+                "ok": True,
+                "restarting": True,
+                "worker_count": len(online),
+                "message": "Worker 重启已请求；API 与页面保持在线",
+            }
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Worker 重启失败：{exc}") from exc
+        finally:
+            job_submit.set_worker_restart_pending(False)
 
 
 @router.get("/api/config/get-settings", response_model=SettingsResponse)

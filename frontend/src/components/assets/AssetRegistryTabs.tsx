@@ -6,6 +6,7 @@ import { LookEditorDialog } from "@/components/assets/LookEditorDialog"
 import { MediaGrid } from "@/components/assets/MediaGrid"
 import { ProposalQueueView } from "@/components/assets/ProposalQueueView"
 import { RefPlanPreview } from "@/components/assets/RefPlanPreview"
+import { traitLifecycleText, TRAIT_CATEGORY_LABEL } from "@/components/assets/traitLabels"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -259,7 +260,7 @@ export function AssetRegistryTabs({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
                 <div className="rounded border border-border/50 bg-muted/15 p-2 space-y-1">
                   <div className="font-medium text-muted-foreground">名册与别名 (names)</div>
                   <div className="flex flex-wrap gap-1">
@@ -283,6 +284,38 @@ export function AssetRegistryTabs({
                       ))}
                     </div>
                   )}
+                </div>
+                <div className="rounded border border-border/50 bg-muted/15 p-2 space-y-1">
+                  <div className="font-medium text-muted-foreground">
+                    持久特征 (traits · {(selectedIdentity.traits || []).length})
+                  </div>
+                  {(selectedIdentity.traits || []).length === 0 ? (
+                    <span className="text-muted-foreground">暂无跨章持久特征</span>
+                  ) : (
+                    <div className="space-y-1">
+                      {(selectedIdentity.traits || []).map((t) => (
+                        <div key={t.trait_id} className="rounded border border-border/50 bg-background px-1.5 py-1">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="font-mono text-muted-foreground">{t.trait_id}</span>
+                            <Badge variant="secondary" size="sm">
+                              {TRAIT_CATEGORY_LABEL[t.category] ?? t.category}
+                            </Badge>
+                            <span className="text-foreground">{t.label_cn}</span>
+                            {t.requires_full_body ? (
+                              <Badge variant="info" size="sm">R2 全身</Badge>
+                            ) : null}
+                          </div>
+                          <div className="text-muted-foreground">
+                            {traitLifecycleText(t)}
+                            {t.visual_cue_cn ? ` · ${t.visual_cue_cn}` : ""}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {selectedIdentity.prompt_locks?.behavior_cn ? (
+                    <div className="text-muted-foreground">行为锁：{selectedIdentity.prompt_locks.behavior_cn}</div>
+                  ) : null}
                 </div>
                 <div className="rounded border border-border/50 bg-muted/15 p-2 space-y-1">
                   <div className="font-medium text-muted-foreground">所属造型 (looks · {selectedLooks.length})</div>

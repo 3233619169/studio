@@ -661,6 +661,13 @@ export interface paths {
      */
     post: operations["restart_system_api_system_restart_post"];
   };
+  "/api/system/restart-worker": {
+    /**
+     * Restart Worker
+     * @description 仅在台账为空时重启 Worker；新提交在切换窗口内熔断，防止重复付费。
+     */
+    post: operations["restart_worker_api_system_restart_worker_post"];
+  };
   "/api/tasks": {
     /**
      * Query Tasks
@@ -880,12 +887,23 @@ export interface components {
        */
       op: "add_name";
     };
+    /** AddTraitOp */
+    AddTraitOp: {
+      /** Entity Id */
+      entity_id: string;
+      /**
+       * Op
+       * @constant
+       */
+      op: "add_trait";
+      trait: components["schemas"]["CharacterTrait"];
+    };
     /** AssetBatchMutationRequest */
     AssetBatchMutationRequest: {
       /** Expected Revision */
       expected_revision: number;
       /** Ops */
-      ops: (components["schemas"]["AddIdentityOp"] | components["schemas"]["UpdateIdentityOp"] | components["schemas"]["AddLookOp"] | components["schemas"]["UpdateLookOp"] | components["schemas"]["RekeyLookOp"] | components["schemas"]["RetireLookOp"] | components["schemas"]["AddNameOp"] | components["schemas"]["ConfirmNameOp"] | components["schemas"]["AddMarkOp"] | components["schemas"]["ClearMarkOp"] | components["schemas"]["MergeIdentityOp"] | components["schemas"]["SplitIdentityOp"] | components["schemas"]["SetProposalOp"])[];
+      ops: (components["schemas"]["AddIdentityOp"] | components["schemas"]["UpdateIdentityOp"] | components["schemas"]["AddLookOp"] | components["schemas"]["UpdateLookOp"] | components["schemas"]["RekeyLookOp"] | components["schemas"]["RetireLookOp"] | components["schemas"]["AddNameOp"] | components["schemas"]["ConfirmNameOp"] | components["schemas"]["AddMarkOp"] | components["schemas"]["ClearMarkOp"] | components["schemas"]["AddTraitOp"] | components["schemas"]["UpdateTraitOp"] | components["schemas"]["ClearTraitOp"] | components["schemas"]["RemoveTraitOp"] | components["schemas"]["MergeIdentityOp"] | components["schemas"]["SplitIdentityOp"] | components["schemas"]["SetProposalOp"])[];
       /** Plan Hash */
       plan_hash?: string | null;
     };
@@ -947,6 +965,11 @@ export interface components {
        * @default
        */
       aspect_ratio?: string;
+      /**
+       * Created At
+       * @default
+       */
+      created_at?: string;
       /** File */
       file: string;
       frame_key?: components["schemas"]["FrameKey"] | null;
@@ -967,6 +990,8 @@ export interface components {
        * @enum {string}
        */
       provider_policy?: "unknown" | "anime" | "real_face_authorized" | "real_face_unauthorized" | "trusted_model_output";
+      /** Reviewed At */
+      reviewed_at?: string | null;
       /**
        * Role
        * @enum {string}
@@ -1178,6 +1203,51 @@ export interface components {
       videos_count: number;
       [key: string]: unknown;
     };
+    /**
+     * CharacterTrait
+     * @description 跨章持久物理/行为/感官/语言特征（运动学锁），与一次性 `Mark` 相区分。
+     */
+    CharacterTrait: {
+      /**
+       * Category
+       * @enum {string}
+       */
+      category: "gait_disability" | "posture_body" | "micro_habit" | "vocal_speech" | "prop_dependency" | "sensory_limit";
+      clear?: components["schemas"]["MarkPoint"] | null;
+      /**
+       * Evidence
+       * @default
+       */
+      evidence?: string;
+      /**
+       * Fact Status
+       * @default script
+       * @enum {string}
+       */
+      fact_status?: "script" | "proposal" | "confirmed";
+      /**
+       * Kinematic En
+       * @default
+       */
+      kinematic_en?: string;
+      /** Label Cn */
+      label_cn: string;
+      /**
+       * Requires Full Body
+       * @default false
+       */
+      requires_full_body?: boolean;
+      since: components["schemas"]["FromPoint"];
+      /** Trait Id */
+      trait_id: string;
+      /** Triggers */
+      triggers?: ("locomotion" | "standing" | "hand_action" | "speaking" | "listening" | "closeup_face" | "always")[];
+      /**
+       * Visual Cue Cn
+       * @default
+       */
+      visual_cue_cn?: string;
+    };
     /** ClearMarkOp */
     ClearMarkOp: {
       clear: components["schemas"]["MarkPoint"];
@@ -1190,6 +1260,19 @@ export interface components {
        * @constant
        */
       op: "clear_mark";
+    };
+    /** ClearTraitOp */
+    ClearTraitOp: {
+      clear: components["schemas"]["MarkPoint"];
+      /** Entity Id */
+      entity_id: string;
+      /**
+       * Op
+       * @constant
+       */
+      op: "clear_trait";
+      /** Trait Id */
+      trait_id: string;
     };
     /** ComfyTestRequest */
     ComfyTestRequest: {
@@ -1667,6 +1750,8 @@ export interface components {
        * @default 0
        */
       worker_count?: number;
+      /** Worker Ids */
+      worker_ids?: string[];
       /**
        * Worker Online
        * @default false
@@ -1751,6 +1836,10 @@ export interface components {
        * @enum {string}
        */
       status?: "active" | "retired";
+      /** Traits */
+      traits?: components["schemas"]["CharacterTrait"][];
+      /** Updated At */
+      updated_at?: string | null;
     };
     /** ImportAssetPromptRequest */
     ImportAssetPromptRequest: {
@@ -2043,6 +2132,11 @@ export interface components {
       look_id: string;
       /** Marks Added */
       marks_added?: string[];
+      /**
+       * Master Prompt
+       * @default
+       */
+      master_prompt?: string;
       /** Parent Uid */
       parent_uid?: string | null;
       /** Retired At Chapter */
@@ -2055,6 +2149,8 @@ export interface components {
       status?: "active" | "retired";
       /** Uid */
       uid: string;
+      /** Updated At */
+      updated_at?: string | null;
       /**
        * Variant Type
        * @enum {string}
@@ -2332,6 +2428,16 @@ export interface components {
     /** PromptLocks */
     PromptLocks: {
       /**
+       * Behavior Cn
+       * @default
+       */
+      behavior_cn?: string;
+      /**
+       * Behavior En
+       * @default
+       */
+      behavior_en?: string;
+      /**
        * Body
        * @default
        */
@@ -2348,10 +2454,20 @@ export interface components {
        */
       fact_status?: "script" | "proposal" | "confirmed";
       /**
+       * Four Panel Prompt
+       * @default
+       */
+      four_panel_prompt?: string;
+      /**
        * Hair
        * @default
        */
       hair?: string;
+      /**
+       * Master Prompt
+       * @default
+       */
+      master_prompt?: string;
       /**
        * Outfit Detail
        * @default
@@ -2369,6 +2485,11 @@ export interface components {
       silhouette?: string;
       /** Source Lock Hash */
       source_lock_hash?: string | null;
+      /**
+       * Updated At
+       * @default
+       */
+      updated_at?: string;
       /**
        * Voice
        * @default
@@ -2459,6 +2580,18 @@ export interface components {
        * @constant
        */
       op: "rekey_look";
+    };
+    /** RemoveTraitOp */
+    RemoveTraitOp: {
+      /** Entity Id */
+      entity_id: string;
+      /**
+       * Op
+       * @constant
+       */
+      op: "remove_trait";
+      /** Trait Id */
+      trait_id: string;
     };
     /** RepeatCheckRequest */
     RepeatCheckRequest: {
@@ -3413,6 +3546,41 @@ export interface components {
        */
       track?: string;
     };
+    /** UpdateTraitOp */
+    UpdateTraitOp: {
+      /** Category */
+      category?: ("gait_disability" | "posture_body" | "micro_habit" | "vocal_speech" | "prop_dependency" | "sensory_limit") | null;
+      clear?: components["schemas"]["MarkPoint"] | null;
+      /**
+       * Clear End
+       * @default false
+       */
+      clear_end?: boolean;
+      /** Entity Id */
+      entity_id: string;
+      /** Evidence */
+      evidence?: string | null;
+      /** Fact Status */
+      fact_status?: ("script" | "proposal" | "confirmed") | null;
+      /** Kinematic En */
+      kinematic_en?: string | null;
+      /** Label Cn */
+      label_cn?: string | null;
+      /**
+       * Op
+       * @constant
+       */
+      op: "update_trait";
+      /** Requires Full Body */
+      requires_full_body?: boolean | null;
+      since?: components["schemas"]["FromPoint"] | null;
+      /** Trait Id */
+      trait_id: string;
+      /** Triggers */
+      triggers?: (("locomotion" | "standing" | "hand_action" | "speaking" | "listening" | "closeup_face" | "always")[]) | null;
+      /** Visual Cue Cn */
+      visual_cue_cn?: string | null;
+    };
     /** ValidationError */
     ValidationError: {
       /** Context */
@@ -3437,6 +3605,18 @@ export interface components {
        * @description 视频模型标识: seedance25 / seedance20 / h3
        */
       video_model: string;
+    };
+    /** WorkerRestartResponse */
+    WorkerRestartResponse: {
+      /** Message */
+      message: string;
+      /** Ok */
+      ok: boolean;
+      /** Restarting */
+      restarting: boolean;
+      /** Worker Count */
+      worker_count: number;
+      [key: string]: unknown;
     };
   };
   responses: never;
@@ -6276,6 +6456,20 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["RestartResponse"];
+        };
+      };
+    };
+  };
+  /**
+   * Restart Worker
+   * @description 仅在台账为空时重启 Worker；新提交在切换窗口内熔断，防止重复付费。
+   */
+  restart_worker_api_system_restart_worker_post: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["WorkerRestartResponse"];
         };
       };
     };

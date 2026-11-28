@@ -25,10 +25,13 @@ from studio_core.contracts import (
     AddLookOp,
     AddMarkOp,
     AddNameOp,
+    AddTraitOp,
     AssetBatchMutationRequest,
     AssetBatchMutationResponse,
     AssetRegistry,
+    CharacterTrait,
     ClearMarkOp,
+    ClearTraitOp,
     ConfirmNameOp,
     Identity,
     Look,
@@ -38,11 +41,13 @@ from studio_core.contracts import (
     NameEntry,
     Proposal,
     RekeyLookOp,
+    RemoveTraitOp,
     RetireLookOp,
     SetProposalOp,
     SplitIdentityOp,
     UpdateIdentityOp,
     UpdateLookOp,
+    UpdateTraitOp,
 )
 
 LIST_REL = os.path.join("assets", ".asset_list.json")
@@ -280,6 +285,16 @@ def replace_registry(
         return validated
 
 
+def next_trait_id(ident: Identity) -> str:
+    """生成该身份下一个递增 `T-NN` trait 编号。"""
+    max_no = 0
+    for t in ident.traits:
+        m = re.fullmatch(r"T-(\d+)", t.trait_id)
+        if m:
+            max_no = max(max_no, int(m.group(1)))
+    return f"T-{max_no + 1:02d}"
+
+
 def _check_registry_invariants(reg: AssetRegistry) -> None:
     """写前硬不变量（L1-L8, I1-I3, C2），防止坏状态落盘。"""
     confirmed_names: Dict[tuple[str, str], str] = {}
@@ -346,6 +361,22 @@ def _check_registry_invariants(reg: AssetRegistry) -> None:
                     raise AssetValidationError(
                         f"{eid} mark {m.mark_id} clear 点早于 since 点",
                         code="asset.continuity.marks",
+                    )
+
+        # Trait 连续性：trait_id 组内唯一 + clear 不得早于 since
+        seen_trait_ids: set[str] = set()
+        for tr in ident.traits:
+            if tr.trait_id in seen_trait_ids:
+                raise AssetValidationError(
+                    f"{eid} trait_id 重复: {tr.trait_id}",
+                    code="asset.continuity.traits",
+                )
+            seen_trait_ids.add(tr.trait_id)
+            if tr.clear is not None:
+                if (tr.clear.chapter, tr.clear.segment or 0) < (tr.since.chapter, tr.since.segment or 0):
+                    raise AssetValidationError(
+                        f"{eid} trait {tr.trait_id} clear 点早于 since 点",
+                        code="asset.continuity.traits",
                     )
 
         # Look 校验 (L2, L3, L4)
@@ -442,6 +473,20 @@ def _apply_merge_on_registry(
             lk.marks_added = [mark_id_map.get(mid, mid) for mid in lk.marks_added]
             lk.concealed_marks = [mark_id_map.get(mid, mid) for mid in lk.concealed_marks]
 
+    # 2b) traits 按 label_cn 去重迁移并整体重编 T-01, T-02...
+    merged_traits: List[CharacterTrait] = list(tgt.traits)
+    seen_labels = {t.label_cn.strip() for t in merged_traits}
+    for t in src.traits:
+        label = t.label_cn.strip()
+        if not label or label in seen_labels:
+            continue
+        seen_labels.add(label)
+        merged_traits.append(t.model_copy(deep=True))
+    tgt.traits = [
+        CharacterTrait(**{**t.model_dump(), "trait_id": f"T-{idx:02d}"})
+        for idx, t in enumerate(merged_traits, start=1)
+    ]
+
     # 3) names 合并（source canonical -> alias/disguise）
     tgt_norms = {asset_names.normalize_name(n.text): n for n in tgt.names}
     for ne in src.names:
@@ -524,6 +569,7 @@ def _apply_split_on_registry(
     if src.merged_into or src.status == "retired":
         raise AssetValidationError(f"身份 {source_entity_id} 已退场或已合并，不可拆分")
 
+    now = _now_iso()
     new_base_code = _next_base_code(working, src.kind)
     new_eid = asset_codes.entity_id_for(new_base_code)
     new_names = [
@@ -551,9 +597,11 @@ def _apply_split_on_registry(
             else None
         ),
         distinct_from=[source_entity_id],
+        updated_at=now,
     )
     if new_eid not in src.distinct_from:
         src.distinct_from.append(new_eid)
+        src.updated_at = now
     working.identities[new_eid] = new_ident
 
     src_base = next(
@@ -584,6 +632,7 @@ def _apply_split_on_registry(
         face_ref_uid=None,
         era=src_base.era if src_base else None,
         fact_status=src_base.fact_status if src_base else "script",
+        updated_at=now,
     )
     working.looks[new_base_uid] = new_base_look
     if src_base:
@@ -603,6 +652,12 @@ def _apply_split_on_registry(
             seq += 1
             mark_map[m.mark_id] = new_mid
             new_ident.marks.append(Mark(**{**m.model_dump(), "mark_id": new_mid}))
+
+    # traits 深拷贝克隆并重编 T-01...，保持新身份独立
+    new_ident.traits = [
+        CharacterTrait(**{**t.model_dump(), "trait_id": f"T-{idx:02d}"})
+        for idx, t in enumerate(src.traits, start=1)
+    ]
 
     existing_ids = {new_base_code}
     for lk in selected_looks:
@@ -628,6 +683,7 @@ def _apply_split_on_registry(
             conceal=lk.conceal,
             era=lk.era,
             fact_status=lk.fact_status,
+            updated_at=now,
         )
         working.looks[new_uid] = cloned
         clone_map[lk.uid] = new_uid
@@ -680,6 +736,7 @@ def _apply_single_op(
             group_count=op_obj.group_count,
             prompt_locks=op_obj.prompt_locks,
             distinct_from=list(op_obj.distinct_from),
+            updated_at=_now_iso(),
         )
         working.identities[ident.entity_id] = ident
         rec: Dict[str, Any] = {"entity_id": ident.entity_id}
@@ -694,13 +751,14 @@ def _apply_single_op(
             raise AssetValidationError(f"未知 entity_id: {op_obj.entity_id}", code="asset.identity.cardinality")
         allowed = {
             "canonical_name", "cast_ref", "no_portrait", "group_count",
-            "prompt_locks", "status", "retired_at_chapter", "distinct_from",
+            "prompt_locks", "status", "retired_at_chapter", "distinct_from", "updated_at",
         }
         bad = set(op_obj.patch.keys()) - allowed
         if bad:
             raise AssetValidationError(f"update_identity 不允许修改字段: {sorted(bad)}", code="asset.identity.cardinality")
         data = ident.model_dump()
         data.update(op_obj.patch)
+        data["updated_at"] = _now_iso()
         if "canonical_name" in op_obj.patch:
             new_cn = str(op_obj.patch["canonical_name"])
             updated_names = []
@@ -762,6 +820,7 @@ def _apply_single_op(
             conceal=op_obj.conceal,
             era=op_obj.era,
             fact_status=op_obj.fact_status,
+            updated_at=_now_iso(),
         )
         working.looks[uid] = look
         rec = {"entity_id": ident.entity_id, "look_uid": uid, "look_id": look_id}
@@ -777,7 +836,7 @@ def _apply_single_op(
         allowed = {
             "label", "design_text", "variation_text", "from", "from_point",
             "parent_uid", "face_ref_uid", "marks_added", "concealed_marks",
-            "conceal", "era", "fact_status", "status", "retired_at_chapter",
+            "conceal", "era", "fact_status", "status", "retired_at_chapter", "master_prompt", "updated_at",
         }
         bad = set(op_obj.patch.keys()) - allowed
         if bad:
@@ -786,6 +845,7 @@ def _apply_single_op(
         for k, v in op_obj.patch.items():
             key = "from" if k == "from_point" else k
             data[key] = v
+        data["updated_at"] = _now_iso()
         working.looks[op_obj.look_uid] = Look.model_validate(data)
         return "look.update"
 
@@ -800,6 +860,7 @@ def _apply_single_op(
         if any(other.uid != lk.uid and other.entity_id == lk.entity_id and other.look_id == op_obj.new_look_id for other in working.looks.values()):
             raise AssetValidationError(f"目标 look_id 已被占用: {op_obj.new_look_id}", code="asset.look.valid")
         lk.look_id = op_obj.new_look_id
+        lk.updated_at = _now_iso()
         return "look.rekey"
 
     if isinstance(op_obj, RetireLookOp):
@@ -810,6 +871,7 @@ def _apply_single_op(
             raise AssetValidationError("base look 不允许单独 retire，请 retire 整个 identity", code="asset.identity.cardinality")
         lk.status = "retired"
         lk.retired_at_chapter = op_obj.retired_at_chapter
+        lk.updated_at = _now_iso()
         return "look.retire"
 
     if isinstance(op_obj, AddNameOp):
@@ -819,6 +881,7 @@ def _apply_single_op(
         norm = asset_names.normalize_name(op_obj.name.text)
         if not any(asset_names.normalize_name(n.text) == norm and n.kind == op_obj.name.kind for n in ident.names):
             ident.names.append(op_obj.name)
+        ident.updated_at = _now_iso()
         return "name.add"
 
     if isinstance(op_obj, ConfirmNameOp):
@@ -830,6 +893,7 @@ def _apply_single_op(
         if not hit:
             raise AssetValidationError(f"{op_obj.entity_id} 未登记名称 {op_obj.text!r}", code="asset.identity.cardinality")
         hit.confirmed = True
+        ident.updated_at = _now_iso()
         return "name.confirm"
 
     if isinstance(op_obj, AddMarkOp):
@@ -839,6 +903,7 @@ def _apply_single_op(
         if any(m.mark_id == op_obj.mark.mark_id for m in ident.marks):
             raise AssetValidationError(f"mark_id 重复: {op_obj.mark.mark_id}", code="asset.continuity.marks")
         ident.marks.append(op_obj.mark)
+        ident.updated_at = _now_iso()
         return "mark.add"
 
     if isinstance(op_obj, ClearMarkOp):
@@ -849,7 +914,86 @@ def _apply_single_op(
         if not mk:
             raise AssetValidationError(f"未知 mark_id: {op_obj.mark_id}", code="asset.continuity.marks")
         mk.clear = op_obj.clear
+        ident.updated_at = _now_iso()
         return "mark.clear"
+
+    if isinstance(op_obj, AddTraitOp):
+        ident = working.identities.get(op_obj.entity_id)
+        if not ident:
+            raise AssetValidationError(f"未知 entity_id: {op_obj.entity_id}", code="asset.continuity.traits")
+        if ident.kind != "character":
+            raise AssetValidationError(
+                f"仅 character 实体支持 traits: {op_obj.entity_id} ({ident.kind})",
+                code="asset.continuity.traits",
+            )
+        if any(t.trait_id == op_obj.trait.trait_id for t in ident.traits):
+            raise AssetValidationError(
+                f"trait_id 重复: {op_obj.trait.trait_id}",
+                code="asset.continuity.traits",
+            )
+        ident.traits.append(op_obj.trait)
+        ident.updated_at = _now_iso()
+        return "trait.add"
+
+    if isinstance(op_obj, UpdateTraitOp):
+        ident = working.identities.get(op_obj.entity_id)
+        if not ident:
+            raise AssetValidationError(f"未知 entity_id: {op_obj.entity_id}", code="asset.continuity.traits")
+        tr = next((t for t in ident.traits if t.trait_id == op_obj.trait_id), None)
+        if not tr:
+            raise AssetValidationError(f"未知 trait_id: {op_obj.trait_id}", code="asset.continuity.traits")
+        updates: Dict[str, Any] = {}
+        for name in (
+            "category",
+            "label_cn",
+            "visual_cue_cn",
+            "kinematic_en",
+            "triggers",
+            "requires_full_body",
+            "since",
+            "evidence",
+            "fact_status",
+        ):
+            if name in op_obj.model_fields_set:
+                updates[name] = getattr(op_obj, name)
+        if op_obj.clear is not None and "clear" in op_obj.model_fields_set:
+            updates["clear"] = op_obj.clear
+        if op_obj.clear_end:
+            if op_obj.clear is None:
+                raise AssetValidationError(
+                    "clear_end=true 需要同时提供 clear MarkPoint",
+                    code="asset.continuity.traits",
+                )
+            updates["clear"] = op_obj.clear
+        if updates:
+            data = tr.model_dump()
+            data.update(updates)
+            idx = ident.traits.index(tr)
+            ident.traits[idx] = CharacterTrait.model_validate(data)
+        return "trait.update"
+
+    if isinstance(op_obj, ClearTraitOp):
+        ident = working.identities.get(op_obj.entity_id)
+        if not ident:
+            raise AssetValidationError(f"未知 entity_id: {op_obj.entity_id}", code="asset.continuity.traits")
+        tr = next((t for t in ident.traits if t.trait_id == op_obj.trait_id), None)
+        if not tr:
+            raise AssetValidationError(f"未知 trait_id: {op_obj.trait_id}", code="asset.continuity.traits")
+        data = tr.model_dump()
+        data["clear"] = op_obj.clear.model_dump()
+        idx = ident.traits.index(tr)
+        ident.traits[idx] = CharacterTrait.model_validate(data)
+        return "trait.clear"
+
+    if isinstance(op_obj, RemoveTraitOp):
+        ident = working.identities.get(op_obj.entity_id)
+        if not ident:
+            raise AssetValidationError(f"未知 entity_id: {op_obj.entity_id}", code="asset.continuity.traits")
+        tr = next((t for t in ident.traits if t.trait_id == op_obj.trait_id), None)
+        if not tr:
+            raise AssetValidationError(f"未知 trait_id: {op_obj.trait_id}", code="asset.continuity.traits")
+        ident.traits.remove(tr)
+        return "trait.remove"
 
     if isinstance(op_obj, MergeIdentityOp):
         _apply_merge_on_registry(working, op_obj.source_entity_id, op_obj.target_entity_id, op_obj.cast_choice)

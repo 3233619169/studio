@@ -6,6 +6,7 @@ export type RegistryIdentity = components['schemas']['Identity']
 export type RegistryLook = components['schemas']['Look']
 export type RegistryNameEntry = components['schemas']['NameEntry']
 export type RegistryMark = components['schemas']['Mark']
+export type RegistryCharacterTrait = components['schemas']['CharacterTrait']
 export type RegistryProposal = components['schemas']['Proposal']
 export type AssetMediaItemResponse = components['schemas']['AssetMediaItemResponse']
 export type AssetListV2Response = components['schemas']['AssetListResponse']
@@ -105,10 +106,20 @@ export interface AssetListItem {
   prompt_baseline?: boolean
   master_prompt?: string
   four_panel_prompt?: string
+  costume_text?: string
+  appearance_text?: string
   appearance_lock?: string
+  short_lock?: string
+  voice?: string
+  behavior_cn?: string
+  behavior_en?: string
+  traits?: RegistryCharacterTrait[]
+  marks?: RegistryMark[]
   h3_sentence?: string
   anchor_desc?: string
   prompt_updated_at?: string
+  media_updated_at?: string
+  updated_at?: string
 }
 
 export interface AssetPromptUpdateResponse {

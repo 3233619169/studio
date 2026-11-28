@@ -60,6 +60,43 @@ READY_LOCKS = {
 }
 
 
+def _character_row(**overrides):
+    row = {
+        "code": "CHR-001",
+        "kind": "character",
+        "appearance": [
+            "① 脸型骨相：窄长脸，下颌线清晰",
+            "② 眉形：剑眉",
+            "③ 眼型眼窝：细长丹凤眼",
+            "④ 瞳色反光：深黑",
+            "⑤ 鼻梁山根：挺拔",
+            "⑥ 唇形唇色：薄唇",
+            "⑦ 下颌线：清晰",
+            "⑧ 耳廓：贴颅",
+            "⑨ 标志性特征：左眉尾一颗小痣",
+            "⑩ 面部肌肉与肤色：冷白",
+        ],
+        "costume": [
+            "① 主色：月白", "② 材质：棉麻", "③ 层次：外袍/里衣/腰带",
+            "④ 纹样：袖口暗纹", "⑤ 配饰：木簪", "⑥ 磨损：袖口起毛",
+        ],
+        "height_cm": 175,
+        "head_ratio": 7.5,
+        "age": 17,
+        "appearance_lock": (
+            "Ye Fei: a 17-year-old Chinese man, narrow face with a defined jawline, sword brows, "
+            "almond eyes, deep black irises, straight nose, thin pale lips, close-set ears, "
+            "a small mole at the end of his left brow, cool pale skin; moon-white cross-collar "
+            "long robe, cotton-linen, outer robe over inner garment with a waist sash, dark "
+            "embroidered cuffs, wooden hairpin, slightly frayed cuffs. 175cm."
+        ),
+        "short_lock": "Ye Fei: low black hair; narrow face; moon-white robe.",
+        "voice": "Voice: low and clear; measured pace.",
+    }
+    row.update(overrides)
+    return row
+
+
 def test_prompt_state_is_pending_until_registry_is_filled(tmp_path):
     project = str(tmp_path / "drama")
     _seed(project, [("CHR-001", "character", "叶飞", {})])
@@ -298,3 +335,162 @@ def test_render_scene_auto_fixes_shallow_focus_and_missing_no_people():
     assert "零文字、零标签、零水印" in rendered
     assert "### 母版五件事" in rendered
     assert "原文依据：" in rendered
+
+
+def test_render_character_rejects_missing_positive_measurements():
+    from studio_core import build_assets
+
+    block = build_assets._stub_char("CHR-001", "叶飞", pending=True)
+    for row in (
+        _character_row(height_cm=None),
+        _character_row(age=None),
+        _character_row(head_ratio=None),
+        _character_row(height_cm=0, age=-1, head_ratio=0),
+        _character_row(height_cm="-175cm"),
+    ):
+        rendered, reason = asset_prompt._render_character("CHR-001", "叶飞", block, row)
+        assert rendered is None
+        assert reason == "身高 / 头身比 / 年龄缺失或不是正数"
+
+
+def test_fill_character_accepts_estimated_strings_and_persists_master_locks(tmp_path):
+    project = str(tmp_path / "drama_estimated")
+    _seed(project, [("CHR-001", "character", "叶飞", {})])
+    data = {"items": [{"code": "CHR-001", "name": "叶飞", "kind": "character", "chapters": [1]}]}
+    row = _character_row(height_cm="约175cm", age="17岁", head_ratio="7.5头身")
+
+    counts, notes = asset_prompt.fill_prompts(
+        project, 1, data, lambda _info, _messages: json.dumps(row, ensure_ascii=False),
+    )
+    assert counts == {"ok": 1, "failed": 0}, notes
+    locks = asset_store.load_registry(project, strict=True).identities["ENT-CHR-001"].prompt_locks
+    assert locks is not None
+    assert locks.updated_at
+    assert "叶飞，17岁" in locks.master_prompt
+    assert "身高约 175cm" in locks.master_prompt
+    assert "正面半身定妆照" in locks.master_prompt
+    assert "待填" not in locks.master_prompt and "{{TODO_" not in locks.master_prompt
+    assert locks.four_panel_prompt
+
+
+def test_prompt_state_prefers_master_prompt_with_legacy_fallback(tmp_path):
+    project = str(tmp_path / "drama_master")
+    _seed(project, [("CHR-001", "character", "叶飞", {
+        **READY_LOCKS,
+        "master_prompt": "叶飞正面定妆母图",
+        "outfit_form": "月白棉麻外袍",
+    })])
+    state = asset_prompt.prompt_state(project, "CHR-001", "叶飞", "character")
+    assert state["master_prompt"] == "叶飞正面定妆母图"
+
+    legacy = str(tmp_path / "drama_legacy")
+    _seed(legacy, [("CHR-001", "character", "叶飞", READY_LOCKS)])
+    assert asset_prompt.prompt_state(legacy, "CHR-001", "叶飞", "character")["master_prompt"] == "月白棉麻外袍，袖口暗纹"
+
+
+def test_write_prompt_section_character_does_not_overwrite_costume(tmp_path):
+    project = str(tmp_path / "drama_write_master")
+    _seed(project, [("CHR-001", "character", "叶飞", READY_LOCKS)])
+    asset_prompt.write_prompt_section(project, "character", "叶飞", "CHR-001", "新正面定妆母图")
+    locks = asset_store.load_registry(project, strict=True).identities["ENT-CHR-001"].prompt_locks
+    assert locks.master_prompt == "新正面定妆母图"
+    assert locks.outfit_form == READY_LOCKS["outfit_form"]
+    assert locks.updated_at
+
+
+def test_check_assets_lock_accepts_eyebrows_accessories_and_clean_wear(tmp_path):
+    from studio_core import check_assets_lock
+
+    project = str(tmp_path / "drama_english_categories")
+    _seed(project, [("CHR-001", "character", "叶飞", {})])
+    row = _character_row(appearance_lock=(
+        "Ye Fei: a 17-year-old Chinese man, narrow face with a defined jawline, "
+        "Eyebrows: sword-shaped, almond eyes, deep black irises, straight nose, thin pale lips, "
+        "close-set ears, a small mole at the end of his left eyebrow, cool pale skin; "
+        "moon-white cross-collar long robe, cotton fabric, outer robe over inner garment with a waist belt, "
+        "plain cloth collar, Costume accessories: coarse cloth waist rope with a plain wooden tag, "
+        "Costume wear: clean overall, with only slight brown sword-glow scorch marks on the cuffs. 175cm."
+    ))
+    ok, reason = asset_prompt._write_one(
+        project, {"code": "CHR-001", "kind": "character", "name": "叶飞"}, row,
+    )
+    assert ok, reason
+
+    reg = asset_store.load_registry(project, strict=True)
+    rendered = asset_render.render_asset_block(project, reg.identities["ENT-CHR-001"], registry=reg)
+    issues = check_assets_lock.check_block("角色", "叶飞", rendered)
+    assert not [issue for issue in issues if issue[1] == "FAIL"], issues
+
+
+def test_fill_prompts_chunks_large_batches_without_truncating_tail(tmp_path):
+    project = str(tmp_path / "drama_chunked")
+    names = ["紫竹林", "大殿", "山谷", "客栈", "山门", "密室", "古神塔"]
+    rows = [(f"SCN-{index:03d}", "scene", name, {}) for index, name in enumerate(names, 1)]
+    _seed(project, rows)
+    data = {"items": [
+        {"code": code, "name": name, "kind": "scene", "chapters": [1], "first_chapter": 1}
+        for code, _kind, name, _locks in rows
+    ]}
+    calls = []
+
+    def fake_model(info, _messages):
+        codes = [item["code"] for item in info["items"]]
+        calls.append(codes)
+        return "\n".join(json.dumps({
+            "code": code,
+            "kind": "scene",
+            "source_basis": "第 1 章原著环境描写",
+            "coordinate": "东西向广场，西高东低",
+            "scale": "建筑高八米，人物占画面五分之一",
+            "ground": "青石铺地",
+            "air": "清晨薄雾",
+            "fixed_objects": "东侧石灯 / 中段古树 / 西侧石碑",
+            "master_prompt": f"{names[int(code[-3:]) - 1]}场景母图，16:9 横构图，深景深，画面绝对无人。",
+            "space": "A stone plaza with a lantern on the left, an old tree in the center and a stele on the right.",
+        }, ensure_ascii=False) for code in codes)
+
+    counts, notes = asset_prompt.fill_prompts(project, 1, data, fake_model)
+    assert counts == {"ok": 7, "failed": 0}, notes
+    assert calls == [["SCN-001", "SCN-002", "SCN-003", "SCN-004"], ["SCN-005", "SCN-006", "SCN-007"]]
+    tail = asset_prompt.prompt_state(project, "SCN-007", "古神塔", "scene")
+    assert tail["state"] == "ready"
+    assert "古神塔场景母图" in tail["master_prompt"]
+
+
+def test_variant_look_prompt_state_and_write_prompt_section_roundtrip(tmp_path):
+    project = str(tmp_path / "drama_variant_prompt")
+    parent_prompt = "古神塔正面场景母图，16:9 横构图。"
+    _seed(project, [("SCN-003", "scene", "古神塔", {
+        "master_prompt": parent_prompt,
+        "fact_status": "confirmed",
+    })])
+    reg = asset_store.load_registry(project, strict=True)
+    parent = reg.identities["ENT-SCN-003"]
+    base = next(lk for lk in reg.looks.values() if lk.entity_id == parent.entity_id)
+    asset_store.mutate_batch(project, expected_revision=reg.revision, ops=[{
+        "op": "add_look",
+        "entity_id": parent.entity_id,
+        "look_id": "SCN-003-O1",
+        "variant_type": "outfit",
+        "label": "古神塔前",
+        "variation_text": "塔前石阶",
+        "design_text": "古神塔前，塔前石阶",
+        "from": {"chapter": 1},
+        "parent_uid": base.uid,
+    }])
+
+    state = asset_prompt.prompt_state(project, "SCN-003-O1", "古神塔·古神塔前", "scene")
+    assert state["state"] == "ready"
+    assert state["master_prompt"] == f"{parent_prompt.rstrip('。')}；子造型/子空间限定：古神塔前，塔前石阶。"
+
+    result = asset_prompt.write_prompt_section(
+        project, "scene", "古神塔·古神塔前", "SCN-003-O1", "古神塔前专属母图，雨后石阶。",
+    )
+    assert result["created_section"] is True
+    assert result["replaced_section"] is True
+    updated = asset_store.load_registry(project, strict=True)
+    variant = next(lk for lk in updated.looks.values() if lk.look_id == "SCN-003-O1")
+    assert variant.master_prompt == "古神塔前专属母图，雨后石阶。"
+    assert variant.fact_status == "confirmed"
+    assert updated.identities[parent.entity_id].prompt_locks.master_prompt == parent_prompt
+    assert asset_prompt.prompt_state(project, "SCN-003-O1", "古神塔·古神塔前", "scene")["master_prompt"] == variant.master_prompt
