@@ -42,7 +42,7 @@ from server.core.db import (
     release_lease,
     upsert_worker_heartbeat,
 )
-from server.job_runners import HANDLERS, JobContext, register_handler
+from server.job_runners import HANDLERS, JobContext, activate_job_context, register_handler
 
 logger = logging.getLogger("studio.worker")
 
@@ -94,20 +94,40 @@ async def _cleanup(ctx: JobContext) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-async def _lease_heartbeat(ctx: JobContext, stop: asyncio.Event) -> None:
+async def _lease_heartbeat(
+    ctx: JobContext,
+    stop: asyncio.Event,
+    handler_task: asyncio.Task[Any],
+) -> None:
     while not stop.is_set():
         try:
             await asyncio.wait_for(stop.wait(), timeout=HEARTBEAT_SECONDS)
         except asyncio.TimeoutError:
-            if not heartbeat_lease(ctx.job_id, ctx.worker_id, LEASE_SECONDS, db_path=ctx.db_path):
-                logger.warning("lease lost for %s", ctx.job_id)
+            try:
+                owned = heartbeat_lease(
+                    ctx.job_id,
+                    ctx.worker_id,
+                    LEASE_SECONDS,
+                    db_path=ctx.db_path,
+                    lease_epoch=int(ctx.lease_epoch),
+                )
+            except Exception:  # noqa: BLE001 - fail closed before more side effects
+                logger.exception("lease heartbeat failed for %s", ctx.job_id)
+                owned = False
+            if not owned:
+                ctx.mark_lease_lost()
+                logger.warning("lease lost for %s; cancelling handler", ctx.job_id)
+                handler_task.cancel()
                 return
 
 
 async def _cancel_watcher(ctx: JobContext, handler_task: asyncio.Task[Any]) -> None:
-    """Cooperative stop: the DB flag flips within 0.5 s of the user's click."""
+    """Cooperative stop: DB cancellation and lease loss both interrupt the handler."""
     while not handler_task.done():
         await asyncio.sleep(CANCEL_POLL_SECONDS)
+        if ctx.lease_lost:
+            handler_task.cancel()
+            return
         try:
             if is_cancel_requested(ctx.job_id, db_path=ctx.db_path):
                 handler_task.cancel()
@@ -126,30 +146,63 @@ async def execute_job(job: Dict[str, Any], worker_id: str, db_path: Optional[str
             payload = json.loads(payload)
         except Exception:
             payload = {}
+
+    # ``run_once``/pool pass an already claimed row.  Direct in-process callers
+    # are brought through the same claim CAS instead of receiving an unfenced
+    # execution path.
+    if not (
+        job.get("status") == "running"
+        and job.get("lease_owner") == worker_id
+        and job.get("lease_epoch") is not None
+    ):
+        claimed = claim_job(
+            worker_id,
+            LEASE_SECONDS,
+            db_path=db_path,
+            only_job_id=job_id,
+        )
+        if not claimed:
+            return False
+        job = claimed
+
+    lease_epoch = int(job.get("lease_epoch") or 0)
     handler_name = payload.get("handler") or job.get("type")
     handler = HANDLERS.get(handler_name) if handler_name else None
+    fence = {
+        "lease_owner": worker_id,
+        "lease_epoch": lease_epoch,
+        "db_path": db_path,
+    }
     if not handler:
         fail_job(
             job_id,
             f"未注册的任务处理器: {handler_name!r}",
             "任务无法执行：缺少 handler",
-            db_path=db_path,
+            **fence,
         )
         return False
 
     ctx = JobContext(
         job_id=job_id,
         worker_id=worker_id,
+        lease_epoch=lease_epoch,
         payload=payload,
         db_path=db_path,
         job_type=str(job.get("type") or handler_name),
         project=job.get("project"),
         ep=job.get("ep"),
     )
-    stop = asyncio.Event()
+    if not heartbeat_lease(
+        job_id,
+        worker_id,
+        LEASE_SECONDS,
+        db_path=db_path,
+        lease_epoch=lease_epoch,
+    ):
+        ctx.mark_lease_lost()
+        return False
 
-    # 留痕上下文：任务内所有 LLM 调用归档到 <trace_root>/<job_id>/ 目录，
-    # finally 配对复位。
+    # 留痕上下文：任务内所有 LLM 调用归档到 <trace_root>/<job_id>/ 目录。
     trace_token: Any = None
     try:
         from studio_core import llm_trace
@@ -161,60 +214,101 @@ async def execute_job(job: Dict[str, Any], worker_id: str, db_path: Optional[str
         except Exception:
             trace_token = None
 
-    beat = asyncio.create_task(_lease_heartbeat(ctx, stop))
-    handler_task = asyncio.create_task(handler(ctx))
-    watcher = asyncio.create_task(_cancel_watcher(ctx, handler_task))
+    stop = asyncio.Event()
+    with activate_job_context(ctx):
+        handler_task = asyncio.create_task(handler(ctx))
+        beat = asyncio.create_task(_lease_heartbeat(ctx, stop, handler_task))
+        watcher = asyncio.create_task(_cancel_watcher(ctx, handler_task))
 
-    try:
-        result = await handler_task
-        stop.set()
-        await beat
-        watcher.cancel()
-        ctx.close()
-        if ctx.cancelled:
-            cancel_job_record(job_id, "任务被用户主动取消", db_path=db_path)
-            return True
-        ok = not (isinstance(result, dict) and result.get("ok") is False)
-        if not ok:
-            err = str((result or {}).get("error") or "任务内部报告失败")
-            if not ctx.terminal_emitted:
-                ctx.emit("error", {"ok": False, "error": err, "stage": result.get("stage") or ""},
-                         message=err)
-            fail_job(job_id, err, "任务执行失败", db_path=db_path, emit_event=False)
-            return False
-        complete_job(
-            job_id, result, "任务执行完成", db_path=db_path,
-            emit_event=not ctx.terminal_emitted,
-        )
-        return True
-    except asyncio.CancelledError:
-        stop.set()
-        await beat
-        watcher.cancel()
-        ctx.close()
-        cancel_job_record(job_id, "任务被取消", db_path=db_path)
-        return True
-    except Exception as exc:
-        stop.set()
-        await beat
-        watcher.cancel()
-        logger.exception("job %s failed", job_id)
-        try:
+        async def cleanup() -> None:
+            stop.set()
+            watcher.cancel()
+            await asyncio.gather(beat, watcher, return_exceptions=True)
             ctx.close()
-            if not ctx.terminal_emitted:
-                ctx.emit("error", {"ok": False, "error": str(exc) or type(exc).__name__, "stage": ""},
-                         message=str(exc) or type(exc).__name__)
-        except Exception:  # noqa: BLE001 - never mask the original failure
-            pass
-        fail_job(job_id, str(exc) or type(exc).__name__, "任务执行失败", db_path=db_path, emit_event=False)
-        return False
-    finally:
-        stop.set()
-        if trace_token is not None and llm_trace is not None:
+
+        try:
+            result = await handler_task
+            if ctx.lease_lost:
+                await cleanup()
+                return False
+            if ctx.external_call_uncertain:
+                await cleanup()
+                return bool(fail_job(
+                    job_id,
+                    "external_call.unknown: 付费调用结果不确定，已停止后续调用，请人工对账",
+                    "任务待人工对账",
+                    emit_event=True,
+                    **fence,
+                ))
+            if ctx.external_call_blocked:
+                await cleanup()
+                return bool(fail_job(
+                    job_id,
+                    "external_call.blocked: 重复或失效的付费调用已拦截",
+                    "任务未继续执行",
+                    emit_event=not ctx.terminal_emitted,
+                    **fence,
+                ))
+            if ctx.cancelled:
+                await cleanup()
+                return bool(cancel_job_record(job_id, "任务被用户主动取消", **fence))
+            ok = not (isinstance(result, dict) and result.get("ok") is False)
+            if not ok:
+                body = result if isinstance(result, dict) else {}
+                err = str(body.get("error") or "任务内部报告失败")
+                if not ctx.terminal_emitted:
+                    ctx.emit(
+                        "error",
+                        {"ok": False, "error": err, "stage": body.get("stage") or ""},
+                        message=err,
+                    )
+                await cleanup()
+                return bool(fail_job(job_id, err, "任务执行失败", emit_event=False, **fence))
+            await cleanup()
+            return bool(complete_job(
+                job_id,
+                result,
+                "任务执行完成",
+                emit_event=not ctx.terminal_emitted,
+                **fence,
+            ))
+        except asyncio.CancelledError:
+            await cleanup()
+            if ctx.lease_lost:
+                logger.warning("handler for %s stopped after lease loss", job_id)
+                return False
+            return bool(cancel_job_record(job_id, "任务被取消", **fence))
+        except Exception as exc:
+            logger.exception("job %s failed", job_id)
+            error = (
+                "external_call.unknown: 付费调用结果不确定，已停止后续调用，请人工对账"
+                if ctx.external_call_uncertain
+                else str(exc) or type(exc).__name__
+            )
             try:
-                llm_trace.reset_context(trace_token)
-            except Exception:
+                if not ctx.terminal_emitted:
+                    ctx.emit(
+                        "error",
+                        {"ok": False, "error": error, "stage": ""},
+                        message=error,
+                    )
+                await cleanup()
+            except Exception:  # noqa: BLE001 - never mask the original failure
                 pass
+            return bool(fail_job(
+                job_id,
+                error,
+                "任务执行失败",
+                emit_event=False,
+                **fence,
+            ))
+        finally:
+            stop.set()
+            if trace_token is not None and llm_trace is not None:
+                try:
+                    llm_trace.reset_context(trace_token)
+                except Exception:
+                    pass
 
 
 async def run_once(worker_id: str, db_path: Optional[str] = None) -> bool:
@@ -225,7 +319,13 @@ async def run_once(worker_id: str, db_path: Optional[str] = None) -> bool:
         await execute_job(job, worker_id, db_path=db_path)
     finally:
         # The completion path clears the lease; release is a no-op then.
-        release_lease(job["id"], worker_id, requeue=False, db_path=db_path)
+        release_lease(
+            job["id"],
+            worker_id,
+            lease_epoch=int(job.get("lease_epoch") or 0),
+            requeue=False,
+            db_path=db_path,
+        )
     return True
 
 
@@ -233,7 +333,13 @@ async def _run_claimed(job: Dict[str, Any], worker_id: str, db_path: Optional[st
     try:
         await execute_job(job, worker_id, db_path=db_path)
     finally:
-        release_lease(job["id"], worker_id, requeue=False, db_path=db_path)
+        release_lease(
+            job["id"],
+            worker_id,
+            lease_epoch=int(job.get("lease_epoch") or 0),
+            requeue=False,
+            db_path=db_path,
+        )
 
 
 async def run_pool(
@@ -249,12 +355,6 @@ async def run_pool(
     in_flight: Dict[str, asyncio.Task[Any]] = {}
     kinds: Dict[str, str] = {}
     stop = stop_event or asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(sig, stop.set)
-        except (NotImplementedError, RuntimeError):
-            pass
 
     logger.info("worker %s started (pools=%s)", worker_id, limits)
     last_worker_beat = 0.0

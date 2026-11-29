@@ -8,6 +8,8 @@ services:
       STUDIO_DATABASE_URL: sqlite+aiosqlite:////app/.studio/studio.db
       STUDIO_HOST: 0.0.0.0
       STUDIO_PORT: 8088
+      # Caddy publishes 80/443: fail closed unless login is configured.
+      STUDIO_DEPLOYMENT_MODE: public
       # worker 由下方独立服务监督（restart: unless-stopped），关闭 API 侧自动拉起。
       STUDIO_AUTO_SPAWN_WORKER: "0"
     volumes:

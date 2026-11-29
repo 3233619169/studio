@@ -7,9 +7,7 @@ import json
 import logging
 import os
 import re
-import shutil
 import sys
-import time
 from typing import Any, AsyncGenerator, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query, Request
 from server.api_contract import contract_router
@@ -18,18 +16,12 @@ from pydantic import BaseModel, Field
 
 from studio_core import (
     action_repeat,  # 动作拍重复/语料单一判据（C-ACTION-REPORT@1）
-    chapter_budget,  # 单章时长真源（target_seconds_for 唯一实现）
-    continuity_ledger,  # 跨章三本账
-    draft_to_text,  # 整稿 JSON → 剧本正文转换器
-    llm_trace,  # 留痕内核
-    script_draft_schema,  # 剧本整稿 schema
     script_source_map,  # 剧本场景 ↔ 原文段落映射（确定性、零模型调用）
 )
 
-from server.config import StudioConfig
 from server.core.prompt_registry import prompt_registry
-from server.core.provider_router import ProviderRouter
 from server.core.script_state import run_gate as run_script_gate, status as script_status
+from studio_core import fsio
 from studio_core.style_lock import EMPTY_LOCK_TEXT, LOCK_FILE
 from server.core.job_submit import project_key, submit_job
 from server.core.task_manager import task_manager
@@ -42,6 +34,7 @@ from server.schemas import (
     ScriptStatusResponse,
 )
 from server.state import get_active_project_dir
+from server.services import script_service
 
 router = contract_router(tags=["Script"])
 logger = logging.getLogger("studio.script")
@@ -49,7 +42,7 @@ logger = logging.getLogger("studio.script")
 # 剧本生成/精修单次 SSE 总时长兜底（C-TOTAL-BUDGET@1）：含思考、校验重试、提档轮在内的
 # 整次流式总耗时超过该秒数即停止模型迭代，走既有显式失败路径（不落盘、SSE error、
 # 终态 failed）；环境变量 STUDIO_SCRIPT_TOTAL_TIMEOUT 可覆盖
-SCRIPT_STREAM_TOTAL_TIMEOUT: float = float(os.environ.get("STUDIO_SCRIPT_TOTAL_TIMEOUT", "1800"))
+SCRIPT_STREAM_TOTAL_TIMEOUT: float = script_service.SCRIPT_STREAM_TOTAL_TIMEOUT
 
 
 class SaveScriptRequest(BaseModel):
@@ -78,122 +71,23 @@ class RepeatCheckRequest(BaseModel):
 
 
 def _backup_script_before_write(project_dir: str, chapter: int) -> None:
-    """重转落盘前备份旧稿到 deliver/.versions/ch-XXX/（C-BACKUP@1）。
-
-    仅当 scripts/ch-XXX.md 已存在时备份为 ch-XXX.md.scriptgen.<YYYYmmdd-HHMMSS>；
-    任何异常只告警不阻断（旧稿已在手，生成继续）；不动 deliver/.versions 既有
-    recompile 等备份的命名与清理逻辑。
-    """
-    out_file = os.path.join(project_dir, "scripts", f"ch-{chapter:03d}.md")
-    if not os.path.isfile(out_file):
-        return
-    try:
-        versions_dir = os.path.join(project_dir, "deliver", ".versions", f"ch-{chapter:03d}")
-        os.makedirs(versions_dir, exist_ok=True)
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        shutil.copy2(out_file, os.path.join(versions_dir, f"ch-{chapter:03d}.md.scriptgen.{stamp}"))
-    except Exception as exc:
-        logger.warning("第 %d 章旧稿备份失败（不阻断生成）: %s", chapter, exc)
-
-
-def _load_chapter_plan_item(project_dir: str, chapter: int) -> Dict[str, Any]:
-    """chapter_plan.json chapters 中 "chapter": chapter 的章节卡；缺失返回空 dict。"""
-    plan_path = os.path.join(project_dir, "chapter_plan.json")
-    if not os.path.isfile(plan_path):
-        return {}
-    try:
-        with open(plan_path, "r", encoding="utf-8") as f:
-            plan = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    for row in ((plan or {}).get("chapters") or []):
-        if not isinstance(row, dict):
-            continue
-        try:
-            if int(row.get("chapter") or 0) == int(chapter):
-                return row
-        except (TypeError, ValueError):
-            continue
-    return {}
+    return script_service.backup_script_before_write(project_dir, chapter)
 
 
 def _chapter_target_seconds(project_dir: str, chapter: int, source_chars: int = 0) -> float:
-    """单章目标时长真源（C-CHAPTER-BUDGET@1）：chapter_plan.json 该章 target_seconds。
-
-    target_seconds_for 唯一实现在 chapter_budget（章缺失退按该章字数折算，
-    无字数退 fallback）；计划文件缺失/坏 JSON 时按章节原文以 SPEECH_RATE
-    字/秒折算（R6 剧本内部自洽口径），不再引用 90 秒默认值。
-    """
-    plan_path = os.path.join(project_dir, "chapter_plan.json")
-    if os.path.isfile(plan_path):
-        try:
-            with open(plan_path, "r", encoding="utf-8") as f:
-                plan = json.load(f)
-        except (OSError, ValueError):
-            plan = {}
-        if isinstance(plan, dict) and plan.get("chapters"):
-            return float(chapter_budget.target_seconds_for(plan, chapter))
-    return float(chapter_budget.seconds_for_chars(source_chars))
+    return script_service.chapter_target_seconds(project_dir, chapter, source_chars)
 
 
-def _script_output_mode(cfg: StudioConfig) -> str:
-    """script_output_mode 归一（C-OUTMODE@1）：值域 tool/text。
-
-    未知值按 text 处理（既有逐字流是安全的应急回退），非空未知值 log.warning；
-    空串静默按 text（与 script_protocol 未知值的既有处理口径一致）。
-    """
-    raw = (cfg.script_output_mode or "").strip()
-    if raw in ("tool", "text"):
-        return raw
-    if raw:
-        logger.warning("未知 script_output_mode=%r，按 text 模式处理（既有逐字流回退）", raw)
-    return "text"
+def _script_output_mode(cfg: Any) -> str:
+    return script_service.script_output_mode(cfg)
 
 
 def _record_chapter_ledger(project_dir: str, chapter: int) -> None:
-    """剧本定稿落盘成功后的跨章入账（C-BIBLE-INJECT@1）。
-
-    账本入账是尽力而为的增强：章节卡缺失跳过、任何失败仅 log warning，
-    绝不阻断剧本主链路；record 自身按章号/钩子 id 幂等合并。
-    """
-    try:
-        plan_item = _load_chapter_plan_item(project_dir, chapter)
-        if not plan_item:
-            return
-        # record_chapter 是台账唯一入账入口（record_episode 为早已不存在的旧名，
-        # 之前被 try/except 静默吞掉，跨章台账从未真正入账）
-        draft_text = ""
-        draft_path = continuity_ledger.draft_path(project_dir, chapter)
-        if os.path.isfile(draft_path):
-            try:
-                with open(draft_path, "r", encoding="utf-8") as handle:
-                    draft_text = handle.read()
-            except OSError:
-                draft_text = ""
-        continuity_ledger.record_chapter(project_dir, chapter, plan_item, draft_text)
-    except Exception as exc:
-        logger.warning("continuity_ledger 入账失败（不阻断剧本主链路）: %s", exc)
+    return script_service.record_chapter_ledger(project_dir, chapter)
 
 
 def _story_prompt_context(project_dir: str, chapter: int) -> str:
-    """写剧本 user prompt 的跨章上下文段（C-BIBLE-INJECT@1）。
-
-    continuity_ledger.context_text 是唯一来源；为空返回空串——模板
-    {{story_context}} 槽位于原文块之前，空值渲染零附加（不改变无前情项目的
-    既有提示词）。注入失败 log warning 回退空，绝不阻断剧本生成。
-    """
-    if not project_dir:
-        return ""
-    parts: List[str] = []
-    try:
-        context_text = continuity_ledger.context_text(project_dir, chapter)
-        if context_text.strip():
-            parts.append("【前情账】\n" + context_text)
-    except Exception as exc:
-        logger.warning("story_context 前情账读取失败（回退空，不阻断）: %s", exc)
-    if not parts:
-        return ""
-    return "\n\n".join(parts) + "\n\n"
+    return script_service.story_prompt_context(project_dir, chapter)
 
 
 @router.get("/api/script/chapters")
@@ -238,15 +132,7 @@ async def get_script_chapters(
 
 
 def find_script_path(project_dir: str, chapter: int) -> Optional[str]:
-    cands = [
-        os.path.join(project_dir, "scripts", f"ch-{chapter:03d}.md"),
-        os.path.join(project_dir, "scripts", f"ch-{chapter}.md"),
-        os.path.join(project_dir, ".studio", "script-drafts", f"ch-{chapter:03d}.md"),
-    ]
-    for c in cands:
-        if os.path.isfile(c):
-            return c
-    return None
+    return script_service.find_script_path(project_dir, chapter)
 
 
 @router.get("/api/script/get")
@@ -360,46 +246,12 @@ async def get_script_source_map(
 @router.post("/api/script/draft/import", response_model=ScriptSaveResponse)
 async def save_script_draft(req: SaveScriptRequest):
     target_dir = get_active_project_dir(req.project or req.drama)
-    scripts_dir = os.path.join(target_dir, "scripts")
-    os.makedirs(scripts_dir, exist_ok=True)
-
     text_to_save = req.content if req.content is not None else (req.raw or "")
-    target_file = os.path.join(scripts_dir, f"ch-{req.ep:03d}.md")
-    with open(target_file, "w", encoding="utf-8") as f:
-        f.write(text_to_save)
-
-    # 保存的是草稿，不是可开工稿；默认同步跑一次 gate，把状态一起返回。
-    # `gate=false` 只落盘，状态保持 draft，后续由 /draft/gate 显式触发。
-    if req.gate:
-        gate = run_script_gate(target_dir, req.ep, use_cache=False)
-        gate_status = gate["status"]
-        issues = gate["issues"]
-        source_hash = gate["source_hash"]
-        gate_at = gate["gate_at"]
-        # 门禁结果补笔（C-TRACE-GATE-HOOK@1 接入点 2）：trace_id 取当前上下文最近
-        # 一次 begin（仅流式生成路径非空；/draft/gate 手动触发端点无上下文不补笔）。
-        # attach_gate 自身绝不抛错，补笔失败不影响门禁结果与流程。
-        gate_trace_id = llm_trace.current_trace_id()
-        if gate_trace_id:
-            llm_trace.attach_gate(
-                gate_trace_id, "script_gate",
-                str(gate.get("status")) in ("pass", "ok"),
-                [str(x) for x in (gate.get("issues") or [])],
-            )
-    else:
-        from server.core.script_state import source_hash as _source_hash
-        gate_status, issues, source_hash, gate_at = "not_run", [], _source_hash(target_dir, req.ep), ""
-    return {
-        "ok": True,
-        "ep": req.ep,
-        "chars": len(text_to_save),
-        "file": os.path.relpath(target_file, target_dir).replace("\\", "/"),
-        "gate_status": gate_status,
-        "issues": issues,
-        "source_hash": source_hash,
-        "gate_at": gate_at,
-        "message": f"第 {req.ep} 章剧本已保存（草稿）；交付门状态 {gate_status}",
-    }
+    try:
+        return script_service.save_draft(target_dir, req.ep, text_to_save, gate=req.gate)
+    except OSError as exc:
+        logger.error("剧本保存失败 ep=%s: %s", req.ep, exc, exc_info=True)
+        raise HTTPException(status_code=500, detail=f"剧本保存失败，已回滚：{exc}") from exc
 
 
 @router.post("/api/script/draft/gate", response_model=ScriptGateResult)
@@ -554,27 +406,17 @@ async def submit_script_refine_jobs(req: Dict[str, Any]):
 async def initialize_drama(req: InitializeDramaRequest):
     target_dir = get_active_project_dir(req.project or req.drama)
 
-    base_file = os.path.join(target_dir, "01-影像基底.md")
-    if not os.path.isfile(base_file):
-        with open(base_file, "w", encoding="utf-8") as f:
-            f.write("# 影像基底\n\n- 画幅比例: 9:16 (竖屏)\n- 影调基调: 冷峻克制，高对比度，电影级质感\n- 交付规格: 1080x1920 @ 24fps\n")
-
-    # 画风锁骨架：只兜「待填」空壳（锁的成立只能走 /api/style/set 唯一落笔入口），
-    # 让 check_delivery 既有的「STYLE 块待填 → FAIL」门自然拦住未锁状态
-    style_file = os.path.join(target_dir, LOCK_FILE)
-    if not os.path.isfile(style_file):
-        with open(style_file, "w", encoding="utf-8", newline="\n") as f:
-            f.write(EMPTY_LOCK_TEXT)
-
-    chr_file = os.path.join(target_dir, "02-人物表.md")
-    if not os.path.isfile(chr_file):
-        with open(chr_file, "w", encoding="utf-8") as f:
-            f.write("# 人物表\n\n| 编号 | 姓名 | 定位 | 外貌特征 | 声线特征 |\n| :--- | :--- | :--- | :--- | :--- |\n| CHR-001 | 主角 | 核心男主 | 青年，眉目冷峻，黑发长袍 | 低沉沉稳青年音 |\n")
-
-    wiring_file = os.path.join(target_dir, "04-素材接线单.md")
-    if not os.path.isfile(wiring_file):
-        with open(wiring_file, "w", encoding="utf-8") as f:
-            f.write("# 素材接线单\n\n| 序号 | 资产编号 | 资产名称 | 职责定位 | 状态 |\n| :--- | :--- | :--- | :--- | :--- |\n| 1 | CHR-001 | 主角 | 角色锁定 | LOCKED |\n")
+    # 画风锁只兜「待填」空壳；锁的成立仍只能走 /api/style/set。
+    defaults = {
+        base_file: "# 影像基底\n\n- 画幅比例: 9:16 (竖屏)\n- 影调基调: 冷峻克制，高对比度，电影级质感\n- 交付规格: 1080x1920 @ 24fps\n",
+        style_file: EMPTY_LOCK_TEXT,
+        chr_file: "# 人物表\n\n| 编号 | 姓名 | 定位 | 外貌特征 | 声线特征 |\n| :--- | :--- | :--- | :--- | :--- |\n| CHR-001 | 主角 | 核心男主 | 青年，眉目冷峻，黑发长袍 | 低沉沉稳青年音 |\n",
+        wiring_file: "# 素材接线单\n\n| 序号 | 资产编号 | 资产名称 | 职责定位 | 状态 |\n| :--- | :--- | :--- | :--- | :--- |\n| 1 | CHR-001 | 主角 | 角色锁定 | LOCKED |\n",
+    }
+    with fsio.transaction(target_dir):
+        for path, content in defaults.items():
+            if not os.path.isfile(path):
+                fsio.write_atomic(path, content)
 
     return {
         "ok": True,

@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -41,6 +42,7 @@ class Settings(BaseSettings):
     auth_username: str = "studio"
     auth_password_hash: str = ""
     auth_enabled: bool = False
+    deployment_mode: Literal["local", "public"] = "local"
 
     cors_origins: str = ""
     max_upload_mb: int = 200

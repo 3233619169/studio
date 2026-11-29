@@ -904,7 +904,7 @@ export interface components {
       /** Expected Revision */
       expected_revision: number;
       /** Ops */
-      ops: (components["schemas"]["AddIdentityOp"] | components["schemas"]["UpdateIdentityOp"] | components["schemas"]["AddLookOp"] | components["schemas"]["UpdateLookOp"] | components["schemas"]["RekeyLookOp"] | components["schemas"]["RetireLookOp"] | components["schemas"]["AddNameOp"] | components["schemas"]["ConfirmNameOp"] | components["schemas"]["AddMarkOp"] | components["schemas"]["ClearMarkOp"] | components["schemas"]["AddTraitOp"] | components["schemas"]["UpdateTraitOp"] | components["schemas"]["ClearTraitOp"] | components["schemas"]["RemoveTraitOp"] | components["schemas"]["MergeIdentityOp"] | components["schemas"]["SplitIdentityOp"] | components["schemas"]["UpsertOrganizationOp"] | components["schemas"]["SetProposalOp"])[];
+      ops: (components["schemas"]["AddIdentityOp"] | components["schemas"]["UpdateIdentityOp"] | components["schemas"]["RekindIdentityOp"] | components["schemas"]["AddLookOp"] | components["schemas"]["UpdateLookOp"] | components["schemas"]["RekeyLookOp"] | components["schemas"]["RetireLookOp"] | components["schemas"]["AddNameOp"] | components["schemas"]["ConfirmNameOp"] | components["schemas"]["AddMarkOp"] | components["schemas"]["ClearMarkOp"] | components["schemas"]["AddTraitOp"] | components["schemas"]["UpdateTraitOp"] | components["schemas"]["ClearTraitOp"] | components["schemas"]["RemoveTraitOp"] | components["schemas"]["MergeIdentityOp"] | components["schemas"]["SplitIdentityOp"] | components["schemas"]["UpsertOrganizationOp"] | components["schemas"]["SetProposalOp"])[];
       /** Plan Hash */
       plan_hash?: string | null;
     };
@@ -2409,14 +2409,18 @@ export interface components {
       count?: number;
       /** Drama */
       drama?: string | null;
+      /** Error */
+      error?: string | null;
       /** Ok */
       ok: boolean;
       /** Params */
       params?: {
         [key: string]: unknown;
       };
+      /** Previews */
+      previews?: components["schemas"]["PaidPreview"][];
       /** Problems */
-      problems?: unknown[];
+      problems?: components["schemas"]["PaidProblem"][];
       /**
        * Token Expires At
        * @default 0
@@ -2431,6 +2435,19 @@ export interface components {
       work_order?: {
         [key: string]: unknown;
       };
+      [key: string]: unknown;
+    };
+    /** PaidProblem */
+    PaidProblem: {
+      /** Code */
+      code: string;
+      /**
+       * Fix
+       * @default
+       */
+      fix?: string;
+      /** Message */
+      message: string;
       [key: string]: unknown;
     };
     /** PlanJobRequest */
@@ -2551,6 +2568,17 @@ export interface components {
        */
       body?: string;
       /**
+       * Compile Error
+       * @default
+       */
+      compile_error?: string;
+      /**
+       * Compile Status
+       * @default unknown
+       * @enum {string}
+       */
+      compile_status?: "success" | "failed" | "unknown";
+      /**
        * Face
        * @default
        */
@@ -2562,6 +2590,11 @@ export interface components {
        */
       fact_status?: "script" | "proposal" | "confirmed";
       /**
+       * Facts Digest
+       * @default
+       */
+      facts_digest?: string;
+      /**
        * Four Panel Prompt
        * @default
        */
@@ -2571,11 +2604,15 @@ export interface components {
        * @default
        */
       hair?: string;
+      /** Issues */
+      issues?: string[];
       /**
        * Master Prompt
        * @default
        */
       master_prompt?: string;
+      /** Needs Facts */
+      needs_facts?: string[];
       /**
        * Outfit Detail
        * @default
@@ -2586,6 +2623,21 @@ export interface components {
        * @default
        */
       outfit_form?: string;
+      /**
+       * Prompt Hash
+       * @default
+       */
+      prompt_hash?: string;
+      /**
+       * Prompt Profile
+       * @default
+       */
+      prompt_profile?: string;
+      /**
+       * Prompt Version
+       * @default
+       */
+      prompt_version?: string;
       /**
        * Prop Kind
        * @default
@@ -2703,6 +2755,24 @@ export interface components {
        * @constant
        */
       op: "rekey_look";
+    };
+    /**
+     * RekindIdentityOp
+     * @description 显式纠正历史登记类型；不改 base_code，避免牵动已存在的引用。
+     */
+    RekindIdentityOp: {
+      /** Entity Id */
+      entity_id: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "character" | "scene" | "prop" | "group" | "voice";
+      /**
+       * Op
+       * @constant
+       */
+      op: "rekind_identity";
     };
     /** RemoveTraitOp */
     RemoveTraitOp: {

@@ -6,9 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import sys
-import time
 from typing import Any, AsyncGenerator, Dict, List, Optional
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -30,6 +28,9 @@ from studio_core import chapter_plan, prompt_rules
 from server.state import get_active_project_dir
 from server.core import chapter_catalog
 from server.schemas import ChapterIndexResponse
+from server.services import novel_service
+from server.services.errors import ServiceError
+from studio_core import fsio
 
 router = contract_router(tags=["Novel"])
 
@@ -65,81 +66,12 @@ def _ensure_migrated_safe(target_dir: str) -> None:
 
 
 def _atomic_write_json(path: str, data: Dict[str, Any]) -> None:
-    """计划读写一律临时文件 + os.replace 原子替换（C-STORE@1）。"""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    """计划读写统一走 fsio 原子落盘。"""
+    fsio.atomic_json(path, data)
 
 
-# 章节切片拆分器版本：切分算法（novel_index.detect_chapters 口径）变化时 +1，
-# 旧切片会在下次解析时自动重建，而不是继续复用错误边界。
-CHAPTER_SPLIT_VERSION = 1
-_SPLIT_MANIFEST_REL = os.path.join(".studio", "chapter-split.json")
-
-
-def _source_signature(source_file: str) -> Dict[str, Any]:
-    st = os.stat(source_file)
-    return {
-        "name": os.path.basename(source_file),
-        "size": int(st.st_size),
-        "mtime_ns": int(st.st_mtime_ns),
-    }
-
-
-def _split_manifest_path(target_dir: str) -> str:
-    return os.path.join(target_dir, _SPLIT_MANIFEST_REL)
-
-
-def _read_split_manifest(path: str) -> Optional[Dict[str, Any]]:
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def _split_reusable(
-    chapters_dir: str,
-    source_sig: Dict[str, Any],
-    manifest: Optional[Dict[str, Any]],
-) -> bool:
-    """切片只在「源文件未变 + 拆分器版本未变 + 文件齐全」时复用。
-
-    这是「拆一次就固定」的判据：不拿 mtime 猜内容，也不在每次进列表时重写 N 个文件。
-    """
-
-    if not isinstance(manifest, dict):
-        return False
-    if int(manifest.get("schema_version") or 0) != 1:
-        return False
-    if int(manifest.get("splitter_version") or 0) != CHAPTER_SPLIT_VERSION:
-        return False
-    if manifest.get("source") != source_sig:
-        return False
-    items = manifest.get("chapters")
-    if not isinstance(items, list) or not items:
-        return False
-    try:
-        actual = {
-            entry.name: int(entry.stat().st_size)
-            for entry in os.scandir(chapters_dir)
-            if entry.is_file()
-        }
-    except OSError:
-        return False
-    for item in items:
-        if not isinstance(item, dict):
-            return False
-        name = item.get("file")
-        size = item.get("size")
-        if not isinstance(name, str) or not isinstance(size, int):
-            return False
-        if actual.get(name) != size:
-            return False
-    return True
+def _service_http_error(exc: ServiceError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.detail)
 
 
 @router.post("/api/novel/upload")
@@ -150,7 +82,6 @@ async def upload_novel(
     text: Optional[str] = Form(None),
 ):
     target_dir = get_active_project_dir(project or drama)
-    source_file = os.path.join(target_dir, "00-原著全文.txt")
 
     if file:
         content = await file.read()
@@ -166,15 +97,10 @@ async def upload_novel(
     else:
         raise HTTPException(status_code=400, detail="未提供小说文本或文件")
 
-    with open(source_file, "w", encoding="utf-8") as f:
-        f.write(text_str)
-
-    return {
-        "ok": True,
-        "chars": len(text_str),
-        "filename": "00-原著全文.txt",
-        "message": f"原著全文上传成功，共 {len(text_str)} 字",
-    }
+    try:
+        return novel_service.upload_source(target_dir, text_str)
+    except ServiceError as exc:
+        raise _service_http_error(exc) from exc
 
 
 @router.get("/api/novel/source")
@@ -267,8 +193,8 @@ async def get_novel_source(
                     "text": body,
                     "truncated": False,
                 })
-        except Exception:
-            pass
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"章节解析失败：{exc}") from exc
 
     if not chapters_data:
         chapters_data = [{
@@ -319,117 +245,17 @@ async def get_novel_source(
 
 
 def _chapter_index_payload(catalog: Dict[str, Any]) -> Dict[str, Any]:
-    """目录 → 章节列表响应：状态在服务端已算好（章为唯一工作单元）。"""
-
-    plan_meta = catalog.get("plan") or {}
-    stats = catalog.get("stats") or {}
-    chapters = catalog.get("chapters") or []
-    return {
-        "ok": True,
-        "schema_version": int(catalog.get("schema_version") or chapter_catalog.SCHEMA_VERSION),
-        "count": int(stats.get("chapters_count") or len(chapters)),
-        "chapters_count": int(stats.get("chapters_count") or len(chapters)),
-        "total_chars": int(stats.get("total_chars") or 0),
-        "recommended_chapter": int(stats.get("recommended_chapter") or 1),
-        "planning_method": plan_meta.get("planning_method"),
-        "stale": plan_meta.get("status") == "stale",
-        "chapters": chapters,
-        "stats": stats,
-    }
+    """Compatibility wrapper for the service-owned response composer."""
+    return novel_service.chapter_index_payload(catalog)
 
 
 def _parse_chapters_sync(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """导入/解析的写路径：只在这里落章节切片，然后重建目录。
-
-    幂等：源文件指纹（name/size/mtime_ns）、拆分器版本、每个切片文件大小都对得上时
-    直接返回现有目录，不再重读 10MB 原著、不再重写 N 个文件。``force=True`` 才强制重拆。
-    """
-
+    """Compatibility wrapper used by existing callers; HTTP mapping stays in the router."""
     target_dir = get_active_project_dir(payload.get("project") or payload.get("drama"))
-    source_file = os.path.join(target_dir, "00-原著全文.txt")
-    if not os.path.isfile(source_file):
-        raise HTTPException(status_code=404, detail="未找到 00-原著全文.txt，请先上传原著")
-
-    force = bool(payload.get("force"))
-    chapters_dir = os.path.join(target_dir, "chapters")
-    manifest_path = _split_manifest_path(target_dir)
-    source_sig = _source_signature(source_file)
-    if not force and _split_reusable(chapters_dir, source_sig, _read_split_manifest(manifest_path)):
-        catalog, _etag = chapter_catalog.load_catalog(target_dir)
-        return _chapter_index_payload(catalog)
-
-    with open(source_file, "r", encoding="utf-8") as f:
-        text = f.read()
-
-    chapters_out: List[Dict[str, Any]] = []
-    manifest_files: List[Dict[str, Any]] = []
-    os.makedirs(chapters_dir, exist_ok=True)
-
-    if novel_index:
-        try:
-            _pattern, hits, lines = novel_index.detect_chapters(text)
-            built = novel_index.build_chapters(hits, lines)
-            # 章号必须用「顺序位次」：源文标题号会重复/跳号（本书 1453 个标题里
-            # 有 20 个重复号），按标题号落盘会互相覆盖，只剩 1433 个文件，
-            # 且 ch-N 与计划第 N 章错位。顺序编号才是编号恒等式的真源。
-            for seq, ch in enumerate(built, start=1):
-                ch_text = ch["body"]
-                ch_name = f"ch-{seq:03d}.txt"
-                ch_path = os.path.join(chapters_dir, ch_name)
-                with open(ch_path, "w", encoding="utf-8") as cf:
-                    cf.write(ch_text)
-                manifest_files.append({
-                    "num": seq,
-                    "file": ch_name,
-                    "size": os.path.getsize(ch_path),
-                })
-                chapters_out.append({
-                    "num": seq,
-                    "chapter": seq,
-                    "title": ch["title"],
-                    "chars": ch["chars"],
-                    "line_count": ch["end"] - ch["start"],
-                    "start_line": ch["start"] + 1,
-                })
-        except Exception:
-            pass
-
-    if not chapters_out:
-        ch_name = "ch-001.txt"
-        ch_path = os.path.join(chapters_dir, ch_name)
-        with open(ch_path, "w", encoding="utf-8") as cf:
-            cf.write(text)
-        manifest_files.append({
-            "num": 1,
-            "file": ch_name,
-            "size": os.path.getsize(ch_path),
-        })
-        chapters_out.append({
-            "num": 1,
-            "chapter": 1,
-            "title": "第1章 全文",
-            "chars": len(re.sub(r"\s", "", text)),
-            "line_count": text.count("\n") + 1,
-            "start_line": 1,
-        })
-
-    md_content = "# 原著章节索引\n\n| 章节 | 标题 | 字数 |\n| :--- | :--- | :--- |\n"
-    for c in chapters_out:
-        md_content += f"| {c['num']} | {c['title']} | {c['chars']} |\n"
-
-    with open(os.path.join(target_dir, "00-原著章节.md"), "w", encoding="utf-8") as mf:
-        mf.write(md_content)
-
-    _atomic_write_json(manifest_path, {
-        "schema_version": 1,
-        "splitter_version": CHAPTER_SPLIT_VERSION,
-        "built_at": time.time(),
-        "source": source_sig,
-        "chapters": manifest_files,
-    })
-
-    catalog, _etag = chapter_catalog.rebuild_catalog(target_dir)
-    return _chapter_index_payload(catalog)
+    try:
+        return novel_service.parse_chapters(target_dir, force=bool(payload.get("force")))
+    except ServiceError as exc:
+        raise _service_http_error(exc) from exc
 
 
 @router.post("/api/novel/parse-chapters")
@@ -461,32 +287,11 @@ async def get_chapter_index(
 
 
 def compute_or_load_chapter_plan(target_dir: str) -> Dict[str, Any]:
-    """章节计划读取/兜底（C-API@1）：读 chapter_plan.json；缺失时走
-    chapter_plan.build_fallback_plan 按章直出（无 LLM 兜底唯一路径）并原子落盘。
-    计划已存在直接返回（幂等：重复请求同计划）。"""
-
-    plan_file = os.path.join(target_dir, "chapter_plan.json")
-    if os.path.isfile(plan_file):
-        try:
-            with open(plan_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict) and data.get("chapters") is not None:
-                return data
-        except Exception:
-            pass
-
-    source_file = os.path.join(target_dir, "00-原著全文.txt")
-    text = ""
-    if os.path.isfile(source_file):
-        with open(source_file, "r", encoding="utf-8") as f:
-            text = f.read()
-
-    plan_obj = chapter_plan.build_fallback_plan(text)
+    """Compatibility entry point; HTTP error mapping stays at this boundary."""
     try:
-        _atomic_write_json(plan_file, plan_obj)
-    except OSError:
-        pass
-    return plan_obj
+        return novel_service.compute_or_load_chapter_plan(target_dir)
+    except ServiceError as exc:
+        raise _service_http_error(exc) from exc
 
 
 _PLAN_SUMMARY_CHAPTER_KEYS = (

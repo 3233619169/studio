@@ -475,7 +475,7 @@ def check_chapter_assets(project, chapter):
 
 
 def check_project(project):
-    from studio_core import asset_render, asset_store
+    from studio_core import asset_prompt_kernel, asset_render, asset_store
 
     out, err = [], ""
     total = 0
@@ -486,10 +486,17 @@ def check_project(project):
             ident = reg.identities[eid]
             if ident.merged_into or ident.status != "active" or ident.kind == "voice" or ident.no_portrait:
                 continue
-            kind_cn = KIND_CN.get(ident.kind, "")
+            kind = ident.kind
+            kind_cn = KIND_CN.get(kind, "")
             if not kind_cn:
                 continue
-            fn = asset_render.PROMPT_FILENAME_BY_KIND.get(ident.kind, kind_cn)
+            pl = ident.prompt_locks
+            if pl:
+                blockers = asset_prompt_kernel.compile_blockers(pl)
+                if blockers:
+                    out.append(("G1", "FAIL", "%s（%s）编译结论未通过：%s；禁止出图/编译"
+                                % (ident.canonical_name, kind_cn, "；".join(blockers))))
+            fn = asset_render.PROMPT_FILENAME_BY_KIND.get(kind, kind_cn)
             block = asset_render.render_asset_block(project, ident, registry=reg)
             by_kind.setdefault(fn, []).append((kind_cn, ident.canonical_name, block))
 

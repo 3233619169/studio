@@ -1,18 +1,19 @@
 # 测试基线与迁移记录
 
-日期：2026-11-28（当前基线）；2026-11-27（上一基线）；2026-11-25/23（下方历史迁移记录）
+日期：2026-11-29（当前基线）；2026-11-28（上一基线）；2026-11-27/25/23（下方历史迁移记录）
 运行时：Windows，Python 3.13（`.python-version`），Node 22 / pnpm 10.33
 
 ## 1. 当前基线
 
 | 套件 | 命令 | 结果 |
 |---|---|---|
-| 后端保留测试 | `.\scripts\python.ps1 -m pytest -q` | **758 passed / 1 skipped / 1 warning，25.2s** |
-| 前端单测 | `pnpm --dir frontend test` | **719 passed / 49 files，16.0s** |
-| 前端构建 | `pnpm --dir frontend run build` | `tsc -p tsconfig.app.json --noEmit` 与 vite build 通过 |
-| OpenAPI 契约 | `pnpm --dir frontend run api:check` | 通过：**113 paths**，JSON 与 `schema.d.ts` 均与后端一致 |
-| Playwright E2E | `pnpm --dir frontend exec playwright test` | **未通过：3 passed / 8 failed**，均为 UI 重构后选择器漂移（退出登录入口、路由 URL 断言、章节标题），与 2026-11-27 记录一致，待单独修 spec |
-| DB / worker lease | `tests/test_db_repository.py`、`tests/test_worker_lease.py` | 8 passed |
+| 后端全量测试 | `.\scripts\python.ps1 -m pytest -q` | **882 passed / 1 skipped / 1 warning，60.1s** |
+| 前端单测 | `pnpm --dir frontend test` | **787 passed / 51 files，18.6s** |
+| 前端构建 | `pnpm --dir frontend run build` | 令牌检查、契约检查、TypeScript 与 Vite 生产构建通过 |
+| OpenAPI 契约 | `pnpm --dir frontend run api:check` | 通过：**114 paths**，JSON 与 `schema.d.ts` 均与后端一致 |
+| 架构依赖门禁 | `.\scripts\python.ps1 scripts/check_import_layers.py` | 通过：顶层启动图与全量函数内 import 方向均无越界 |
+| Playwright E2E | `pnpm --dir frontend exec playwright test` | **14 passed，38.4s** |
+| DB / worker lease | `tests/test_db_repository.py`、`tests/test_worker_lease.py`、`tests/test_durable_job_ledger.py` | 已纳入后端全量；覆盖 epoch、旧 Owner 迟到终态、unknown 不重试 |
 
 唯一 skip 为保留套件内既有的条件跳过，不是新增忽略。唯一 warning 来自 `PydanticAIDeprecationWarning`（`structured_llm.py` 的 `usage()` 调用），不影响结果。
 

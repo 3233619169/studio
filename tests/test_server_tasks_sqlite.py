@@ -3,6 +3,7 @@
 
 import asyncio
 import os
+import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
@@ -44,6 +45,70 @@ def test_heartbeat_job_bumps_updated_at_without_events(tmp_path):
     assert complete_job(job["id"], result={}, db_path=db_file) is True
     assert heartbeat_job(job["id"], db_path=db_file) is False
     assert heartbeat_job("storyboard_stream_missing", db_path=db_file) is False
+
+
+def test_init_db_additively_upgrades_pre_fencing_schema(tmp_path):
+    db_file = str(tmp_path / "legacy.db")
+    with sqlite3.connect(db_file) as connection:
+        connection.execute(
+            """
+            CREATE TABLE jobs (
+                id VARCHAR PRIMARY KEY,
+                type VARCHAR NOT NULL,
+                project VARCHAR,
+                ep INTEGER,
+                segment_id INTEGER,
+                status VARCHAR NOT NULL,
+                progress FLOAT NOT NULL,
+                message TEXT,
+                idempotency_key VARCHAR UNIQUE,
+                payload TEXT,
+                result TEXT,
+                error TEXT,
+                created_at FLOAT NOT NULL,
+                updated_at FLOAT NOT NULL
+            )
+            """
+        )
+
+    init_db(db_file)
+    with sqlite3.connect(db_file) as connection:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(jobs)")}
+        tables = {row[0] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )}
+    assert "lease_epoch" in columns
+    assert "external_calls" in tables
+    job = create_job("system.echo", db_path=db_file)
+    assert job["lease_epoch"] == 0
+
+
+def test_alembic_upgrade_adds_fencing_and_external_call_ledger(tmp_path, monkeypatch):
+    import logging.config
+
+    from alembic import command
+    from alembic.config import Config
+    from server.db.session import sqlite_url
+
+    db_file = str(tmp_path / "migration.db")
+    monkeypatch.setenv("STUDIO_DB_URL", str(sqlite_url(db_file)))
+    # migrations.env.py calls fileConfig(), which disables existing loggers by
+    # default and pollutes later caplog tests.  Migration verification does not
+    # need to reconfigure the test process's logging.
+    monkeypatch.setattr(logging.config, "fileConfig", lambda *args, **kwargs: None)
+    config = Config("alembic.ini")
+    command.upgrade(config, "0002_jobs_durable_sse")
+    command.upgrade(config, "head")
+
+    with sqlite3.connect(db_file) as connection:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(jobs)")}
+        tables = {row[0] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )}
+        version = connection.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+    assert "lease_epoch" in columns
+    assert "external_calls" in tables
+    assert version == "0003_jobs_lease_fencing"
 
 
 def test_sqlite_db_init_and_crud(tmp_path):

@@ -31,6 +31,7 @@ from pydantic_ai.messages import (
 
 from server.core import structured_llm
 from server.routers import script as script_router
+from server.services import script_service
 from tests._stage_runner import run_stage_events
 
 _IDLE_TIMEOUT_ERR = "模型流中断：超过 {n} 秒没有任何新内容（网关可能已断流），请重试"
@@ -242,7 +243,7 @@ def _first(events, name):
 def _patch_total_timeout(tmp_path, monkeypatch, project_dir):
     """路由级公共隔离：项目目录解析、总上限、db 路径全部指向 tmp。"""
     monkeypatch.setattr(script_router, "get_active_project_dir", lambda name=None: str(project_dir))
-    monkeypatch.setattr(script_router, "SCRIPT_STREAM_TOTAL_TIMEOUT", 0.05)
+    monkeypatch.setattr(script_service, "SCRIPT_STREAM_TOTAL_TIMEOUT", 0.05)
     monkeypatch.setattr("server.core.db.get_default_db_path", lambda: str(tmp_path / "studio.db"))
 
 
@@ -284,7 +285,7 @@ def test_script_draft_total_timeout_breaks_to_explicit_failure(tmp_path, monkeyp
     assert "request_started" in names and "request_finished" in names and "error" in names
     assert "done" not in names, "失败终态只能有一个 error，不得再补 done"
     expected_msg = (
-        f"第 1 章剧本生成总时长超过 {int(script_router.SCRIPT_STREAM_TOTAL_TIMEOUT)} 秒仍未完成"
+        f"第 1 章剧本生成总时长超过 {int(script_service.SCRIPT_STREAM_TOTAL_TIMEOUT)} 秒仍未完成"
         "（模型思考输出过长），建议：把设置里的思考档位调低，或改用思考更省的模型后重试"
     )
     err = _first(events, "error")
@@ -322,7 +323,7 @@ def test_script_refine_total_timeout_breaks_to_explicit_failure(tmp_path, monkey
     assert "request_started" in names and "request_finished" in names and "error" in names
     assert "done" not in names
     expected_msg = (
-        f"第 1 章剧本精修总时长超过 {int(script_router.SCRIPT_STREAM_TOTAL_TIMEOUT)} 秒仍未完成"
+        f"第 1 章剧本精修总时长超过 {int(script_service.SCRIPT_STREAM_TOTAL_TIMEOUT)} 秒仍未完成"
         "（模型思考输出过长），建议：把设置里的思考档位调低，或改用思考更省的模型后重试"
     )
     err = _first(events, "error")

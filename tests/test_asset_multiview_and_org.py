@@ -142,15 +142,13 @@ def test_neutral_master_cleanup_and_transient_state_routing(tmp_path):
     assert "纯白背景（#FFFFFF）" in locks.master_prompt
     assert locks.master_prompt.count("光比") == 1
     assert "3:4 状态变体单图（1536×2048）" in locks.view_prompts["state_view"]
-    assert locks.view_prompts["back"] == (
-        "张超，17岁，面部线条清晰，身高约 175cm，头身比 7.5，修长挺拔，黑色束发，发丝轮廓清晰；"
-        "服装主色以「灰」为唯一准绳；画风整体底色仅作用于环境、光影与整体色调，"
-        "不得覆盖或改写服装主色，不另出与服装主色冲突的蓝衣；"
-        "① 主色：灰；② 材质：粗布；③ 层次：短打/腰带；④ 纹样：无；⑤ 配饰：木牌；⑥ 磨损：日常轻度穿着痕迹，整洁如新。"
-        "3:4 背面全身立姿单图（1536×2048），严格串联参照正面半身母图与正面全身图："
-        "完整衔接后脑发束、肩背剪裁、腰带/腰封后结、衣摆长度与鞋履配色；严禁自由换装或出现无光黑剪影/五官，"
-        "深景深，纯白背景（#FFFFFF），零文字零水印。"
-    )
+    back = locks.view_prompts["back"]
+    assert back.startswith("3:4 竖版背面全身")
+    assert "以图 1（CHR-001 母图）为唯一身份参考" in back
+    assert "只改变机位为背面" in back
+    assert "服装主色以「灰」为唯一准绳" in back
+    assert "纯白背景（#FFFFFF）" in back
+    assert "不出现面部" in back
     for forbidden in ("杀意", "赤红", "发狠", "暗血", "持无鞘", "（玄幻/古风"):
         assert forbidden not in locks.master_prompt
     assert "杀意" in locks.view_prompts["state_view"]

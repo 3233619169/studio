@@ -284,13 +284,14 @@ class PaidCost(ApiModel):
 class PaidProblem(ApiModel):
     code: str
     message: str
+    fix: str = ""
 
 
 class PaidPreview(ApiModel):
     ok: bool
     action: str
     params: Dict[str, Any] = Field(default_factory=dict)
-    problems: List[Any] = Field(default_factory=list)
+    problems: List[PaidProblem] = Field(default_factory=list)
     work_order: Dict[str, Any] = Field(default_factory=dict)
     cost: Dict[str, Any] = Field(default_factory=dict)
     confirm_token: str = ""
@@ -300,6 +301,8 @@ class PaidPreview(ApiModel):
     count: int = 1
     blocked_count: int = 0
     drama: Optional[str] = None
+    previews: List[PaidPreview] = Field(default_factory=list)
+    error: Optional[str] = None
 
 
 class PromptDetailResponse(ApiModel):

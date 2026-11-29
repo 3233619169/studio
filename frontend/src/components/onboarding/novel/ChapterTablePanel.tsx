@@ -205,6 +205,18 @@ export function splitShotHeader(header: string): { size: string; move: string } 
   return { size: parts[0] || "中景", move: parts[1] || "固定机位" }
 }
 
+/** 兼容旧响应缺 chapter 的段；一旦给了章号，就必须与请求章一致。 */
+function segmentMatchesChapter(segment: { chapter?: number }, chapter: number): boolean {
+  return segment.chapter === undefined || segment.chapter === chapter
+}
+
+function responseMatchesChapter(
+  response: { chapter?: number } | null | undefined,
+  chapter: number,
+): boolean {
+  return response?.chapter === undefined || response.chapter === chapter
+}
+
 /**
  * 从短剧剧本文本中高效解析逐镜视听分镜（镜号、景别、运镜、时长、画面动作、台词与钩子）
  */
@@ -605,6 +617,14 @@ export function ChapterTablePanel({
     currentDetailChapter?.num ??
     0
 
+  /** 异步响应只允许写回发起时的 project + chapter；快速 A→B→A 也靠请求身份区分。 */
+  const chapterScopeRef = React.useRef({ project, chapter: currentEp })
+  const isCurrentChapterScope = React.useCallback(
+    (projectPath: string, chapter: number) =>
+      chapterScopeRef.current.project === projectPath && chapterScopeRef.current.chapter === chapter,
+    [],
+  )
+
   // 章→章号：一章一条直出后章号即计划条目号；无计划时退回章节自带 chapter 字段。
   const chapterNumberOf = React.useCallback(
     (chapter: ChapterItem): number => chapter.chapter ?? chapter.num,
@@ -752,7 +772,63 @@ export function ChapterTablePanel({
   /** 单段重出在途时的 AbortController 与台账 job id（segId → 各自一条） */
   const segmentAbortRef = React.useRef<Record<number, AbortController>>({})
   const segmentJobRef = React.useRef<Record<number, string>>({})
+  const segmentLoadSeqRef = React.useRef(0)
+  const segmentLoadAbortRef = React.useRef<AbortController | null>(null)
+  const mutationAbortRef = React.useRef(new Map<string, AbortController>())
+  const cardDraftRef = React.useRef<StoryboardCardDraft | null>(cardDraft)
+  const editingCardSegRef = React.useRef<number | null>(editingCardSeg)
   const videoTimers = React.useRef<Record<string, number>>({})
+
+  React.useLayoutEffect(() => {
+    cardDraftRef.current = cardDraft
+    editingCardSegRef.current = editingCardSeg
+  }, [cardDraft, editingCardSeg])
+
+  // 父组件用 project + chapter key 重挂载作为第一道隔离；直接换 props 时也要
+  // 同步失效旧请求并清空编辑态，不能等旧响应返回后才补救。
+  React.useLayoutEffect(() => {
+    chapterScopeRef.current = { project, chapter: currentEp }
+    storyboardViewSeqRef.current += 1
+    segmentLoadSeqRef.current += 1
+    segmentLoadAbortRef.current?.abort()
+    segmentLoadAbortRef.current = null
+    for (const controller of mutationAbortRef.current.values()) controller.abort()
+    mutationAbortRef.current.clear()
+    for (const controller of Object.values(segmentAbortRef.current)) controller.abort()
+    segmentAbortRef.current = {}
+    segmentJobRef.current = {}
+    autoCompileKeyRef.current = null
+    cardDraftRef.current = null
+    editingCardSegRef.current = null
+    setStoryboardSegments([])
+    setStoryboardLoading(false)
+    setStoryboardView(null)
+    setStoryboardSettled(false)
+    setFocusSegmentId(null)
+    setEditingPrompt({})
+    setSavingPrompt({})
+    setEditingCardSeg(null)
+    setCardDraft(null)
+    setCardCastingErrors([])
+    setSavingCard({})
+    setRegeneratingSeg({})
+    setSegmentThinking({})
+    setOverrideConfirmSegId(null)
+    setSelectedAssetCode(null)
+    setAssetLightbox(null)
+    setScriptLoadFailedEp(null)
+    return () => {
+      segmentLoadSeqRef.current += 1
+      segmentLoadAbortRef.current?.abort()
+      segmentLoadAbortRef.current = null
+      for (const controller of mutationAbortRef.current.values()) controller.abort()
+      mutationAbortRef.current.clear()
+      for (const controller of Object.values(segmentAbortRef.current)) controller.abort()
+      segmentAbortRef.current = {}
+      segmentJobRef.current = {}
+    }
+  }, [project, currentEp])
+
   React.useEffect(() => () => {
     Object.values(videoTimers.current).forEach((timer) => window.clearTimeout(timer))
   }, [])
@@ -793,7 +869,11 @@ export function ChapterTablePanel({
 
   const generateSegmentVideo = React.useCallback(
     async (seg: H3SegmentPayload, format: "h3" | "seedance" = "h3") => {
-      const chapter = seg.chapter || currentEp
+      const chapter = currentEp
+      if (!isCurrentChapterScope(project, chapter) || !segmentMatchesChapter(seg, chapter)) {
+        toast.error("这段分镜不属于当前章节，无法出片")
+        return
+      }
       const jobKey = videoJobKey(chapter, seg.segment_id)
       if (seg.prompt_state === "stale") {
         setVideoJobs((prev) => ({
@@ -810,7 +890,7 @@ export function ChapterTablePanel({
       try {
         const res = await api.generateSegmentVideo({
           project,
-          chapter: seg.chapter,
+          chapter,
           segment_id: seg.segment_id,
           prompt,
           engine: "comfyui",
@@ -839,24 +919,40 @@ export function ChapterTablePanel({
         }))
       }
     },
-    [currentEp, pollVideoTask, project],
+    [currentEp, isCurrentChapterScope, pollVideoTask, project],
   )
 
   const loadSegments = React.useCallback(
     async (ep: number) => {
+      const projectPath = project
+      if (!isCurrentChapterScope(projectPath, ep)) return []
+      segmentLoadAbortRef.current?.abort()
+      const controller = new AbortController()
+      segmentLoadAbortRef.current = controller
+      const seq = ++segmentLoadSeqRef.current
+      const isCurrentRequest = () =>
+        !controller.signal.aborted &&
+        segmentLoadSeqRef.current === seq &&
+        isCurrentChapterScope(projectPath, ep)
       setStoryboardLoading(true)
       try {
-        const res = await api.h3Segments(ep, project)
+        const res = await api.h3Segments(ep, projectPath)
+        if (!isCurrentRequest()) return []
         const segs = res.segments ?? []
+        if (!responseMatchesChapter(res, ep) || segs.some((seg) => !segmentMatchesChapter(seg, ep))) {
+          return []
+        }
         setStoryboardSegments(segs)
         setStoryboardLoading(false)
         return segs
-      } catch (err) {
-        setStoryboardLoading(false)
+      } catch {
+        if (isCurrentRequest()) setStoryboardLoading(false)
         return []
+      } finally {
+        if (segmentLoadAbortRef.current === controller) segmentLoadAbortRef.current = null
       }
     },
-    [project],
+    [project, isCurrentChapterScope],
   )
 
   React.useEffect(() => {
@@ -1017,39 +1113,98 @@ export function ChapterTablePanel({
     }
   }, [storyboardRunningEp, currentEp, loadSegments])
 
+  const beginSegmentMutation = React.useCallback(
+    (kind: "prompt" | "card", projectPath: string, ep: number, segId: number) => {
+      const key = `${kind}:${ep}:${segId}`
+      mutationAbortRef.current.get(key)?.abort()
+      const controller = new AbortController()
+      mutationAbortRef.current.set(key, controller)
+      // 保存响应是本章最新真源；在途读取不能随后覆盖它。
+      segmentLoadAbortRef.current?.abort()
+      segmentLoadSeqRef.current += 1
+      setStoryboardLoading(false)
+      return {
+        key,
+        isCurrent: () =>
+          !controller.signal.aborted &&
+          mutationAbortRef.current.get(key) === controller &&
+          isCurrentChapterScope(projectPath, ep),
+      }
+    },
+    [isCurrentChapterScope],
+  )
+
+  const applySavedSegment = React.useCallback(
+    (ep: number, segId: number, response: { chapter?: number; segments?: H3SegmentPayload[] } | null | undefined) => {
+      if (!responseMatchesChapter(response, ep)) return false
+      const saved = response?.segments?.find(
+        (segment) => segment.segment_id === segId && segmentMatchesChapter(segment, ep),
+      )
+      if (!saved) return false
+      setStoryboardSegments((prev) =>
+        prev.map((segment) => (segment.segment_id === segId ? saved : segment)),
+      )
+      return true
+    },
+    [],
+  )
+
   const handleSaveSegmentPrompt = React.useCallback(
     async (segId: number, text: string) => {
+      const ep = currentEp
+      const projectPath = project
+      const track = videoModel === "seedance20" ? "seedance" : "h3"
+      const target = storyboardSegments.find((segment) => segment.segment_id === segId)
+      if (ep <= 0 || !target || !segmentMatchesChapter(target, ep)) {
+        toast.error("当前章节没有这段分镜，无法保存提示词")
+        return
+      }
+      const request = beginSegmentMutation("prompt", projectPath, ep, segId)
       setSavingPrompt((prev) => ({ ...prev, [segId]: true }))
       try {
         const res = await api.updateSegmentPrompt({
-          chapter: currentEp,
+          chapter: ep,
           segment_id: segId,
           prompt: text,
-          track: videoModel === "seedance20" ? "seedance" : "h3",
-          project,
+          track,
+          project: projectPath,
         })
-        if (res.ok && res.segments) {
-          setStoryboardSegments(res.segments)
+        if (!request.isCurrent()) return
+        if (res.ok && res.segments && applySavedSegment(ep, segId, res)) {
           setEditingPrompt((prev) => {
+            if (prev[segId] !== text) return prev
             const next = { ...prev }
             delete next[segId]
             return next
           })
-          toast.success(text.trim() ? `第 ${currentEp} 章第 ${segId} 段手改稿已保存（与分镜卡不同步）` : `第 ${segId} 段手改稿已清除，回到编译稿`)
+          toast.success(text.trim() ? `第 ${ep} 章第 ${segId} 段手改稿已保存（与分镜卡不同步）` : `第 ${segId} 段手改稿已清除，回到编译稿`)
         } else {
           toast.error(res.error || "保存提示词失败")
         }
       } catch (err) {
-        toast.error(`网络异常：${err instanceof Error ? err.message : String(err)}`)
+        if (request.isCurrent()) {
+          toast.error(`网络异常：${err instanceof Error ? err.message : String(err)}`)
+        }
       } finally {
-        setSavingPrompt((prev) => ({ ...prev, [segId]: false }))
+        if (request.isCurrent()) {
+          mutationAbortRef.current.delete(request.key)
+          setSavingPrompt((prev) => {
+            const next = { ...prev }
+            delete next[segId]
+            return next
+          })
+        }
       }
     },
-    [currentEp, project, videoModel],
+    [beginSegmentMutation, applySavedSegment, currentEp, project, storyboardSegments, videoModel],
   )
 
   const startEditSegmentCard = React.useCallback(
     (seg: H3SegmentPayload) => {
+      if (!segmentMatchesChapter(seg, currentEp)) {
+        toast.error("这段分镜不属于当前章节，无法编辑")
+        return
+      }
       const shots = (seg.shots || []).map((sh, idx) => {
         const headerParts = splitShotHeader(sh.header || "")
         const headerDuration = sh.header?.match(/(?:^|[｜|·~～\s])(\d+(?:\.\d+)?)s(?:\s|$)/i)
@@ -1075,36 +1230,48 @@ export function ChapterTablePanel({
       })
       setEditingCardSeg(seg.segment_id)
     },
-    [],
+    [currentEp],
   )
 
   const handleSaveSegmentCard = React.useCallback(
     async (segId: number, force = false) => {
       if (!cardDraft) return
+      const ep = currentEp
+      const projectPath = project
+      const target = storyboardSegments.find((segment) => segment.segment_id === segId)
+      if (ep <= 0 || !target || !segmentMatchesChapter(target, ep)) {
+        toast.error("当前章节没有这段分镜，无法保存分镜卡")
+        return
+      }
+      // 冻结发起时的草稿：保存期间继续输入不能改变已发出的请求，也不能被旧响应清空。
+      const draft = structuredClone(cardDraft)
+      const draftKey = JSON.stringify(draft)
+      const promptAtStart = editingPrompt[segId]
       const isFinal = storyboardSegments[storyboardSegments.length - 1]?.segment_id === segId
       const durationError = validateSegmentDurations(
         videoModelRule,
-        cardDraft.shots.map((shot) => shot.dur_sec),
+        draft.shots.map((shot) => shot.dur_sec),
         isFinal,
       )
       if (durationError) {
         toast.error(`无法保存分镜卡：${durationError}`)
         return
       }
+      const request = beginSegmentMutation("card", projectPath, ep, segId)
       setSavingCard((prev) => ({ ...prev, [segId]: true }))
       setCardCastingErrors([])
       try {
         const res = await api.updateSegmentCard({
-          ep: currentEp,
-          chapter: currentEp,
+          ep,
+          chapter: ep,
           segment_id: segId,
-          summary_cn: cardDraft.summary_cn,
-          soundscape_cn: cardDraft.soundscape_cn,
-          music_cn: cardDraft.music_cn,
-          ...(cardDraft.subjects && cardDraft.subjects.length > 0
-            ? { subjects: cardDraft.subjects, frame_mode: cardDraft.frame_mode }
+          summary_cn: draft.summary_cn,
+          soundscape_cn: draft.soundscape_cn,
+          music_cn: draft.music_cn,
+          ...(draft.subjects && draft.subjects.length > 0
+            ? { subjects: draft.subjects, frame_mode: draft.frame_mode }
             : {}),
-          shots: cardDraft.shots.map((sh) => ({
+          shots: draft.shots.map((sh) => ({
             no: sh.no,
             size: sh.size,
             move: sh.move,
@@ -1114,31 +1281,39 @@ export function ChapterTablePanel({
             ...(sh.cast_overrides !== undefined ? { cast_overrides: sh.cast_overrides } : {}),
           })),
           force_clear_override: force,
-          project,
+          project: projectPath,
         })
-        if (res.ok && res.segments) {
-          setStoryboardSegments(res.segments)
-          setEditingCardSeg(null)
-          setCardDraft(null)
+        if (!request.isCurrent()) return
+        if (res.ok && res.segments && applySavedSegment(ep, segId, res)) {
+          const draftUnchanged =
+            editingCardSegRef.current === segId && JSON.stringify(cardDraftRef.current) === draftKey
+          if (draftUnchanged) {
+            editingCardSegRef.current = null
+            cardDraftRef.current = null
+            setEditingCardSeg(null)
+            setCardDraft(null)
+            setEditingPrompt((prev) => {
+              if (prev[segId] !== promptAtStart) return prev
+              const next = { ...prev }
+              delete next[segId]
+              return next
+            })
+          }
           setCardCastingErrors([])
-          setEditingPrompt((prev) => {
-            const next = { ...prev }
-            delete next[segId]
-            return next
-          })
           if (res.recompiled) {
             toast.success(`第 ${segId} 段分镜卡已保存，提示词已自动重新编译`)
           } else {
             toast.warning(res.message || `第 ${segId} 段草稿已保存；补齐出片字段与参考图后可编译`)
           }
         } else if (res.needs_override_clear) {
-          setSavingCard((prev) => ({ ...prev, [segId]: false }))
-          setOverrideConfirmSegId(segId)
-          return
+          if (editingCardSegRef.current === segId) setOverrideConfirmSegId(segId)
         } else {
           toast.error(res.error || "保存分镜卡失败")
         }
       } catch (err) {
+        if (!request.isCurrent()) return
+        const draftUnchanged =
+          editingCardSegRef.current === segId && JSON.stringify(cardDraftRef.current) === draftKey
         if (err instanceof ApiError && err.body && typeof err.body === "object") {
           const detail = (err.body as Record<string, unknown>).detail
           if (detail && typeof detail === "object" && !Array.isArray(detail)) {
@@ -1146,9 +1321,9 @@ export function ChapterTablePanel({
             const findings = Array.isArray(detailRec.findings)
               ? (detailRec.findings as CastingErrorFinding[])
               : []
-            if (findings.length > 0) {
+            if (findings.length > 0 && draftUnchanged) {
               setCardCastingErrors(findings)
-            } else if (typeof detailRec.message === "string") {
+            } else if (typeof detailRec.message === "string" && draftUnchanged) {
               setCardCastingErrors([
                 {
                   code: typeof detailRec.code === "string" ? detailRec.code : undefined,
@@ -1160,26 +1335,45 @@ export function ChapterTablePanel({
         }
         toast.error(`网络异常：${err instanceof Error ? err.message : String(err)}`)
       } finally {
-        setSavingCard((prev) => ({ ...prev, [segId]: false }))
+        if (request.isCurrent()) {
+          mutationAbortRef.current.delete(request.key)
+          setSavingCard((prev) => {
+            const next = { ...prev }
+            delete next[segId]
+            return next
+          })
+        }
       }
     },
-    [cardDraft, currentEp, project, storyboardSegments, videoModelRule],
+    [beginSegmentMutation, applySavedSegment, cardDraft, currentEp, editingPrompt, project, storyboardSegments, videoModelRule],
   )
 
   const handleRegenerateSingleSegment = React.useCallback(
     async (segId: number) => {
+      const ep = currentEp
+      const projectPath = project
+      const target = storyboardSegments.find((segment) => segment.segment_id === segId)
+      if (ep <= 0 || !target || !segmentMatchesChapter(target, ep)) {
+        toast.error("当前章节没有这段分镜，无法重新规划")
+        return
+      }
       setRegeneratingSeg((prev) => ({ ...prev, [segId]: true }))
       setSegmentThinking((prev) => ({
         ...prev,
         [segId]: { text: "", elapsedSec: 0, done: false },
       }))
 
-      // 每段独立的 AbortController 与台账 job id：停止时先取消后端 job 再掐断本地流
+      // 每段独立的 AbortController 与台账 job id：停止或切章时先失效本地流。
+      segmentAbortRef.current[segId]?.abort()
       const controller = new AbortController()
       segmentAbortRef.current[segId] = controller
       segmentJobRef.current[segId] = ""
+      const isOwner = () => segmentAbortRef.current[segId] === controller
+      const isCurrent = () =>
+        !controller.signal.aborted && isOwner() && isCurrentChapterScope(projectPath, ep)
 
       const timerId = window.setInterval(() => {
+        if (!isCurrent()) return
         setSegmentThinking((prev) => {
           const current = prev[segId]
           if (!current || current.done) return prev
@@ -1196,11 +1390,12 @@ export function ChapterTablePanel({
 
         const res = await api.streamRegenerateSegment(
           {
-            chapter: currentEp,
+            chapter: ep,
             segment_id: segId,
-            project,
+            project: projectPath,
           },
           (event, data) => {
+            if (!isCurrent()) return
             if (event === "thinking" && typeof data?.text === "string") {
               setSegmentThinking((prev) => {
                 const current = prev[segId] || { text: "", elapsedSec: 0, done: false }
@@ -1222,11 +1417,13 @@ export function ChapterTablePanel({
           },
           controller.signal,
           (jobId) => {
-            segmentJobRef.current[segId] = jobId
+            if (isCurrent()) segmentJobRef.current[segId] = jobId
           },
         )
 
-        if (res.ok && res.segments) {
+        if (!isCurrent()) return
+        if (res.ok && res.segments && responseMatchesChapter(res, ep)
+          && res.segments.every((segment: H3SegmentPayload) => segmentMatchesChapter(segment, ep))) {
           setStoryboardSegments(res.segments)
           setSegmentThinking((prev) => {
             const current = prev[segId] || { text: "", elapsedSec: 0, done: false }
@@ -1249,6 +1446,7 @@ export function ChapterTablePanel({
           toast.error(res.error || "单段重新规划失败")
         }
       } catch (err) {
+        if (!isOwner() || !isCurrentChapterScope(projectPath, ep)) return
         // 用户点「停止重出」会 abort 本地流：这是预期退出路径，不当作异常报错
         if (controller.signal.aborted) {
           toast.info(`第 ${segId} 段的重出已停止`)
@@ -1257,17 +1455,19 @@ export function ChapterTablePanel({
         }
       } finally {
         window.clearInterval(timerId)
-        delete segmentAbortRef.current[segId]
-        delete segmentJobRef.current[segId]
-        setRegeneratingSeg((prev) => ({ ...prev, [segId]: false }))
-        setSegmentThinking((prev) => {
-          const current = prev[segId]
-          if (!current) return prev
-          return { ...prev, [segId]: { ...current, done: true } }
-        })
+        if (isOwner() && isCurrentChapterScope(projectPath, ep)) {
+          delete segmentAbortRef.current[segId]
+          delete segmentJobRef.current[segId]
+          setRegeneratingSeg((prev) => ({ ...prev, [segId]: false }))
+          setSegmentThinking((prev) => {
+            const current = prev[segId]
+            if (!current) return prev
+            return { ...prev, [segId]: { ...current, done: true } }
+          })
+        }
       }
     },
-    [currentEp, project],
+    [currentEp, project, storyboardSegments, isCurrentChapterScope],
   )
 
   /** 停止单段重出：先取消后端台账 job（付费调用真正停下），再 abort 本地流收尾 */
@@ -1542,7 +1742,7 @@ export function ChapterTablePanel({
     api.getStoryboardView(currentEp, project)
       .then((view) => {
         if (!alive || storyboardViewSeqRef.current !== seq) return
-        if (view?.ok) setStoryboardView(view)
+        if (view?.ok && responseMatchesChapter(view, currentEp)) setStoryboardView(view)
       })
       .catch(() => {
         // 视图失败不阻塞页面：已有缓存/剧本解析仍可显示，状态由预检兜底。

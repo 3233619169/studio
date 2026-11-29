@@ -20,6 +20,7 @@ VariantType = Literal["base", "outfit", "state", "disguise", "form"]
 NameKind = Literal["canonical", "alias", "disguise", "title"]
 EraType = Literal["child", "teen", "adult", "elder", "past_life", "other"]
 FactStatus = Literal["script", "proposal", "confirmed"]
+CompileStatus = Literal["success", "failed", "unknown"]
 EntityStatus = Literal["active", "retired"]
 MarkTarget = Literal["body", "outfit"]
 MarkSeverity = Literal["light", "medium", "heavy"]
@@ -203,6 +204,25 @@ class PromptLocks(BaseModel):
     updated_at: str = ""
     source_lock_hash: str | None = None
     fact_status: FactStatus = "script"
+    # Prompt Kernel v2：提示词由事实确定性编译，以下字段用于溯源与漂移检测
+    prompt_version: str = ""
+    prompt_profile: str = ""
+    prompt_hash: str = ""
+    facts_digest: str = ""
+    needs_facts: list[str] = Field(default_factory=list)
+    # 同一编译结论持久化：success 仅表示编译完成，issues/needs_facts 仍可阻断 G1。
+    # failed 保留异常证据；unknown 表示尚未编译或旧快照，不能冒充成功。
+    compile_status: CompileStatus = "unknown"
+    issues: list[str] = Field(default_factory=list)
+    compile_error: str = ""
+
+    @model_validator(mode="after")
+    def _demote_failed_or_blocked_compile(self) -> "PromptLocks":
+        if self.compile_status == "failed" or (
+            self.compile_status == "success" and (self.issues or self.needs_facts)
+        ):
+            self.fact_status = "script"
+        return self
 
 
 class Identity(BaseModel):
@@ -398,6 +418,7 @@ class RegistryEvent(BaseModel):
         "identity.split",
         "identity.retire",
         "identity.kind_change",
+        "identity.rekind",
         "name.add",
         "name.confirm",
         "look.add",
@@ -761,6 +782,16 @@ class RetireLookOp(BaseModel):
     retired_at_chapter: int | None = Field(default=None, ge=1)
 
 
+class RekindIdentityOp(BaseModel):
+    """显式纠正历史登记类型；不改 base_code，避免牵动已存在的引用。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["rekind_identity"]
+    entity_id: str
+    kind: AssetKind
+
+
 class AddNameOp(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -876,6 +907,7 @@ RegistryOp = Annotated[
     Union[
         AddIdentityOp,
         UpdateIdentityOp,
+        RekindIdentityOp,
         AddLookOp,
         UpdateLookOp,
         RekeyLookOp,

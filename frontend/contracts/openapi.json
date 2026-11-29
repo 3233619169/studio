@@ -375,6 +375,7 @@
                   "confirm_name": "#/components/schemas/ConfirmNameOp",
                   "merge_identity": "#/components/schemas/MergeIdentityOp",
                   "rekey_look": "#/components/schemas/RekeyLookOp",
+                  "rekind_identity": "#/components/schemas/RekindIdentityOp",
                   "remove_trait": "#/components/schemas/RemoveTraitOp",
                   "retire_look": "#/components/schemas/RetireLookOp",
                   "set_proposal": "#/components/schemas/SetProposalOp",
@@ -392,6 +393,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/UpdateIdentityOp"
+                },
+                {
+                  "$ref": "#/components/schemas/RekindIdentityOp"
                 },
                 {
                   "$ref": "#/components/schemas/AddLookOp"
@@ -4196,6 +4200,17 @@
             ],
             "title": "Drama"
           },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "ok": {
             "title": "Ok",
             "type": "boolean"
@@ -4205,8 +4220,17 @@
             "title": "Params",
             "type": "object"
           },
+          "previews": {
+            "items": {
+              "$ref": "#/components/schemas/PaidPreview"
+            },
+            "title": "Previews",
+            "type": "array"
+          },
           "problems": {
-            "items": {},
+            "items": {
+              "$ref": "#/components/schemas/PaidProblem"
+            },
             "title": "Problems",
             "type": "array"
           },
@@ -4231,6 +4255,30 @@
           "action"
         ],
         "title": "PaidPreview",
+        "type": "object"
+      },
+      "PaidProblem": {
+        "additionalProperties": true,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "fix": {
+            "default": "",
+            "title": "Fix",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "PaidProblem",
         "type": "object"
       },
       "PlanJobRequest": {
@@ -4496,6 +4544,21 @@
             "title": "Body",
             "type": "string"
           },
+          "compile_error": {
+            "default": "",
+            "title": "Compile Error",
+            "type": "string"
+          },
+          "compile_status": {
+            "default": "unknown",
+            "enum": [
+              "success",
+              "failed",
+              "unknown"
+            ],
+            "title": "Compile Status",
+            "type": "string"
+          },
           "face": {
             "default": "",
             "title": "Face",
@@ -4511,6 +4574,11 @@
             "title": "Fact Status",
             "type": "string"
           },
+          "facts_digest": {
+            "default": "",
+            "title": "Facts Digest",
+            "type": "string"
+          },
           "four_panel_prompt": {
             "default": "",
             "title": "Four Panel Prompt",
@@ -4521,10 +4589,24 @@
             "title": "Hair",
             "type": "string"
           },
+          "issues": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
           "master_prompt": {
             "default": "",
             "title": "Master Prompt",
             "type": "string"
+          },
+          "needs_facts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Needs Facts",
+            "type": "array"
           },
           "outfit_detail": {
             "default": "",
@@ -4534,6 +4616,21 @@
           "outfit_form": {
             "default": "",
             "title": "Outfit Form",
+            "type": "string"
+          },
+          "prompt_hash": {
+            "default": "",
+            "title": "Prompt Hash",
+            "type": "string"
+          },
+          "prompt_profile": {
+            "default": "",
+            "title": "Prompt Profile",
+            "type": "string"
+          },
+          "prompt_version": {
+            "default": "",
+            "title": "Prompt Version",
             "type": "string"
           },
           "prop_kind": {
@@ -4816,6 +4913,39 @@
           "new_look_id"
         ],
         "title": "RekeyLookOp",
+        "type": "object"
+      },
+      "RekindIdentityOp": {
+        "additionalProperties": false,
+        "description": "显式纠正历史登记类型；不改 base_code，避免牵动已存在的引用。",
+        "properties": {
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "character",
+              "scene",
+              "prop",
+              "group",
+              "voice"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "op": {
+            "const": "rekind_identity",
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "entity_id",
+          "kind"
+        ],
+        "title": "RekindIdentityOp",
         "type": "object"
       },
       "RemoveTraitOp": {

@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import * as React from "react"
-import { fireEvent, render, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, waitFor } from "@testing-library/react"
 import { renderToString } from "react-dom/server"
-import { describe, expect, test, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 
 import type { ChapterItem } from "@/types"
 import { api } from "@/api/actions"
@@ -1206,8 +1206,9 @@ describe("分镜卡双轨改造：中文审阅层 + 编译提示词层（即梦�
     // 提示词已迁入右检查器：手改稿徽章与草稿差异判据在那里
     expect(inspector).toContain("const isModified = prompt !== basePrompt")
     expect(inspector).toContain("手改稿")
-    // 保存提示词按出片模型分轨（Seedance 中文协议 / H3 英文协议）
-    expect(source).toContain(`track: videoModel === "seedance20" ? "seedance" : "h3"`)
+    // 保存提示词按出片模型分轨（Seedance 中文协议 / H3 英文协议），并在发起时冻结
+    expect(source).toContain(`const track = videoModel === "seedance20" ? "seedance" : "h3"`)
+    expect(source).toContain("track,")
     // 手改稿清空 = 回到编译稿
     expect(source).toContain("回到编译稿")
   })
@@ -1384,5 +1385,287 @@ describe("分镜卡双轨改造：中文审阅层 + 编译提示词层（即梦�
     expect(source).not.toContain("直出剪映草稿")
     expect(source).not.toContain("const handleExportJianying =")
     expect(source).not.toContain("const handleOpenDeliverFolder =")
+  })
+})
+
+describe("ChapterTablePanel 章节异步状态隔离", () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void
+    let reject!: (reason?: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  function segmentFor(chapter: number, summary: string) {
+    return {
+      segment_id: 1,
+      chapter,
+      summary,
+      full_prompt: `${summary}提示词`,
+      seedance_prompt: `${summary}Seedance`,
+      duration_label: "15s",
+      duration_sec: 15,
+      shot_count: 3,
+      prompt_state: "ready" as const,
+      shots: [5, 5, 5].map((duration, index) => ({
+        local_id: index + 1,
+        size: "中景",
+        move: "固定",
+        dur_sec: duration,
+        description: summary,
+        dialogue: "",
+      })),
+    }
+  }
+
+  function segmentsResponse(segment: ReturnType<typeof segmentFor>) {
+    return {
+      ok: true,
+      chapter: segment.chapter,
+      segments: [segment],
+      count: 1,
+      total_shots: 1,
+      total_sec: 15,
+    }
+  }
+
+  function renderRacePanel(chapter = 1, project = "/test/project") {
+    const props = {
+      dramaName: "测试剧目",
+      project,
+      chapters: mockChapters,
+      selectedChapter: chapter,
+      runningChapter: null,
+      scriptStatus: { 1: "done" as const, 2: "done" as const },
+      onSelectChapter: vi.fn(),
+      onStartChapter: vi.fn(),
+      onUploadNovel: vi.fn(),
+      outlineOpen: false,
+      videoModelRule: {
+        model: "seedance20" as const,
+        label: "Seedance 2.0",
+        min_seconds: 4,
+        max_seconds: 15,
+        preferred_min_seconds: 4,
+        preferred_max_seconds: 15,
+        fragment_min_seconds: null,
+        fragment_max_seconds: null,
+        shot_min: 2,
+        shot_max: 5,
+        target_seconds: 15,
+      },
+    }
+    const view = render(
+      <ChapterTablePanel
+        {...props}
+        detailLocation={{ chapter, tab: "storyboard", view: "script" }}
+      />,
+    )
+    return {
+      ...view,
+      selectChapter(nextChapter: number, nextProject = project) {
+        view.rerender(
+          <ChapterTablePanel
+            {...props}
+            project={nextProject}
+            selectedChapter={nextChapter}
+            detailLocation={{ chapter: nextChapter, tab: "storyboard", view: "script" }}
+          />,
+        )
+      },
+    }
+  }
+
+  beforeEach(() => {
+    sessionStorage.clear()
+    vi.spyOn(api, "getProjectFormat").mockResolvedValue({ ok: false } as never)
+    vi.spyOn(api, "getEpisodeScript").mockImplementation(async (_project, chapter) => ({
+      ok: true,
+      chapter,
+      script_content: `第 ${chapter} 章剧本`,
+    }) as never)
+    vi.spyOn(api, "getStoryboardView").mockResolvedValue({ ok: false } as never)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  test("父组件以 project + chapter 稳定 key 重挂载面板", () => {
+    const source = readFileSync(
+      path.resolve(import.meta.dirname, "../components/onboarding/NovelFlowPage.tsx"),
+      "utf8",
+    )
+    expect(source).toContain('key={`${project}:${detailLocation.chapter ?? "none"}`}')
+  })
+
+  test("A 章请求晚于 B 章返回：只保留 B 章分镜", async () => {
+    const first = deferred<ReturnType<typeof segmentsResponse>>()
+    const second = deferred<ReturnType<typeof segmentsResponse>>()
+    const h3Segments = vi.spyOn(api, "h3Segments").mockImplementation((chapter) => (
+      chapter === 1 ? first.promise : second.promise
+    ) as never)
+    const view = renderRacePanel(1)
+    await waitFor(() => expect(h3Segments).toHaveBeenCalledWith(1, "/test/project"))
+
+    view.selectChapter(2)
+    await waitFor(() => expect(h3Segments).toHaveBeenCalledWith(2, "/test/project"))
+    await act(async () => second.resolve(segmentsResponse(segmentFor(2, "第二章分镜"))))
+    await waitFor(() => expect(view.getAllByText("第二章分镜")).toBeTruthy())
+
+    await act(async () => first.resolve(segmentsResponse(segmentFor(1, "第一章旧分镜"))))
+    expect(view.getAllByText("第二章分镜")).toBeTruthy()
+    expect(view.queryAllByText("第一章旧分镜")).toHaveLength(0)
+  })
+
+  test("保存提示词中切章：旧响应不能覆盖新章编辑态", async () => {
+    vi.spyOn(api, "h3Segments").mockImplementation(async (chapter) => (
+      segmentsResponse(segmentFor(chapter, `第${chapter}章分镜`))
+    ) as never)
+    const saved = deferred<ReturnType<typeof segmentsResponse>>()
+    const updatePrompt = vi.spyOn(api, "updateSegmentPrompt").mockReturnValue(saved.promise as never)
+    const view = renderRacePanel(1)
+    await waitFor(() => expect(view.getAllByText("第1章分镜")).toBeTruthy())
+    await waitFor(() => expect(view.getByLabelText("本段提示词")).toBeTruthy())
+
+    fireEvent.change(view.getByLabelText("本段提示词"), { target: { value: "第一章手改稿" } })
+    fireEvent.click(view.getByRole("button", { name: "保存提示词" }))
+    expect(updatePrompt).toHaveBeenCalledWith({
+      chapter: 1,
+      segment_id: 1,
+      prompt: "第一章手改稿",
+      track: "seedance",
+      project: "/test/project",
+    })
+
+    view.selectChapter(2)
+    await waitFor(() => expect(view.getAllByText("第2章分镜")).toBeTruthy())
+    await waitFor(() => expect(view.getByLabelText("本段提示词")).toBeTruthy())
+    expect((view.getByLabelText("本段提示词") as HTMLTextAreaElement).value).toBe("第2章分镜Seedance")
+    await act(async () => saved.resolve(segmentsResponse({
+      ...segmentFor(1, "第一章旧响应"),
+      seedance_prompt: "第一章旧响应提示词",
+    })))
+
+    expect(view.getAllByText("第2章分镜")).toBeTruthy()
+    expect(view.queryAllByText("第一章旧响应")).toHaveLength(0)
+    expect((view.getByLabelText("本段提示词") as HTMLTextAreaElement).value).toBe("第2章分镜Seedance")
+  })
+
+  test("保存分镜卡中切章：冻结发起草稿且旧响应不能关闭新章编辑器", async () => {
+    vi.spyOn(api, "h3Segments").mockImplementation(async (chapter) => (
+      segmentsResponse(segmentFor(chapter, `第${chapter}章分镜`))
+    ) as never)
+    const saved = deferred<ReturnType<typeof segmentsResponse>>()
+    const updateCard = vi.spyOn(api, "updateSegmentCard").mockReturnValue(saved.promise as never)
+    const view = renderRacePanel(1)
+    await waitFor(() => expect(view.getAllByText("第1章分镜")).toBeTruthy())
+
+    fireEvent.click(view.getByRole("button", { name: "编辑分镜卡" }))
+    fireEvent.change(view.getByPlaceholderText("本段核心情节与视听冲突一句话"), {
+      target: { value: "发起时的第一章草稿" },
+    })
+    fireEvent.click(view.getByRole("button", { name: /保存分镜卡/ }))
+    expect(updateCard).toHaveBeenCalledWith(expect.objectContaining({
+      ep: 1,
+      chapter: 1,
+      project: "/test/project",
+      summary_cn: "发起时的第一章草稿",
+    }))
+
+    view.selectChapter(2)
+    await waitFor(() => expect(view.getAllByText("第2章分镜")).toBeTruthy())
+    expect(view.queryByRole("dialog", { name: "编辑段 1 分镜卡" })).toBeNull()
+    await act(async () => saved.resolve(segmentsResponse(segmentFor(1, "第一章旧卡片响应"))))
+    expect(view.getAllByText("第2章分镜")).toBeTruthy()
+    expect(view.queryAllByText("第一章旧卡片响应")).toHaveLength(0)
+    expect(view.queryByRole("dialog", { name: "编辑段 1 分镜卡" })).toBeNull()
+  })
+
+  test("保存分镜卡冻结发起草稿：保存期间的新编辑不被旧响应清空", async () => {
+    vi.spyOn(api, "h3Segments").mockImplementation(async (chapter) => (
+      segmentsResponse(segmentFor(chapter, "第一章分镜"))
+    ) as never)
+    const saved = deferred<ReturnType<typeof segmentsResponse>>()
+    const updateCard = vi.spyOn(api, "updateSegmentCard").mockReturnValue(saved.promise as never)
+    const view = renderRacePanel(1)
+    await waitFor(() => expect(view.getAllByText("第一章分镜")).toBeTruthy())
+
+    fireEvent.click(view.getByRole("button", { name: "编辑分镜卡" }))
+    const summaryInput = view.getByPlaceholderText("本段核心情节与视听冲突一句话")
+    fireEvent.change(summaryInput, { target: { value: "发起时的草稿" } })
+    fireEvent.click(view.getByRole("button", { name: /保存分镜卡/ }))
+    fireEvent.change(summaryInput, { target: { value: "保存期间的新草稿" } })
+    expect(updateCard).toHaveBeenCalledWith(expect.objectContaining({ summary_cn: "发起时的草稿" }))
+
+    await act(async () => saved.resolve(segmentsResponse(segmentFor(1, "服务器保存的草稿"))))
+    await waitFor(() => expect(view.getAllByText("服务器保存的草稿")).toBeTruthy())
+    expect(view.getByRole("dialog", { name: "编辑段 1 分镜卡" })).toBeTruthy()
+    expect((view.getByPlaceholderText("本段核心情节与视听冲突一句话") as HTMLTextAreaElement).value)
+      .toBe("保存期间的新草稿")
+  })
+
+  test("快速 A→B→A：最后发出的 A 请求获胜，旧 A 与 B 均不覆盖", async () => {
+    const requests: Array<ReturnType<typeof deferred<ReturnType<typeof segmentsResponse>>>> = []
+    const h3Segments = vi.spyOn(api, "h3Segments").mockImplementation((() => {
+      const request = deferred<ReturnType<typeof segmentsResponse>>()
+      requests.push(request)
+      return request.promise
+    }) as never)
+    const view = renderRacePanel(1)
+    await waitFor(() => expect(requests).toHaveLength(1))
+    view.selectChapter(2)
+    await waitFor(() => expect(requests).toHaveLength(2))
+    view.selectChapter(1)
+    await waitFor(() => expect(requests).toHaveLength(3))
+    expect(h3Segments.mock.calls.map(([chapter]) => chapter)).toEqual([1, 2, 1])
+
+    await act(async () => requests[2].resolve(segmentsResponse(segmentFor(1, "第一章最新分镜"))))
+    await waitFor(() => expect(view.getAllByText("第一章最新分镜")).toBeTruthy())
+    await act(async () => {
+      requests[1].resolve(segmentsResponse(segmentFor(2, "第二章分镜")))
+      requests[0].resolve(segmentsResponse(segmentFor(1, "第一章最早分镜")))
+    })
+    expect(view.getAllByText("第一章最新分镜")).toBeTruthy()
+    expect(view.queryAllByText("第二章分镜")).toHaveLength(0)
+    expect(view.queryAllByText("第一章最早分镜")).toHaveLength(0)
+  })
+
+  test("同章号换项目：旧项目响应不能覆盖新项目", async () => {
+    const oldProject = deferred<ReturnType<typeof segmentsResponse>>()
+    const newProject = deferred<ReturnType<typeof segmentsResponse>>()
+    const h3Segments = vi.spyOn(api, "h3Segments").mockImplementation((_chapter, project) => (
+      project === "/test/old" ? oldProject.promise : newProject.promise
+    ) as never)
+    const view = renderRacePanel(1, "/test/old")
+    await waitFor(() => expect(h3Segments).toHaveBeenCalledWith(1, "/test/old"))
+    view.selectChapter(1, "/test/new")
+    await waitFor(() => expect(h3Segments).toHaveBeenCalledWith(1, "/test/new"))
+
+    await act(async () => newProject.resolve(segmentsResponse(segmentFor(1, "新项目分镜"))))
+    await waitFor(() => expect(view.getAllByText("新项目分镜")).toBeTruthy())
+    await act(async () => oldProject.resolve(segmentsResponse(segmentFor(1, "旧项目分镜"))))
+    expect(view.getAllByText("新项目分镜")).toBeTruthy()
+    expect(view.queryAllByText("旧项目分镜")).toHaveLength(0)
+  })
+
+  test("旧章错误请求晚到：不清除新章分镜或读取状态", async () => {
+    const first = deferred<ReturnType<typeof segmentsResponse>>()
+    vi.spyOn(api, "h3Segments").mockImplementation((chapter) => (
+      chapter === 1
+        ? first.promise
+        : Promise.resolve(segmentsResponse(segmentFor(2, "第二章分镜")))
+    ) as never)
+    const view = renderRacePanel(1)
+    await waitFor(() => expect(api.h3Segments).toHaveBeenCalledWith(1, "/test/project"))
+    view.selectChapter(2)
+    await waitFor(() => expect(view.getAllByText("第二章分镜")).toBeTruthy())
+
+    await act(async () => first.reject(new Error("第一章请求失败")))
+    expect(view.getAllByText("第二章分镜")).toBeTruthy()
+    expect(view.queryByText("正在读取本章分镜")).toBeNull()
   })
 })

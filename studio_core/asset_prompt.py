@@ -188,7 +188,7 @@ _ROLE_SIZE_BY_KIND: Dict[Tuple[str, str], str] = {
 
 _TRANSIENT_EMOTION_COMBAT_RE = re.compile(
     r"杀意|赤红|红光|猩红|血瞳|红眼|泛红|赤瞳|发狠|冷笑|狞笑|阴鸷怒极|咬牙|怒目|凶光|暴怒|绝望嚎哭|泪流满面|"
-    r"暗血|鲜血|血污|滴血|吐血|血渍|泥污|伤口|崩裂|扭曲|狰狞|凶相|狂戾|濒死|踉跄|虚弱|充血|怒容|"
+    r"暗血|鲜血|血污|滴血|吐血|血渍|泥污|伤口|(?<!练剑)(?<!旧)崩裂|扭曲|狰狞|凶相|狂戾|濒死|踉跄|虚弱|充血|怒容|"
     r"剑芒|灵力暴涨|真气爆发|手持长剑|拔剑|挥砍|劈砍|无鞘旧剑"
 )
 _NEUTRAL_MASTER_TAIL = (
@@ -203,7 +203,7 @@ def hero_role_for_kind(kind: str) -> str:
     return {
         "character": "appearance", "scene": "location",
         "prop": "prop_form", "group": "crowd_uniform",
-    }.get(str(kind or "").lower(), "appearance")
+    }[str(kind or "").lower()]
 
 
 def target_image_size_for_role(kind: str, role: str) -> str:
@@ -411,7 +411,7 @@ def build_view_prompts_for_character(
 def _sanitize_scene_text_contradictions(text: Any) -> str:
     value = str(text or "")
     value = re.sub(
-        r"悬浮(?:古神塔)?三字|悬浮[^，。；]{0,16}(?:文字|汉字)|古神塔三字",
+        r"悬浮[^，。；]{0,16}三字|悬浮[^，。；]{0,16}(?:文字|汉字)",
         "流转抽象古老金色符纹光晕（无任何可读汉字或字母文字）",
         value,
     )
@@ -701,13 +701,28 @@ def _extract_locks_from_row_and_block(
     return {"outfit_form": plain_prompt_text(rendered_block), "fact_status": "confirmed"}
 
 
+def _compile_prompt_locks(project: str, reg: Any, ident: Any, old: PromptLocks) -> Tuple[PromptLocks, str]:
+    """recompile 唯一入口：异常转 failed 持久快照，并把错误返回调用方。"""
+    from studio_core import asset_prompt_migrate as _migrate
+
+    try:
+        style_zh, style_en = _migrate.load_style(project)
+        return _migrate.compile_identity_locks(
+            reg, ident, old, style_zh=style_zh, style_en=style_en, profile="generic",
+        ), ""
+    except Exception as exc:
+        return _migrate.build_failed_locks(old, exc, kind=ident.kind), f"{type(exc).__name__}: {exc}"
+
+
 def _persist_prompt_locks(
     project: str,
     kind: str,
     name: str,
     code: str,
     locks_patch: Dict[str, Any],
-) -> int:
+    *,
+    recompile: bool = False,
+) -> Tuple[int, str]:
     """将提示词锁写入 `assets/.asset_list.json` v2（单一真源）；不写 `.md` 文件。"""
     from studio_core import asset_codes, asset_store
     from studio_core.contracts import PromptLocks
@@ -739,12 +754,16 @@ def _persist_prompt_locks(
                 break
     if target_ident is None and name:
         for ident in reg.identities.values():
-            if _same_entity(ident.canonical_name, name):
+            if ident.kind == kind and _same_entity(ident.canonical_name, name):
                 target_ident = ident
                 break
 
     ops: List[Dict[str, Any]] = []
+    compile_error = ""
     if target_ident is not None:
+        if target_ident.kind != kind:
+            raise ValueError(f"registry.kind={target_ident.kind} 与请求 kind={kind} 冲突；请显式 rekind_identity")
+        kind = target_ident.kind
         existing = target_ident.prompt_locks.model_dump() if target_ident.prompt_locks else {}
         merged = {**existing, **locks_patch}
         if locks_patch.get("master_prompt"):
@@ -759,6 +778,14 @@ def _persist_prompt_locks(
             if not str(merged.get("behavior_en") or "").strip() and synth["behavior_en"]:
                 merged["behavior_en"] = synth["behavior_en"]
         PromptLocks.model_validate(merged)
+        # Prompt Kernel v2：模型只提供事实素材，最终提示词由事实层确定性编译；
+        # 这里再编译一次，避免把旧模板/旧身份写回 registry。
+        compile_error = ""
+        if recompile:
+            tmp_ident = target_ident.model_copy(deep=True)
+            tmp_ident.prompt_locks = PromptLocks.model_validate(merged)
+            compiled, compile_error = _compile_prompt_locks(project, reg, tmp_ident, tmp_ident.prompt_locks)
+            merged = compiled.model_dump()
         ops.append({
             "op": "update_identity",
             "entity_id": target_ident.entity_id,
@@ -773,17 +800,45 @@ def _persist_prompt_locks(
             base_code = f"{prefix}-{seq:03d}"
         eid = asset_codes.entity_id_for(base_code)
         if eid in reg.identities:
+            if reg.identities[eid].kind != kind:
+                raise ValueError(f"registry.kind={reg.identities[eid].kind} 与请求 kind={kind} 冲突；请显式 rekind_identity")
+            kind = reg.identities[eid].kind
             existing = reg.identities[eid].prompt_locks.model_dump() if reg.identities[eid].prompt_locks else {}
             merged = {**existing, **locks_patch}
             if locks_patch.get("master_prompt"):
                 views = dict(merged.get("view_prompts") or {})
                 views[hero_role_for_kind(kind)] = locks_patch["master_prompt"]
                 merged["view_prompts"] = views
+            PromptLocks.model_validate(merged)
+            compile_error = ""
+            if recompile:
+                tmp_ident = reg.identities[eid].model_copy(deep=True)
+                tmp_ident.prompt_locks = PromptLocks.model_validate(merged)
+                compiled, compile_error = _compile_prompt_locks(project, reg, tmp_ident, tmp_ident.prompt_locks)
+                merged = compiled.model_dump()
             ops.append({"op": "update_identity", "entity_id": eid, "patch": {"prompt_locks": merged}})
         else:
             if locks_patch.get("master_prompt"):
                 locks_patch["view_prompts"] = {hero_role_for_kind(kind): locks_patch["master_prompt"]}
             PromptLocks.model_validate(locks_patch)
+            new_design_text = str(locks_patch.get("outfit_form") or locks_patch.get("face") or "")[:300]
+            if recompile:
+                from studio_core.contracts import FromPoint, Identity, Look
+                uid = asset_codes.alloc_uid(reg.next_look_seq)
+                tmp_ident = Identity(
+                    entity_id=eid, base_code=base_code, kind=kind, canonical_name=name or base_code,
+                    no_portrait=(kind == "voice"), prompt_locks=PromptLocks.model_validate(locks_patch),
+                )
+                tmp_look = Look(
+                    uid=uid, entity_id=eid, look_id=base_code, variant_type="base",
+                    label="常服" if kind == "character" else "默认", from_point=FromPoint(chapter=1),
+                    design_text=new_design_text,
+                )
+                tmp_reg = reg.model_copy(deep=True)
+                tmp_reg.identities[eid] = tmp_ident
+                tmp_reg.looks[uid] = tmp_look
+                compiled, compile_error = _compile_prompt_locks(project, tmp_reg, tmp_ident, tmp_ident.prompt_locks)
+                locks_patch = compiled.model_dump()
             ops.append({
                 "op": "add_identity",
                 "entity_id": eid,
@@ -800,10 +855,10 @@ def _persist_prompt_locks(
                     "variant_type": "base",
                     "label": "常服" if kind == "character" else ("主景" if kind == "scene" else "默认"),
                     "from": {"chapter": 1},
-                    "design_text": str(locks_patch.get("outfit_form") or locks_patch.get("face") or "")[:300],
+                    "design_text": new_design_text,
                 })
     resp = asset_store.mutate_batch(project, expected_revision=reg.revision, ops=ops, actor="asset_prompt")
-    return int(resp.revision)
+    return int(resp.revision), compile_error
 
 
 # ─────────────── 块定位 ───────────────
@@ -942,6 +997,10 @@ def _targets_detail(project: str, data: Dict[str, Any], chapter: int,
                 dirty_views = dirty_views or _prompt_needs_rebuild(
                     ident.kind, "master_sheet", locks.four_panel_prompt,
                 )
+                dirty_views = dirty_views or bool(locks.issues or locks.needs_facts)
+                dirty_views = dirty_views or (
+                    locks.prompt_version == "kernel-v2" and locks.compile_status != "success"
+                )
             is_pending = (
                 TODO_MARK in rendered
                 or (ident.kind == "scene" and "### 母版五件事" not in rendered)
@@ -992,6 +1051,12 @@ def resolve_view_prompt(
     if look is not None:
         ident = reg.identities.get(look.entity_id) or ident
     if ident is None:
+        return ""
+    locks = ident.prompt_locks
+    if locks and (
+        locks.compile_status == "failed"
+        or (locks.compile_status == "unknown" and locks.prompt_version == "kernel-v2")
+    ):
         return ""
     target_role = str(role or hero_role_for_kind(ident.kind))
     hero = hero_role_for_kind(ident.kind)
@@ -1057,18 +1122,27 @@ def resolve_view_prompt(
     return clean_prompt(derived.get(target_role, ""))
 
 
-def prompt_state(project: str, code: str, name: str, kind: str) -> Dict[str, str]:
+def _prompt_compile_fields(locks: Any) -> Dict[str, Any]:
+    return {
+        "compile_status": str(getattr(locks, "compile_status", "unknown") or "unknown"),
+        "issues": list(getattr(locks, "issues", []) or []),
+        "needs_facts": list(getattr(locks, "needs_facts", []) or []),
+        "compile_error": str(getattr(locks, "compile_error", "") or ""),
+    }
+
+
+def prompt_state(project: str, code: str, name: str, kind: str) -> Dict[str, Any]:
     """资产块提示词状态：优先从 registry + `asset_render` 派生，不再依赖 MD 写回。"""
     from studio_core import asset_render, asset_store
 
     kind = str(kind or "").strip()
     if kind not in FILE_FOR_KIND:
-        return {"state": "missing", "master_prompt": "", "block_title": "", "view_prompts": {}}
+        return {"state": "missing", "master_prompt": "", "block_title": "", "view_prompts": {}, **_prompt_compile_fields(None)}
 
     reg = asset_store.load_registry(project, strict=False)
     if reg.identities:
         # 先按 kind + 图号精确取，再按同 kind 同名取；不能只按名字，
-        # 否则退役的 CHR-006「古神塔」会遮蔽 SCN-003「古神塔」的提示词。
+        # 否则其它类别的同名身份会遮蔽目标提示词。
         ident = next(
             (
                 i
@@ -1094,7 +1168,7 @@ def prompt_state(project: str, code: str, name: str, kind: str) -> Dict[str, str
             if matched_look is not None and matched_look.variant_type != "base":
                 parent_ident = reg.identities.get(matched_look.entity_id)
                 if parent_ident is None or parent_ident.kind != kind:
-                    return {"state": "missing", "master_prompt": "", "block_title": "", "view_prompts": {}}
+                    return {"state": "missing", "master_prompt": "", "block_title": "", "view_prompts": {}, **_prompt_compile_fields(None)}
                 parent_master = ""
                 if parent_ident.prompt_locks:
                     parent_master = plain_prompt_text(parent_ident.prompt_locks.master_prompt) or plain_prompt_text(
@@ -1114,11 +1188,20 @@ def prompt_state(project: str, code: str, name: str, kind: str) -> Dict[str, str
                     "group": ("crowd_uniform", "state_view", "master_sheet"),
                 }.get(kind, ())
                 views = {role: resolve_view_prompt(reg, code, look_uid=matched_look.uid, role=role, project=project) for role in roles}
+                compile_fields = _prompt_compile_fields(parent_ident.prompt_locks)
+                variant_state = "ready" if composed else "pending"
+                if compile_fields["compile_status"] == "failed":
+                    variant_state, composed, views = "failed", "", {}
+                elif compile_fields["compile_status"] == "unknown" and parent_ident.prompt_locks and parent_ident.prompt_locks.prompt_version == "kernel-v2":
+                    variant_state = "unknown"
+                elif compile_fields["issues"] or compile_fields["needs_facts"]:
+                    variant_state = "pending"
                 return {
-                    "state": "ready" if composed else "pending",
+                    "state": variant_state,
                     "master_prompt": composed,
                     "block_title": (f"{parent_ident.canonical_name}·{matched_look.label}" if matched_look.label else matched_look.look_id),
                     "view_prompts": views,
+                    **compile_fields,
                 }
             ident = next(
                 (
@@ -1133,16 +1216,25 @@ def prompt_state(project: str, code: str, name: str, kind: str) -> Dict[str, str
                 None,
             )
         if ident is None:
-            return {"state": "missing", "master_prompt": "", "block_title": "", "view_prompts": {}}
+            return {"state": "missing", "master_prompt": "", "block_title": "", "view_prompts": {}, **_prompt_compile_fields(None)}
         block = asset_render.render_asset_block(project, ident, registry=reg)
+        compile_fields = _prompt_compile_fields(ident.prompt_locks)
         state = "pending" if TODO_MARK in block else "ready"
+        if compile_fields["compile_status"] == "failed":
+            state = "failed"
+        elif compile_fields["compile_status"] == "unknown" and str(getattr(ident.prompt_locks, "prompt_version", "") or "") == "kernel-v2":
+            state = "unknown"
+        elif compile_fields["issues"] or compile_fields["needs_facts"]:
+            state = "pending"
         master = ""
         if ident.prompt_locks:
             master = plain_prompt_text(ident.prompt_locks.master_prompt) or plain_prompt_text(
                 ident.prompt_locks.outfit_form
             )
         master = _clean_neutral_prompt(strip_leading_english_style(master))
-        if kind == "character":
+        if state == "failed":
+            master = ""
+        if kind == "character" and ident.prompt_locks:
             master = _ensure_costume_color_rule(master, ident.prompt_locks.outfit_form)
         roles = {
             "character": ("appearance", "full_body_proportion", "three_quarter", "side", "back", "state_view", "master_sheet"),
@@ -1151,11 +1243,14 @@ def prompt_state(project: str, code: str, name: str, kind: str) -> Dict[str, str
             "group": ("crowd_uniform", "state_view", "master_sheet"),
         }.get(kind, ())
         views = {role: resolve_view_prompt(reg, code, role=role, project=project) for role in roles}
+        if state == "failed":
+            views = {}
         return {
             "state": state,
             "master_prompt": master,
             "block_title": ident.canonical_name,
             "view_prompts": views,
+            **compile_fields,
         }
 
     return {"state": "missing", "master_prompt": "", "block_title": "", "view_prompts": {}}
@@ -2088,7 +2183,7 @@ def find_block(project: str, kind: str, name: str = "", code: str = "") -> Optio
             (
                 i
                 for i in reg.identities.values()
-                if (code and i.base_code == str(code).upper()) or (name and _same_entity(i.canonical_name, name))
+                if i.kind == kind and ((code and i.base_code == str(code).upper()) or (name and _same_entity(i.canonical_name, name)))
             ),
             None,
         )
@@ -2137,10 +2232,31 @@ def write_prompt_section(
         patch: Dict[str, Any] = {"view_prompts": old_views, "fact_status": "confirmed"}
         if eff_role == hero:
             patch["master_prompt"] = stored_body
-        asset_store.mutate_batch(
-            project, expected_revision=reg.revision,
-            ops=[{"op": "update_look", "look_uid": matched_look.uid, "patch": patch}],
+        ops = [{"op": "update_look", "look_uid": matched_look.uid, "patch": patch}]
+        # 手工改单视图时同步 identity 级 prompt_locks，避免 UI 读 identity 看不到刚存的正文
+        base_ident = next(
+            (i for i in reg.identities.values()
+             if i.kind == kind and (i.base_code == clean_code or _same_entity(i.canonical_name, name))),
+            None,
         )
+        # 只有 base look 才同步 identity 级 prompt_locks；子造型写回不得覆盖父实体母图
+        if base_ident is not None and matched_look.variant_type == "base":
+            pl = (base_ident.prompt_locks or PromptLocks()).model_copy(deep=True)
+            pl.view_prompts = {**(pl.view_prompts or {}), eff_role: stored_body}
+            if eff_role == hero:
+                pl.master_prompt = stored_body
+            if eff_role == "master_sheet":
+                pl.four_panel_prompt = stored_body
+            pl.compile_status = "unknown"
+            pl.issues = []
+            pl.needs_facts = []
+            pl.compile_error = "manual prompt edit requires recompile"
+            ops.append({
+                "op": "update_identity",
+                "entity_id": base_ident.entity_id,
+                "patch": {"prompt_locks": pl.model_dump()},
+            })
+        asset_store.mutate_batch(project, expected_revision=reg.revision, ops=ops)
         return {
             "path": asset_store.registry_path(project), "created_block": False,
             "created_section": not bool(old_body), "replaced_section": True,
@@ -2149,7 +2265,7 @@ def write_prompt_section(
         }
     existing_ident = next(
         (i for i in reg.identities.values()
-         if (code and i.base_code == str(code).upper()) or (name and _same_entity(i.canonical_name, name))),
+         if i.kind == kind and ((code and i.base_code == str(code).upper()) or (name and _same_entity(i.canonical_name, name)))),
         None,
     )
     old_views = dict(existing_ident.prompt_locks.view_prompts or {}) if existing_ident and existing_ident.prompt_locks else {}
@@ -2165,6 +2281,10 @@ def write_prompt_section(
             patch["outfit_form"] = stored_body
     if eff_role == "master_sheet":
         patch["four_panel_prompt"] = stored_body
+    patch.update({
+        "compile_status": "unknown", "issues": [], "needs_facts": [],
+        "compile_error": "manual prompt edit requires recompile",
+    })
     _persist_prompt_locks(project, kind, name, code, patch)
     return {
         "path": asset_store.registry_path(project), "created_block": existing_ident is None,
@@ -2308,14 +2428,24 @@ def _contract_suffix() -> str:
     return "\n\n【硬契约层 · 不可覆盖】\n" + body
 
 
-def _batch_system_prompt(batch: str, project: str = "") -> str:
-    from server.core.prompt_registry import prompt_registry
-
+def _batch_system_prompt(
+    batch: str,
+    project: str = "",
+    system_prompt_renderer: Optional[Callable[[str, str], str]] = None,
+) -> str:
+    """渲染批次系统提示词；项目 registry 由编排层注入，核心只含确定性默认模板。"""
     prompt_id = (
         "asset_batch_character_prompt" if batch == PROMPT_BATCH_CHARACTER
         else "asset_batch_scene_prop_prompt"
     )
-    system, _user = prompt_registry.render_prompt(prompt_id, {}, project_dir=project or None)
+    if system_prompt_renderer is not None:
+        system = system_prompt_renderer(prompt_id, project)
+    else:
+        system = (
+            asset_prompt_templates.CHARACTER_BATCH_SYSTEM_PROMPT
+            if batch == PROMPT_BATCH_CHARACTER
+            else asset_prompt_templates.SCENE_PROP_BATCH_SYSTEM_PROMPT
+        )
     return system + _contract_suffix()
 
 
@@ -2385,9 +2515,12 @@ def _batch_user_prompt(project: str, chapter: int, batch: str,
 
 
 def build_messages(project: str, chapter: int, batch: str,
-                   items: List[Dict[str, str]], data: Dict[str, Any]
+                   items: List[Dict[str, str]], data: Dict[str, Any],
+                   *,
+                   system_prompt_renderer: Optional[Callable[[str, str], str]] = None,
                    ) -> List[Dict[str, str]]:
-    return [{"role": "system", "content": _batch_system_prompt(batch, project)},
+    return [{"role": "system", "content": _batch_system_prompt(
+                batch, project, system_prompt_renderer=system_prompt_renderer)},
             {"role": "user", "content": _batch_user_prompt(project, chapter, batch, items, data)}]
 
 
@@ -2400,6 +2533,8 @@ def fill_prompts(
     on_batch_start: Optional[Callable[[Dict[str, Any]], None]] = None,
     on_batch_finish: Optional[Callable[[Dict[str, Any], bool, int], None]] = None,
     force: bool = False,
+    *,
+    system_prompt_renderer: Optional[Callable[[str, str], str]] = None,
 ) -> Tuple[Dict[str, int], List[str]]:
     """把本章资产的提示词正文写入 registry `prompt_locks`（单一真源）；不再写 MD 或生成 `regeneration`  provenance。"""
     counts = {"ok": 0, "failed": 0}
@@ -2433,7 +2568,10 @@ def fill_prompts(
             written = 0
             try:
                 try:
-                    raw = call_model(info, build_messages(project, target_chapter, batch_key, items, data))
+                    raw = call_model(info, build_messages(
+                        project, target_chapter, batch_key, items, data,
+                        system_prompt_renderer=system_prompt_renderer,
+                    ))
                     batch_ok = True
                 except InterruptedError:
                     notes.append("提示词生成已停止，已写回的条目保留；可重新提取补全")
@@ -2563,7 +2701,9 @@ def _write_one(project: str, target: Dict[str, str], row: Dict[str, Any]
         static_traits=_trait_static_cues(ident.traits) if ident is not None and kind == "character" else None,
     )
     try:
-        _persist_prompt_locks(project, kind, target["name"], target["code"], locks_patch)
+        _revision, compile_error = _persist_prompt_locks(project, kind, target["name"], target["code"], locks_patch, recompile=True)
+        if compile_error:
+            return False, "提示词编译失败，已写 failed 快照：%s" % compile_error[:200]
     except Exception as exc:
         return False, "写回 registry 失败：%s" % str(exc)[:120]
     return True, ""
@@ -2709,11 +2849,8 @@ def repair_registry_prompts(project_dir: str, *, apply_write: bool = False) -> D
             locks["face"] = _sanitize_scene_text_contradictions(facts)
             locks["outfit_form"] = views["location"]
         elif ident.kind == "prop":
-            combined = " ".join((ident.canonical_name, str(locks.get("outfit_detail") or ""),
-                                 str(locks.get("master_prompt") or "")))
-            prop_kind = str(locks.get("prop_kind") or "")
-            if not prop_kind:
-                prop_kind = "vfx_energy_sigil" if re.search(r"古神印|吞噬铭文|符文|符印|法阵|光团", combined) else "physical_object"
+            combined = str(locks.get("outfit_detail") or "")
+            prop_kind = str(locks.get("prop_kind") or "physical_object")
             views = build_view_prompts_for_prop(
                 locks.get("master_prompt") or locks.get("outfit_form") or clean_design,
                 form_value(str(locks.get("outfit_detail") or ""), "材质/颜色") or clean_design,
@@ -2737,6 +2874,8 @@ def repair_registry_prompts(project_dir: str, *, apply_write: bool = False) -> D
         locks["four_panel_prompt"] = views["master_sheet"]
         locks["view_prompts"] = views
         if locks != existing:
+            locks["compile_status"] = "unknown"
+            locks["compile_error"] = "legacy deterministic repair requires kernel recompile"
             ops.append({"op": "update_identity", "entity_id": ident.entity_id,
                         "patch": {"prompt_locks": locks}})
             changed_codes.append(ident.base_code)

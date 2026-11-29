@@ -4,9 +4,17 @@
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
+
+import pytest
 
 from server.core import db
 from server.core.job_events import JobEventBuffer
+from server.job_runners.base import (
+    ExternalCallBlocked,
+    JobContext,
+    activate_job_context,
+)
 
 
 def test_active_dedupe_reuses_live_job(tmp_path):
@@ -223,3 +231,224 @@ def test_event_stream_replay_uses_monotonic_ids(tmp_path):
     ids = [event["id"] for event in events]
     assert ids == sorted(ids)
     assert all(isinstance(item, int) for item in ids)
+
+
+def test_external_dispatch_is_unique_and_request_id_is_durable(tmp_path):
+    path = str(tmp_path / "dispatch.db")
+    job = db.create_job("paid", max_attempts=3, db_path=path)
+    claimed = db.claim_job("worker-a", db_path=path)
+    assert claimed and claimed["lease_epoch"] == 1
+
+    first = db.begin_external_call(
+        job["id"], "llm:script:1", "worker-a", 1, db_path=path
+    )
+    assert first["allowed"] is True
+    assert first["status"] == "dispatched"
+    assert first["request_id"].startswith("ext-")
+    duplicate = db.begin_external_call(
+        job["id"], "llm:script:1", "worker-a", 1, db_path=path
+    )
+    assert duplicate["allowed"] is False
+    assert duplicate["reason"] == "duplicate_dispatch"
+    assert duplicate["request_id"] == first["request_id"]
+    assert len(db.list_external_calls(job["id"], db_path=path)) == 1
+
+    assert db.finish_external_call(
+        job["id"], "llm:script:1", "worker-a", 1, "succeeded", db_path=path
+    ) is True
+    replay = db.begin_external_call(
+        job["id"], "llm:script:1", "worker-a", 1, db_path=path
+    )
+    assert replay["allowed"] is False
+    assert replay["status"] == "succeeded"
+
+
+def test_unknown_external_call_never_requeues_even_with_attempt_budget(tmp_path):
+    path = str(tmp_path / "unknown-call.db")
+    job = db.create_job("paid", max_attempts=3, db_path=path)
+    claimed = db.claim_job("worker-a", lease_seconds=0.02, db_path=path)
+    assert claimed and claimed["lease_epoch"] == 1
+    call = db.begin_external_call(job["id"], "llm:one", "worker-a", 1, db_path=path)
+    assert call["allowed"] is True
+    assert db.finish_external_call(
+        job["id"], "llm:one", "worker-a", 1, "unknown",
+        db_path=path, error="timeout after dispatch",
+    ) is True
+
+    blocked = db.begin_external_call(job["id"], "llm:one", "worker-a", 1, db_path=path)
+    assert blocked["allowed"] is False
+    assert blocked["status"] == "unknown"
+    time.sleep(0.04)
+    assert db.reap_expired_leases(db_path=path) == 1
+    stored = db.get_job(job["id"], db_path=path)
+    assert stored["status"] == "failed"
+    assert "人工对账" in stored["error"]
+    assert stored["external_calls"][0]["request_id"] == call["request_id"]
+    assert db.claim_job("worker-b", db_path=path) is None
+
+
+def test_crash_after_dispatch_is_reaped_as_unknown(tmp_path):
+    path = str(tmp_path / "crash-call.db")
+    job = db.create_job("paid", max_attempts=3, db_path=path)
+    claimed = db.claim_job("worker-dead", lease_seconds=0.02, db_path=path)
+    assert claimed and claimed["lease_epoch"] == 1
+    call = db.begin_external_call(job["id"], "llm:crash", "worker-dead", 1, db_path=path)
+    assert call["allowed"] is True
+    time.sleep(0.04)
+
+    assert db.reap_expired_leases(db_path=path) == 1
+    stored = db.get_job(job["id"], db_path=path)
+    assert stored["status"] == "failed"
+    assert stored["external_calls"][0]["status"] == "unknown"
+    assert stored["external_calls"][0]["request_id"] == call["request_id"]
+    assert any(
+        event["event_type"] == "external_call" and event["data"]["status"] == "unknown"
+        for event in db.list_job_events(job["id"], db_path=path)
+    )
+
+
+@pytest.mark.anyio
+async def test_worker_llm_transport_unknown_blocks_all_later_paid_calls(tmp_path, monkeypatch):
+    from server.core import structured_llm
+
+    path = str(tmp_path / "llm-unknown.db")
+    job = db.create_job("paid", max_attempts=3, db_path=path)
+    claimed = db.claim_job("worker-a", db_path=path)
+    assert claimed and claimed["lease_epoch"] == 1
+    monkeypatch.setattr(structured_llm.llm_trace, "begin", lambda *args, **kwargs: "trace")
+    monkeypatch.setattr(structured_llm.llm_trace, "finish", lambda *args, **kwargs: None)
+    calls = 0
+
+    async def _run(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("connection lost after request may have reached provider")
+
+    agent = SimpleNamespace(
+        model=SimpleNamespace(model_name="fake"),
+        _trace_stage="script_draft",
+        _max_tokens=None,
+        _text_validate_fn=None,
+        _last_errors=[],
+        run=_run,
+    )
+    ctx = JobContext(
+        job_id=job["id"], worker_id="worker-a", lease_epoch=1, db_path=path
+    )
+    with activate_job_context(ctx):
+        with pytest.raises(RuntimeError, match="connection lost"):
+            await structured_llm.run_agent_text(agent, "sys", "user")
+        with pytest.raises(ExternalCallBlocked):
+            await structured_llm.run_agent_text(agent, "sys", "user")
+
+    assert calls == 1, "an unknown paid outcome must not be retried automatically"
+    records = db.list_external_calls(job["id"], db_path=path)
+    assert len(records) == 1
+    assert records[0]["status"] == "unknown"
+    assert records[0]["request_id"].startswith("ext-")
+
+
+@pytest.mark.anyio
+async def test_worker_llm_success_is_durably_recorded(tmp_path, monkeypatch):
+    from server.core import structured_llm
+
+    path = str(tmp_path / "llm-success.db")
+    job = db.create_job("paid", max_attempts=1, db_path=path)
+    claimed = db.claim_job("worker-a", db_path=path)
+    assert claimed and claimed["lease_epoch"] == 1
+    monkeypatch.setattr(structured_llm.llm_trace, "begin", lambda *args, **kwargs: "trace")
+    monkeypatch.setattr(structured_llm.llm_trace, "finish", lambda *args, **kwargs: None)
+
+    async def _run(*args, **kwargs):
+        return SimpleNamespace(output="done", usage=None, all_messages=lambda: [])
+
+    agent = SimpleNamespace(
+        model=SimpleNamespace(model_name="fake"),
+        _trace_stage="script_draft",
+        _max_tokens=None,
+        _text_validate_fn=None,
+        _last_errors=[],
+        run=_run,
+    )
+    ctx = JobContext(
+        job_id=job["id"], worker_id="worker-a", lease_epoch=1, db_path=path
+    )
+    with activate_job_context(ctx):
+        assert await structured_llm.run_agent_text(agent, "sys", "user") == "done"
+    records = db.list_external_calls(job["id"], db_path=path)
+    assert len(records) == 1
+    assert records[0]["status"] == "succeeded"
+
+
+@pytest.mark.anyio
+async def test_worker_llm_stream_unknown_is_durably_recorded(tmp_path, monkeypatch):
+    from server.core import structured_llm
+
+    path = str(tmp_path / "llm-stream-unknown.db")
+    job = db.create_job("paid", max_attempts=1, db_path=path)
+    claimed = db.claim_job("worker-a", db_path=path)
+    assert claimed and claimed["lease_epoch"] == 1
+    monkeypatch.setattr(structured_llm.llm_trace, "begin", lambda *args, **kwargs: "trace")
+    monkeypatch.setattr(structured_llm.llm_trace, "finish", lambda *args, **kwargs: None)
+
+    class _BrokenStream:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise RuntimeError("stream disconnected after dispatch")
+
+    agent = SimpleNamespace(
+        model=SimpleNamespace(model_name="fake"),
+        _trace_stage="script_draft",
+        _max_tokens=None,
+        _text_validate_fn=None,
+        _last_errors=[],
+        iter=lambda *args, **kwargs: _BrokenStream(),
+    )
+    ctx = JobContext(
+        job_id=job["id"], worker_id="worker-a", lease_epoch=1, db_path=path
+    )
+    with activate_job_context(ctx):
+        with pytest.raises(RuntimeError, match="stream disconnected"):
+            _ = [chunk async for chunk in structured_llm.run_agent_stream(agent, "sys", "user")]
+    records = db.list_external_calls(job["id"], db_path=path)
+    assert len(records) == 1
+    assert records[0]["status"] == "unknown"
+
+
+def test_worker_llm_sync_unknown_is_durably_recorded(tmp_path, monkeypatch):
+    from server.core import structured_llm
+
+    path = str(tmp_path / "llm-sync-unknown.db")
+    job = db.create_job("paid", max_attempts=1, db_path=path)
+    claimed = db.claim_job("worker-a", db_path=path)
+    assert claimed and claimed["lease_epoch"] == 1
+    monkeypatch.setattr(structured_llm.llm_trace, "begin", lambda *args, **kwargs: "trace")
+    monkeypatch.setattr(structured_llm.llm_trace, "finish", lambda *args, **kwargs: None)
+
+    def _run_sync(*args, **kwargs):
+        raise RuntimeError("sync transport lost after dispatch")
+
+    agent = SimpleNamespace(
+        model=SimpleNamespace(model_name="fake"),
+        _trace_stage="asset_prompt",
+        _text_validate_fn=None,
+        _last_errors=[],
+        run_sync=_run_sync,
+    )
+    ctx = JobContext(
+        job_id=job["id"], worker_id="worker-a", lease_epoch=1, db_path=path
+    )
+    with activate_job_context(ctx):
+        with pytest.raises(RuntimeError, match="sync transport lost"):
+            structured_llm.run_agent_sync(agent, "sys", "user")
+    records = db.list_external_calls(job["id"], db_path=path)
+    assert len(records) == 1
+    assert records[0]["status"] == "unknown"

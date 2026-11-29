@@ -51,6 +51,7 @@ Windows 上必须通过 `.\scripts\python.ps1` 或两个启动脚本运行后端
 .\scripts\python.ps1 scripts\export_openapi.py
 pnpm --dir frontend run api:generate
 pnpm --dir frontend run api:check
+pnpm --dir frontend run api:check:committed
 ```
 
 - 契约文件：`frontend/contracts/openapi.json`。
@@ -64,6 +65,7 @@ pnpm --dir frontend run api:check
 
 ```powershell
 .\scripts\python.ps1 -m pytest -q
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/python.ps1 scripts/check_import_layers.py
 pnpm --dir frontend test
 pnpm --dir frontend run build
 .\scripts\python.ps1 scripts\clean_workspace.py

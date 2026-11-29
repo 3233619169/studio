@@ -7,6 +7,8 @@ import os
 import sys
 import json
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
@@ -191,6 +193,100 @@ def test_strip_leading_english_style_keeps_chinese_prompt():
     assert asset_prompt.strip_leading_english_style("16:9 横构图，深景深。") == "16:9 横构图，深景深。"
 
 
+def test_prompt_write_rejects_kind_conflict_instead_of_guessing(tmp_path):
+    project = str(tmp_path / "drama_kind_conflict")
+    _seed(project, [("CHR-001", "character", "古神塔", {})])
+    before = asset_store.load_registry(project, strict=True)
+    with pytest.raises(ValueError, match="registry.kind=character"):
+        asset_prompt._persist_prompt_locks(project, "scene", "古神塔", "CHR-001", {"outfit_form": "场景"})
+    after = asset_store.load_registry(project, strict=True)
+    assert after.revision == before.revision
+    assert after.identities["ENT-CHR-001"].kind == "character"
+
+
+def test_recompile_exception_persists_failed_and_never_confirms(tmp_path, monkeypatch):
+    from studio_core import asset_prompt_kernel as kernel, check_assets_lock
+
+    project = str(tmp_path / "drama_compile_error")
+    _seed(project, [("CHR-001", "character", "叶飞", {})])
+    data = {"items": [{"code": "CHR-001", "kind": "character", "name": "叶飞", "chapters": [1]}]}
+
+    def explode(*_args, **_kwargs):
+        raise RuntimeError("compiler exploded")
+
+    monkeypatch.setattr(kernel, "compile_all", explode)
+    counts, notes = asset_prompt.fill_prompts(
+        project, 1, data, lambda _info, _messages: json.dumps(_character_row(), ensure_ascii=False),
+    )
+    assert counts == {"ok": 0, "failed": 1}
+    assert "compiler exploded" in " ".join(notes)
+    locks = asset_store.load_registry(project, strict=True).identities["ENT-CHR-001"].prompt_locks
+    assert locks.compile_status == "failed"
+    assert locks.fact_status == "script"
+    assert "RuntimeError: compiler exploded" == locks.compile_error
+    assert locks.master_prompt == "" and locks.view_prompts == {}
+    assert locks.issues and locks.needs_facts
+    state = asset_prompt.prompt_state(project, "CHR-001", "叶飞", "character")
+    assert state["state"] == "failed" and state["master_prompt"] == ""
+    issues, _ = check_assets_lock.check_project(project)
+    assert any(code == "G1" and level == "FAIL" and "compiler exploded" in msg for code, level, msg in issues)
+
+
+def test_issues_only_compile_is_persisted_and_fails_g1(tmp_path, monkeypatch):
+    from studio_core import asset_prompt_kernel as kernel, check_assets_lock
+
+    project = str(tmp_path / "drama_issues_only")
+    _seed(project, [("CHR-001", "character", "叶飞", {})])
+    data = {"items": [{"code": "CHR-001", "kind": "character", "name": "叶飞", "chapters": [1]}]}
+    monkeypatch.setattr(kernel, "audit_prompt", lambda *_args, **_kwargs: ["forced QA issue"])
+    counts, notes = asset_prompt.fill_prompts(
+        project, 1, data, lambda _info, _messages: json.dumps(_character_row(), ensure_ascii=False),
+    )
+    assert counts == {"ok": 1, "failed": 0}, notes
+    locks = asset_store.load_registry(project, strict=True).identities["ENT-CHR-001"].prompt_locks
+    assert locks.compile_status == "success"
+    assert locks.fact_status == "script"
+    assert locks.issues and all("forced QA issue" in issue for issue in locks.issues)
+    assert locks.needs_facts == locks.issues
+    state = asset_prompt.prompt_state(project, "CHR-001", "叶飞", "character")
+    assert state["state"] == "pending" and state["compile_status"] == "success"
+    issues, _ = check_assets_lock.check_project(project)
+    assert any(code == "G1" and level == "FAIL" and "forced QA issue" in msg for code, level, msg in issues)
+
+
+def test_rebuild_project_persists_failed_conclusion_per_asset(tmp_path, monkeypatch):
+    from studio_core import asset_prompt_kernel as kernel, asset_prompt_migrate as migrate, check_assets_lock
+
+    project = str(tmp_path / "drama_rebuild_error")
+    _seed(project, [("CHR-001", "character", "叶飞", {})])
+
+    def explode(*_args, **_kwargs):
+        raise ValueError("rebuild compiler exploded")
+
+    monkeypatch.setattr(kernel, "compile_all", explode)
+    result = migrate.rebuild_project(project, apply=True)
+    assert result["ok"] is False
+    assert result["plans"][0]["compile_status"] == "failed"
+    locks = asset_store.load_registry(project, strict=True).identities["ENT-CHR-001"].prompt_locks
+    assert locks.compile_status == "failed" and locks.fact_status == "script"
+    assert "rebuild compiler exploded" in locks.compile_error
+    audit = migrate.audit_project(project)
+    assert any("rebuild compiler exploded" in issue for issue in audit["rows"][0]["issues"])
+    issues, _ = check_assets_lock.check_project(project)
+    assert any(code == "G1" and level == "FAIL" for code, level, _msg in issues)
+
+
+def test_manual_edit_marks_compile_unknown_until_recompiled(tmp_path):
+    project = str(tmp_path / "drama_unknown")
+    _seed(project, [("CHR-001", "character", "叶飞", dict(READY_LOCKS))])
+    asset_prompt.write_prompt_section(project, "character", "叶飞", "CHR-001", "叶飞正面定妆母图")
+    locks = asset_store.load_registry(project, strict=True).identities["ENT-CHR-001"].prompt_locks
+    assert locks.compile_status == "unknown"
+    assert "recompile" in locks.compile_error
+    state = asset_prompt.prompt_state(project, "CHR-001", "叶飞", "character")
+    assert state["compile_status"] == "unknown"
+
+
 def test_fill_prompts_writes_registry_and_marks_ready(tmp_path):
     """提取后的提示词补全必须写回 registry prompt_locks，而不是 MD 文件。"""
     project = str(tmp_path / "drama")
@@ -292,17 +388,17 @@ def test_fill_prompts_writes_scene_block_with_structured_fields(tmp_path):
     assert counts["ok"] == 1, notes
     state = asset_prompt.prompt_state(project, "SCN-001", "紫竹林", "scene")
     assert state["state"] == "ready"
-    assert state["master_prompt"].startswith("次世代国风玄幻游戏场景渲染")
+    assert state["master_prompt"].startswith("16:9 横版场景母版")
     assert "Stylized" not in state["master_prompt"]
     reg = asset_store.load_registry(project, strict=True)
     rendered = asset_render.render_asset_block(project, reg.identities["ENT-SCN-001"], registry=reg)
     assert "{{TODO_" not in rendered
     assert "原文依据：第 1 章「浓雾弥漫的紫竹林」" in rendered
-    assert "### 母版五件事" in rendered
-    assert "| 坐标系 | 东西向竹坡" in rendered
-    assert "| 固定物件 | 径边青石" in rendered
+    assert "母版五件事：" in rendered
+    assert "坐标系：东西向竹坡" in rendered
+    assert "固定物件：径边青石" in rendered
     assert "深景深，边缘到边缘清晰" in rendered
-    assert "画面绝对无人" in rendered
+    assert "画面无人、无人体" in rendered
     assert "### H3 空间句" in rendered
 
 

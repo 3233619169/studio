@@ -24,13 +24,7 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
     from server.core.provider_router import ProviderRouter
     from server.core.prompt_registry import prompt_registry
     from server.core.structured_llm import build_text_agent, run_agent_stream
-    from server.routers.assets import (
-        _enrich_item_view,
-        _extract_json_object,
-        _fill_prompts,
-        _load_extraction_sources,
-        _prune_removed_assets,
-    )
+    from server.services import asset_service
     from server.state import get_active_project_dir
     from studio_core import asset_extract, asset_list, asset_migrate, asset_render, asset_store, llm_trace
 
@@ -109,7 +103,7 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
             )
 
             # 双通道提取源：原著全文优先（不分段截断），剧本作为规则提取与补白上下文
-            sources = _load_extraction_sources(target_dir, current_chapter)
+            sources = asset_service.load_extraction_sources(target_dir, current_chapter)
             script_content = sources["script"]
             novel_content = sources["novel"]
             primary_text = novel_content or script_content
@@ -169,7 +163,7 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
                 effort = str(getattr(router_inst.cfg, "script_reasoning_effort", "") or "").strip() or None
 
                 def _validate_extract_json(raw_text: str) -> Tuple[bool, List[str]]:
-                    obj = _extract_json_object(raw_text)
+                    obj = asset_service.extract_json_object(raw_text)
                     if obj is None:
                         return False, ["输出中未找到合法的 JSON 对象，请严格按规范只输出 JSON"]
                     try:
@@ -323,9 +317,9 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
                     ctx.heartbeat(str(msg or ""), force=True)
 
             fill_kwargs: Dict[str, Any] = {}
-            if "on_event" in inspect.signature(_fill_prompts).parameters:
+            if "on_event" in inspect.signature(asset_service.fill_prompts).parameters:
                 fill_kwargs = {"on_event": _forward_prompt_event, "reasoning_effort": effort}
-            prompt_counts, prompt_notes = await _fill_prompts(
+            prompt_counts, prompt_notes = await asset_service.fill_prompts(
                 target_dir, current_chapter, current_data, force=force, **fill_kwargs)
             updated_registry = asset_store.load_registry(target_dir, strict=False)
             current_data = asset_list._project_registry(target_dir)
@@ -347,7 +341,7 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
             notes.extend(f"[第 {current_chapter} 章] {note}" for note in prompt_notes)
 
             raw_views = asset_list.list_item_views(target_dir, current_data, current_chapter)
-            enriched_items = [_enrich_item_view(target_dir, v) for v in raw_views]
+            enriched_items = [asset_service.enrich_item_view(target_dir, v) for v in raw_views]
 
             chapter_chars = len([i for i in enriched_items if i.get("kind") == "character"])
             chapter_scenes = len([i for i in enriched_items if i.get("kind") == "scene"])
@@ -373,7 +367,7 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
             )
 
         if force and removed_items_all:
-            notes.extend(_prune_removed_assets(target_dir, removed_items_all, current_data))
+            notes.extend(asset_service.prune_removed_assets(target_dir, removed_items_all, current_data))
 
         if is_multi:
             done_payload: Dict[str, Any] = {

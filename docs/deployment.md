@@ -34,7 +34,7 @@ docker compose ps
 | 未登录拦截 | `curl -i http://127.0.0.1/api/dramas/list` | 401 |
 | 登录 | 浏览器打开站点 | 登录页可提交；错误口令提示；成功进入工坊 |
 | SPA 深链 | `curl -I http://127.0.0.1/p/demo/novel` | 200，返回 index.html |
-| 任务续跑 | 提交长任务后 `docker compose restart worker` | 任务从租约过期后继续，状态不丢 |
+| 任务续跑 | 提交长任务后 `docker compose restart worker` | 未派发付费调用的安全任务可在租约过期后重排；已派发但结果不确定的任务进入 `unknown` 并停止自动重试，按 `request_id` 人工对账 |
 | 资产任务可见 | 触发资产提取，打开任务中心 | 出现 `asset_extract` 任务，进度更新，可取消 |
 | 切页状态 | 在指令中心填搜索词，切到原著与分集再切回 | 搜索词、tab、选中项与资产筛选仍在 |
 | 提示词正文 | 打开角色/场景/道具提示词 | 正文不含 ` ```text ` 围栏 |
@@ -47,6 +47,7 @@ docker compose ps
 ## 3. 安全配置
 
 - 启用登录时，`server/settings.py` 会拒绝空 `STUDIO_AUTH_PASSWORD_HASH` 和模板占位 `STUDIO_SESSION_SECRET`，服务直接启动失败，避免“以为开了登录其实可伪造 Cookie”。
+- Docker/公网模式固定设置 `STUDIO_DEPLOYMENT_MODE=public`；未同时启用认证时 API 拒绝启动。本地开发保持 `local`，仅用于 loopback。
 - 正式环境 `STUDIO_COOKIE_SECURE=true`（仅在 HTTPS 下启用）。
 - `STUDIO_CORS_ORIGINS` 只填实际前端来源；同源部署可留空。
 - `STUDIO_ALLOW_EXTERNAL_PROJECTS` 保持 `false`；剧目路径只允许 `projects/` 内。

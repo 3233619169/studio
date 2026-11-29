@@ -25,8 +25,8 @@
 
 真源（各自独立变更）
   00-原著全文.txt
-  episode_plan.json
-  scripts/ep-*.md
+  chapter_plan.json
+  scripts/ch-*.md
 
 读路径（高频）
   GET /api/novel/chapters ──> chapter_catalog.load_catalog()
@@ -44,9 +44,9 @@
 
 | 字段 | 含义 |
 | --- | --- |
-| `episodes` | 该章命中的全部集号（来自 `episode_plan.json` 的 `source_spans`） |
+| `episodes` | 该章命中的全部集号（来自 `chapter_plan.json` 的 `source_spans`） |
 | `episode` | 首个命中集号；未进入计划为 `null` |
-| `done_episodes` | 其中已有 `scripts/ep-NNN.md` 且非空的集号 |
+| `done_episodes` | 其中已有 `scripts/ch-NNN.md` 且非空的集号 |
 | `has_script` | `done_episodes` 非空 |
 | `status` | `done` / `pending`（持久态）；`running` / `failed` 只由前端会话覆盖 |
 

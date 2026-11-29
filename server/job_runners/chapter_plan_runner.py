@@ -19,7 +19,7 @@ logger = logging.getLogger("studio.runner.chapter_plan")
 
 @register_handler("chapter_plan")
 async def run_chapter_plan(ctx: JobContext) -> Dict[str, Any]:
-    from server.routers.novel import compute_or_load_chapter_plan
+    from server.services.novel_service import compute_or_load_chapter_plan
     from server.state import get_active_project_dir
 
     payload = ctx.payload

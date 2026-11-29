@@ -39,6 +39,7 @@ from server.state import get_active_project_dir, get_workspace_root
 from server.version import __version__
 from server import worker_supervisor
 
+from server.api_contract import GENERIC_RESPONSE_ALLOWLIST
 from server.core.db import workers_online
 
 
@@ -109,6 +110,11 @@ async def _lifespan(_: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    if settings.deployment_mode == "public" and not settings.auth_enabled:
+        raise RuntimeError(
+            "STUDIO_DEPLOYMENT_MODE=public requires STUDIO_AUTH_ENABLED=true; "
+            "refusing to expose file and paid APIs without authentication"
+        )
     app = FastAPI(
         title="Novel Short Drama Studio",
         description="单用户单场景短剧工坊 Web 应用",
@@ -219,6 +225,29 @@ def create_app() -> FastAPI:
     dist_dir = os.path.join(repo_root, "frontend", "dist")
     if os.path.isdir(dist_dir) and os.path.isfile(os.path.join(dist_dir, "index.html")):
         app.mount("/", SPAStaticFiles(directory=dist_dir, html=True), name="frontend")
+
+    openapi = app.openapi()
+    generic_paths = set()
+    http_methods = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
+    for path, path_item in openapi.get("paths", {}).items():
+        for method, operation in path_item.items():
+            if method not in http_methods:
+                continue
+            responses = operation.get("responses", {})
+            for status in ("200", "201", "202", "204"):
+                response = responses.get(status)
+                if not response:
+                    continue
+                schema = response.get("content", {}).get("application/json", {}).get("schema", {})
+                if schema.get("additionalProperties") is True:
+                    generic_paths.add(path)
+                break
+    stale_allowlist = GENERIC_RESPONSE_ALLOWLIST - generic_paths
+    if stale_allowlist:
+        raise RuntimeError(
+            "generic response allowlist contains stale paths: %s"
+            % ", ".join(sorted(stale_allowlist))
+        )
 
     return app
 

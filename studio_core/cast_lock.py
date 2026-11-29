@@ -228,25 +228,24 @@ def render_lock(project, identity, registry=None):
 
     parts = []
     if kind == "character":
-        rec = record_from_ledger(project, cast_ref) if cast_ref else None
-        if rec and not is_empty(rec):
-            en_rendered = lock_en(rec, base_code)
-            if en_rendered and "{{TODO_" not in en_rendered:
-                parts.append(en_rendered)
+        # Registry v2 的英文外观锁是当前真源；ledger.cast 只在没有 v2 锁时兜底，
+        # 否则 H3 会继续引用旧的 17 岁 / 高马尾 / 佩剑身份。
         lock_fields = [
             str(pl.get(k) or "").strip()
-            for k in ("outfit_detail", "silhouette", "face", "hair", "body", "outfit_form")
+            for k in ("outfit_detail", "silhouette", "face", "body", "outfit_form")
             if str(pl.get(k) or "").strip() and not re.search(r"[\u4e00-\u9fa5]", str(pl.get(k) or ""))
         ]
         if lock_fields:
             ascii_canon = canon if (canon and not re.search(r"[\u4e00-\u9fa5]", canon)) else ""
-            joined = "; ".join(lock_fields)
-            prefix = f"{ascii_canon}: " if (ascii_canon and not parts and not joined.lower().startswith(ascii_canon.lower())) else ""
-            if not parts:
-                parts.append(prefix + joined)
-            elif joined not in parts[0]:
-                parts.append(joined)
-        return " ".join(parts).strip()
+            joined = lock_fields[0]
+            prefix = f"{ascii_canon}: " if (ascii_canon and not joined.lower().startswith(ascii_canon.lower())) else ""
+            return prefix + joined
+        rec = record_from_ledger(project, cast_ref) if cast_ref else None
+        if rec and not is_empty(rec):
+            en_rendered = lock_en(rec, base_code)
+            if en_rendered and "{{TODO_" not in en_rendered:
+                return en_rendered
+        return ""
 
     if kind == "group":
         group_fields = [

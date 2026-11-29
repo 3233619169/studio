@@ -50,6 +50,7 @@ import logging
 import os
 import re
 import time
+from contextlib import asynccontextmanager, contextmanager
 from typing import Any, AsyncGenerator, Callable, Dict, List, Optional, Tuple
 
 from studio_core import chapter_budget, llm_trace  # 留痕内核与章切分真源
@@ -71,8 +72,13 @@ from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import RunContext
 
 from server.config import StudioConfig, load_config
-from studio_core.storyboard_compiler import ChineseStreamFilter, merge_batch_cards
+from server.job_runners.base import (
+    current_job_context,
+    external_call_guard,
+    external_call_guard_sync,
+)
 from server.state import get_workspace_root
+from studio_core.storyboard_compiler import ChineseStreamFilter, merge_batch_cards
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +168,56 @@ def _parse_token_limit_budget(exc: BaseException) -> Optional[int]:
 _UNLIMITED_MODE_HINT = (
     "当前为不设限模式，模型已达硬输出上限；若频繁触发可在设置中显式配置 script_max_tokens"
 )
+
+
+def _llm_failure_status(exc: BaseException) -> str:
+    """Only failures with a definite provider response are safe to classify failed.
+
+    Transport errors, idle timeouts, cancellation and process loss are unknown:
+    the provider may already have charged the request.  Validation exhaustion and
+    the explicit token-limit response are definite failures; overflow upgrades use
+    a new durable call key and never replay an unknown one.
+    """
+    if isinstance(exc, (LLMValidationError, UnexpectedModelBehavior)):
+        return "failed"
+    if _parse_token_limit_budget(exc) is not None:
+        return "failed"
+    return "unknown"
+
+
+@asynccontextmanager
+async def _llm_call_guard(
+    kind: str,
+    stage: str,
+    sys_prompt: str,
+    user_prompt: str,
+    attempt: int,
+):
+    ctx = current_job_context()
+    if ctx is None:
+        yield None
+        return
+    identity = f"{kind}\0{sys_prompt}\0{user_prompt}"
+    call_key = f"{ctx.next_call_key('llm', stage, identity)}:attempt:{attempt}"
+    async with external_call_guard(ctx, call_key, failure_status=_llm_failure_status):
+        yield None
+
+
+@contextmanager
+def _llm_call_guard_sync(
+    kind: str,
+    stage: str,
+    sys_prompt: str,
+    user_prompt: str,
+):
+    ctx = current_job_context()
+    if ctx is None:
+        yield None
+        return
+    identity = f"{kind}\0{sys_prompt}\0{user_prompt}"
+    call_key = ctx.next_call_key("llm", stage, identity)
+    with external_call_guard_sync(ctx, call_key, failure_status=_llm_failure_status):
+        yield None
 
 
 def _with_unlimited_mode_hint(exc: BaseException) -> BaseException:
@@ -293,6 +349,12 @@ def build_text_agent(
     是设小）；>0 = 显式传值（既有行为，保留给需要硬上限的场合）。不设限模式下
     溢出护栏无参数可提档（分模式语义见模块 docstring）。
     """
+    active_ctx = current_job_context()
+    if active_ctx is not None and active_ctx.fenced:
+        # A durable dispatch reserves one provider operation.  PydanticAI's
+        # internal ModelRetry loop would otherwise issue untracked paid repeats
+        # inside that single reservation.
+        retries = 0
     _, err = _validate_gateway_config(cfg, model_name)
     if err:
         raise RuntimeError(err)
@@ -484,7 +546,10 @@ async def run_agent_text(agent: "Agent", sys_prompt: str, user_prompt: str) -> s
         for attempt_idx in range(_OVERFLOW_MAX_UPGRADES + 1):
             attempts += 1
             try:
-                result = await current_agent.run(user_prompt, instructions=sys_prompt)
+                async with _llm_call_guard(
+                    "text", stage, sys_prompt, user_prompt, attempt_idx
+                ):
+                    result = await current_agent.run(user_prompt, instructions=sys_prompt)
             except Exception as exc:
                 # C-OVERFLOW-LENGTH@1：token 超限异常形态视为溢出轮，按解析出的当前
                 # 预算 N 提档重建重试（2×N 起、cap 封顶），与正文空提档共享「最多 2 轮」
@@ -591,7 +656,8 @@ def run_agent_sync(agent: "Agent", sys_prompt: str, user_prompt: str) -> str:
     t0 = time.monotonic()
     try:
         prompt = (sys_prompt + "\n\n" + user_prompt) if sys_prompt else user_prompt
-        result = agent.run_sync(prompt)
+        with _llm_call_guard_sync("sync", stage, sys_prompt, user_prompt):
+            result = agent.run_sync(prompt)
         raw_output = result.output
         if not isinstance(raw_output, str) and raw_output is not None:
             dump = getattr(raw_output, "model_dump", None)
@@ -704,40 +770,43 @@ async def run_agent_stream(
             # 唯一输出通道不得抑制；getattr 缺省 str 兼容无该属性的 fake agent。
             suppress_text = getattr(current_agent, "output_type", str) is not str
             try:
-                async with current_agent.iter(user_prompt, instructions=sys_prompt) as agent_run:
-                    async for node in agent_run:
-                        if Agent.is_model_request_node(node):
-                            # 死流检测（C-IDLE-TIMEOUT@1）：chunk 迭代以 asyncio.wait_for
-                            # 空闲上限包裹——网关断流（HTTP 连接未关但零新 chunk）时显式
-                            # RuntimeError 失败而非无限挂起；StopAsyncIteration 正常收尾；
-                            # 超时与正常结束两条路径 finally aclose 关闭底层 async generator；
-                            # 正常流零事件语义变化（yield 序列逐字节一致）。
-                            chunk_agen = _stream_model_node(
-                                node, agent_run.ctx, suppress_text=suppress_text
-                            )
-                            try:
-                                while True:
-                                    try:
-                                        kind, text = await asyncio.wait_for(
-                                            chunk_agen.__anext__(), timeout=STREAM_IDLE_TIMEOUT
-                                        )
-                                    except StopAsyncIteration:
-                                        break
-                                    except asyncio.TimeoutError:
-                                        raise RuntimeError(
-                                            f"模型流中断：超过 {int(STREAM_IDLE_TIMEOUT)} 秒没有任何新内容（网关可能已断流），请重试"
-                                        )
-                                    if kind == "thinking":
-                                        saw_thinking = saw_thinking or bool(text)
-                                        if attempt_idx > 0:
-                                            # 提档轮思考静默（旧护栏口径：只有首轮思考转发）
-                                            continue
-                                    else:
-                                        body_parts.append(text)
-                                        raw_parts.append(text)
-                                    yield (kind, text)
-                            finally:
-                                await chunk_agen.aclose()
+                async with _llm_call_guard(
+                    "stream", stage, sys_prompt, user_prompt, attempt_idx
+                ):
+                    async with current_agent.iter(user_prompt, instructions=sys_prompt) as agent_run:
+                        async for node in agent_run:
+                            if Agent.is_model_request_node(node):
+                                # 死流检测（C-IDLE-TIMEOUT@1）：chunk 迭代以 asyncio.wait_for
+                                # 空闲上限包裹——网关断流（HTTP 连接未关但零新 chunk）时显式
+                                # RuntimeError 失败而非无限挂起；StopAsyncIteration 正常收尾；
+                                # 超时与正常结束两条路径 finally aclose 关闭底层 async generator；
+                                # 正常流零事件语义变化（yield 序列逐字节一致）。
+                                chunk_agen = _stream_model_node(
+                                    node, agent_run.ctx, suppress_text=suppress_text
+                                )
+                                try:
+                                    while True:
+                                        try:
+                                            kind, text = await asyncio.wait_for(
+                                                chunk_agen.__anext__(), timeout=STREAM_IDLE_TIMEOUT
+                                            )
+                                        except StopAsyncIteration:
+                                            break
+                                        except asyncio.TimeoutError:
+                                            raise RuntimeError(
+                                                f"模型流中断：超过 {int(STREAM_IDLE_TIMEOUT)} 秒没有任何新内容（网关可能已断流），请重试"
+                                            )
+                                        if kind == "thinking":
+                                            saw_thinking = saw_thinking or bool(text)
+                                            if attempt_idx > 0:
+                                                # 提档轮思考静默（旧护栏口径：只有首轮思考转发）
+                                                continue
+                                        else:
+                                            body_parts.append(text)
+                                            raw_parts.append(text)
+                                        yield (kind, text)
+                                finally:
+                                    await chunk_agen.aclose()
             except Exception as exc:
                 # C-OVERFLOW-LENGTH@1：token 超限异常形态视为溢出轮，按解析出的当前
                 # 预算 N 提档重建重试（2×N 起、cap 封顶），与正文空提档共享「最多 2 轮」
@@ -874,20 +943,23 @@ async def run_storyboard_batches(
             ],
         )
         try:
-            async with agent.iter(prompt, instructions=sys_prompt) as agent_run:
-                async for node in agent_run:
-                    if Agent.is_model_request_node(node):
-                        attempt += 1
-                        if attempt > 1:
-                            # graph 已自动带错误文案重发请求；画布同步可见重试原因
-                            detail = getattr(agent, "_last_errors", None) or ["输出校验未通过"]
-                            yield ("notice", f"第 {i}/{total} 批第 {attempt} 次输出未达标，已自动重试：{'；'.join(detail[-2:])}")
-                        async for kind, text in _stream_model_node(node, agent_run.ctx):
-                            if kind == "text":
-                                raw_parts.append(text)
-                            yield (kind, text)
-                # graph 正常结束即 final 校验已通过，解析产物由 validate_fn 侧暂存
-                batch_data = getattr(validate_fn, "batch_data", None)
+            async with _llm_call_guard(
+                "storyboard_batch", stage, sys_prompt, prompt, 1
+            ):
+                async with agent.iter(prompt, instructions=sys_prompt) as agent_run:
+                    async for node in agent_run:
+                        if Agent.is_model_request_node(node):
+                            attempt += 1
+                            if attempt > 1:
+                                # graph 已自动带错误文案重发请求；画布同步可见重试原因
+                                detail = getattr(agent, "_last_errors", None) or ["输出校验未通过"]
+                                yield ("notice", f"第 {i}/{total} 批第 {attempt} 次输出未达标，已自动重试：{'；'.join(detail[-2:])}")
+                            async for kind, text in _stream_model_node(node, agent_run.ctx):
+                                if kind == "text":
+                                    raw_parts.append(text)
+                                yield (kind, text)
+            # graph 正常结束即 final 校验已通过，解析产物由 validate_fn 侧暂存
+            batch_data = getattr(validate_fn, "batch_data", None)
         except asyncio.CancelledError:
             status = "cancelled"
             raise
@@ -900,8 +972,8 @@ async def run_storyboard_batches(
                 yield ("notice", f"网关通道异常，已停止批次生成：{summary[:200]}")
                 yield ("result", {"data": None, "issues": issues + [f"ERROR: 网关通道异常: {summary[:300]}"]})
                 return
-            # 重试预算耗尽（1 次初次输出 + agent.retries(2) 次重试）→ 批级确定性兜底
-            retries_total = 3
+            # 校验失败已由 durable dispatch 明确记账；这里只做本地兜底，不再发起请求。
+            retries_total = int(getattr(agent, "retries", 0) or 0) + 1
             if fallback_fn is not None:
                 yield ("notice", f"第 {i}/{total} 批 {retries_total} 次输出均未达标，已使用兜底拆解")
                 batch_data_list.append(fallback_fn(batch_text))
@@ -1131,18 +1203,21 @@ async def run_chapter_extraction(
             ],
         )
         try:
-            async with chapter_agent.iter(user_prompt, instructions=sys_prompt) as agent_run:
-                async for node in agent_run:
-                    if Agent.is_model_request_node(node):
-                        attempts += 1
-                        if attempts > 1:
-                            detail = getattr(chapter_agent, "_last_errors", None) or ["输出校验未通过"]
-                            yield ("notice",
-                                   f"第 {chapter_num} 章第 {attempts} 次输出未达标，已自动重试：{'；'.join(detail[-2:])}")
-                        async for kind, chunk in _stream_model_node(node, agent_run.ctx):
-                            if kind == "text":
-                                raw_parts.append(chunk)
-                            yield (kind, chunk)
+            async with _llm_call_guard(
+                "chapter_extraction", stage, sys_prompt, user_prompt, 1
+            ):
+                async with chapter_agent.iter(user_prompt, instructions=sys_prompt) as agent_run:
+                    async for node in agent_run:
+                        if Agent.is_model_request_node(node):
+                            attempts += 1
+                            if attempts > 1:
+                                detail = getattr(chapter_agent, "_last_errors", None) or ["输出校验未通过"]
+                                yield ("notice",
+                                       f"第 {chapter_num} 章第 {attempts} 次输出未达标，已自动重试：{'；'.join(detail[-2:])}")
+                            async for kind, chunk in _stream_model_node(node, agent_run.ctx):
+                                if kind == "text":
+                                    raw_parts.append(chunk)
+                                yield (kind, chunk)
             parsed = validator.parsed
             if parsed is None:
                 raise RuntimeError("第 %d 章要素输出未取得解析产物" % chapter_num)

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import Boolean, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -41,6 +41,9 @@ class Job(Base):
     # worker that currently owns a non-expired lease.
     lease_owner: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     lease_expires_at: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    # Monotonic generation of the lease, independent from retry budgeting.  Every
+    # claim increments it; reusing a worker_id must never revive an old fence.
+    lease_epoch: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
@@ -69,6 +72,38 @@ class Job(Base):
         Index("idx_jobs_created_at", "created_at"),
         Index("idx_jobs_lease", "status", "lease_expires_at"),
         Index("idx_jobs_kind_status", "kind", "status"),
+    )
+
+
+class ExternalCall(Base):
+    """Durable side-effect ledger for one paid provider operation.
+
+    ``request_id`` is the local reconciliation identity.  It is deliberately not
+    presented as a provider idempotency key: OpenAI-compatible image/LLM APIs do
+    not all honour one.  ``dispatched`` and ``unknown`` are therefore terminal for
+    automatic replay even when the job still has retry budget.
+    """
+
+    __tablename__ = "external_calls"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(
+        String, ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    call_key: Mapped[str] = mapped_column(String, nullable=False)
+    request_id: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="dispatched", index=True)
+    lease_owner: Mapped[str] = mapped_column(String, nullable=False)
+    lease_epoch: Mapped[int] = mapped_column(Integer, nullable=False)
+    result: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[float] = mapped_column(Float, nullable=False)
+    updated_at: Mapped[float] = mapped_column(Float, nullable=False)
+    completed_at: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("job_id", "call_key", name="uq_external_calls_job_key"),
+        Index("idx_external_calls_job_status", "job_id", "status"),
     )
 
 

@@ -36,15 +36,15 @@ async def run_storyboard_stream(ctx: JobContext) -> Dict[str, Any]:
         split_script_into_batches,
     )
 
-    from server.routers.storyboard import (
-        _card_output_usable,
-        _chapter_card_sys_prompt,
-        _persist_storyboard_chapter,
-        _record_rule_usage,
-        _signals_for,
+    from server.services.storyboard_service import (
         build_fallback_storyboard_json,
+        card_output_usable as _card_output_usable,
+        chapter_card_system_prompt as _chapter_card_sys_prompt,
         find_script_text,
         make_batch_validator,
+        persist_chapter as _persist_storyboard_chapter,
+        record_rule_usage as _record_rule_usage,
+        signals_for as _signals_for,
     )
 
     payload = ctx.payload
@@ -237,15 +237,15 @@ async def run_storyboard_segment(ctx: JobContext) -> Dict[str, Any]:
     from studio_core.asset_manager import list_assets
     from studio_core.compilers import get_h3_segments_response
 
-    from server.routers.storyboard import (
-        _apply_regenerated_segment_card,
-        _persist_regenerated_segment,
-        _record_rule_usage,
-        _seg_card_reference_text,
-        _segment_card_sys_prompt,
-        _segment_card_user_prompt,
-        _signals_for,
+    from server.services.storyboard_service import (
+        apply_regenerated_segment_card as _apply_regenerated_segment_card,
         find_script_text,
+        persist_regenerated_segment as _persist_regenerated_segment,
+        record_rule_usage as _record_rule_usage,
+        seg_card_reference_text as _seg_card_reference_text,
+        segment_card_system_prompt as _segment_card_sys_prompt,
+        segment_card_user_prompt as _segment_card_user_prompt,
+        signals_for as _signals_for,
         validate_segment_card,
     )
 

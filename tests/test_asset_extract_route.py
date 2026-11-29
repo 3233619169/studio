@@ -16,9 +16,10 @@ if ROOT not in sys.path:
 from studio_core import asset_list  # noqa: E402
 from server.core.db import get_job  # noqa: E402
 from server.routers import assets as assets_router  # noqa: E402
+from server.services import asset_service  # noqa: E402
 from tests._stage_runner import run_stage_events  # noqa: E402
 
-_REAL_FILL_PROMPTS = assets_router._fill_prompts
+_REAL_FILL_PROMPTS = asset_service.fill_prompts
 
 
 async def _run_extract(payload):
@@ -45,8 +46,8 @@ def _no_real_model(monkeypatch):
 
         stream_reasoning_and_text = fake_stream
 
-    monkeypatch.setattr("server.routers.assets._fill_prompts", fake_fill)
-    monkeypatch.setattr("server.routers.assets.ProviderRouter", FakeRouter)
+    monkeypatch.setattr(asset_service, "fill_prompts", fake_fill)
+    monkeypatch.setattr(asset_service, "ProviderRouter", FakeRouter)
     monkeypatch.setattr("server.core.provider_router.ProviderRouter", FakeRouter)
     yield
 
@@ -344,10 +345,10 @@ def test_fill_prompts_validates_retries_and_forwards_stream_events(tmp_path, mon
         yield "text", valid_raw
         await asyncio.sleep(0.1)
 
-    monkeypatch.setattr(assets_router, "ProviderRouter", FakeRouter)
-    monkeypatch.setattr(assets_router, "build_text_agent", fake_build_agent)
-    monkeypatch.setattr(assets_router, "run_agent_stream", fake_stream)
-    monkeypatch.setattr(assets_router, "PROMPT_HEARTBEAT_SECONDS", 0.01)
+    monkeypatch.setattr(asset_service, "ProviderRouter", FakeRouter)
+    monkeypatch.setattr(asset_service, "build_text_agent", fake_build_agent)
+    monkeypatch.setattr(asset_service, "run_agent_stream", fake_stream)
+    monkeypatch.setattr(asset_service, "PROMPT_HEARTBEAT_SECONDS", 0.01)
     events = []
     counts, notes = asyncio.run(_REAL_FILL_PROMPTS(
         project_dir, 1, data, force=True,
@@ -439,9 +440,9 @@ def test_fill_prompts_uses_larger_budget_and_preserves_accepted_rows_after_final
         assert agent.validate_fn(final_invalid) == (True, [])
         yield "text", final_invalid
 
-    monkeypatch.setattr(assets_router, "ProviderRouter", FakeRouter)
-    monkeypatch.setattr(assets_router, "build_text_agent", fake_build_agent)
-    monkeypatch.setattr(assets_router, "run_agent_stream", fake_stream)
+    monkeypatch.setattr(asset_service, "ProviderRouter", FakeRouter)
+    monkeypatch.setattr(asset_service, "build_text_agent", fake_build_agent)
+    monkeypatch.setattr(asset_service, "run_agent_stream", fake_stream)
     counts, notes = asyncio.run(_REAL_FILL_PROMPTS(
         project_dir, 1, data, force=True,
     ))

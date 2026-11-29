@@ -2894,6 +2894,7 @@ lastStreamAtRef.current = Date.now()
         {taskCardVisible ? (
               <div id="flow-episodes" className="flex min-h-0 flex-1 flex-col bg-canvas">
                 <ChapterTablePanel
+                  key={`${project}:${detailLocation.chapter ?? "none"}`}
                   dramaName={drama.name || "这个剧目"}
                   project={project}
                   chapters={effectiveChapters}

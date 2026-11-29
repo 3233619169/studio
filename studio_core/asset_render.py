@@ -71,6 +71,17 @@ def _render_traits_lines(ident: Identity) -> List[str]:
     return lines
 
 
+def _compile_status_lines(pl: PromptLocks) -> List[str]:
+    lines = [f"> compile_status={pl.compile_status}"]
+    if pl.compile_error:
+        lines.append(f"> compile_error={pl.compile_error}")
+    if pl.issues:
+        lines.append("> compile_issues=" + "；".join(pl.issues))
+    if pl.needs_facts:
+        lines.append("> needs_facts=" + "；".join(pl.needs_facts))
+    return lines
+
+
 def _render_character_block(project: str, ident: Identity, looks: Sequence[Look]) -> str:
     from studio_core import cast_lock
 
@@ -83,6 +94,7 @@ def _render_character_block(project: str, ident: Identity, looks: Sequence[Look]
 
     lines: List[str] = [f"## 角色：{ident.canonical_name}", ""]
     lines.append(f"> 图号 {ident.base_code} ｜ entity_id={ident.entity_id} ｜ fact_status={pl.fact_status}")
+    lines.extend(_compile_status_lines(pl))
     if ident.affiliation is not None:
         lines.append(f"> 所属势力：{ident.affiliation.org_name or '未知'} ｜ 阶层：{ident.affiliation.rank or '未定'} ｜ 状态：{ident.affiliation.membership_status}")
     lines.append("")
@@ -200,7 +212,7 @@ def _render_scene_block(ident: Identity, looks: Sequence[Look]) -> str:
     pl = ident.prompt_locks or PromptLocks()
     base_look = next((lk for lk in looks if lk.variant_type == "base"), looks[0] if looks else None)
     design_text = str(base_look.design_text or "").strip() if base_look else ""
-    lines: List[str] = [f"## 场景：{ident.canonical_name}", ""]
+    lines: List[str] = [f"## 场景：{ident.canonical_name}", "", *_compile_status_lines(pl), ""]
     has_content = any(
         str(getattr(pl, k, "") or "").strip()
         for k in ("face", "outfit_form", "outfit_detail", "silhouette", "master_prompt")
@@ -247,7 +259,7 @@ def _render_prop_block(ident: Identity, looks: Sequence[Look]) -> str:
     pl = ident.prompt_locks or PromptLocks()
     base_look = next((lk for lk in looks if lk.variant_type == "base"), looks[0] if looks else None)
     design_text = str(base_look.design_text or "").strip() if base_look else ""
-    lines: List[str] = [f"## 道具：{ident.canonical_name}", ""]
+    lines: List[str] = [f"## 道具：{ident.canonical_name}", "", *_compile_status_lines(pl), ""]
     has_content = any(
         str(getattr(pl, k, "") or "").strip()
         for k in ("face", "outfit_form", "outfit_detail", "silhouette")
@@ -284,7 +296,7 @@ def _render_prop_block(ident: Identity, looks: Sequence[Look]) -> str:
 
 def _render_group_block(ident: Identity, looks: Sequence[Look]) -> str:
     pl = ident.prompt_locks or PromptLocks()
-    lines: List[str] = [f"## 群像：{ident.canonical_name}", ""]
+    lines: List[str] = [f"## 群像：{ident.canonical_name}", "", *_compile_status_lines(pl), ""]
     has_content = bool(pl.face.strip() or pl.outfit_form.strip() or pl.silhouette.strip())
     if not has_content:
         lines.append(f"{{{{TODO_GROUP_{ident.base_code}}}}}")
@@ -340,15 +352,16 @@ def render_asset_block(
     else:
         resolved_looks = list(looks)
 
-    if ident.kind == "character":
+    kind = ident.kind
+    if kind == "character":
         return _render_character_block(project, ident, resolved_looks)
-    if ident.kind == "scene":
+    if kind == "scene":
         return _render_scene_block(ident, resolved_looks)
-    if ident.kind == "prop":
+    if kind == "prop":
         return _render_prop_block(ident, resolved_looks)
-    if ident.kind == "group":
+    if kind == "group":
         return _render_group_block(ident, resolved_looks)
-    if ident.kind == "voice":
+    if kind == "voice":
         pl = ident.prompt_locks or PromptLocks()
         return f"## 音色：{ident.canonical_name}\n\n### H3 音色句\n{pl.voice.strip()}\n"
     return ""

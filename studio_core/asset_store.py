@@ -42,6 +42,7 @@ from studio_core.contracts import (
     OrganizationSpec,
     Proposal,
     RekeyLookOp,
+    RekindIdentityOp,
     RemoveTraitOp,
     RetireLookOp,
     SetProposalOp,
@@ -783,6 +784,16 @@ def _apply_single_op(
             data["names"] = updated_names
         working.identities[op_obj.entity_id] = Identity.model_validate(data)
         return "identity.retire" if op_obj.patch.get("status") == "retired" else "identity.update"
+
+    if isinstance(op_obj, RekindIdentityOp):
+        ident = working.identities.get(op_obj.entity_id)
+        if not ident:
+            raise AssetValidationError(f"未知 entity_id: {op_obj.entity_id}", code="asset.identity.cardinality")
+        data = ident.model_dump()
+        data["kind"] = op_obj.kind
+        data["updated_at"] = _now_iso()
+        working.identities[op_obj.entity_id] = Identity.model_validate(data)
+        return "identity.rekind"
 
     if isinstance(op_obj, AddLookOp):
         ident = working.identities.get(op_obj.entity_id)

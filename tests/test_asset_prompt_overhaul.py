@@ -323,6 +323,7 @@ def test_repair_is_dry_run_then_atomic_idempotent_and_offline(tmp_path):
             "view_prompts": {"location_reverse": "low quality, blurry, extra objects"},
         }),
         ("PRP-001", "prop", "古神印", {
+            "prop_kind": "vfx_energy_sigil",
             "master_prompt": "", "four_panel_prompt": "", "view_prompts": {},
             "outfit_detail": "- 材质/颜色：金色灵力\n- 尺寸参照：直径12厘米\n- 唯一识别点（必填）：双环",
         }),
@@ -450,7 +451,7 @@ def test_asset_extract_runner_uses_structured_output_and_syncs_projections(tmp_p
             assert ok, reason
         return {"ok": len(registry.identities), "failed": 0}, []
 
-    monkeypatch.setattr("server.routers.assets._fill_prompts", fake_fill)
+    monkeypatch.setattr("server.services.asset_service.fill_prompts", fake_fill)
     job = db.create_job(
         "asset_extract",
         payload={"handler": "asset_extract", "project": project, "chapter": 1},

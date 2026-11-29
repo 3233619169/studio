@@ -11,7 +11,7 @@ from server.security import hash_password
 from server.settings import Settings
 
 
-def _app(monkeypatch, tmp_path, enabled=True, max_upload_mb=200):
+def _app(monkeypatch, tmp_path, enabled=True, max_upload_mb=200, deployment_mode="local"):
     settings = Settings(
         auth_enabled=enabled,
         auth_username="studio",
@@ -20,6 +20,7 @@ def _app(monkeypatch, tmp_path, enabled=True, max_upload_mb=200):
         workspace_root=str(tmp_path),
         database_url=f"sqlite:///{tmp_path / 'auth.db'}",
         max_upload_mb=max_upload_mb,
+        deployment_mode=deployment_mode,
     )
     monkeypatch.setattr("server.app.get_settings", lambda: settings)
     monkeypatch.setattr("server.routers.auth.get_settings", lambda: settings)
@@ -38,6 +39,11 @@ def test_auth_enabled_rejects_placeholder_session_secret():
             auth_password_hash=hash_password("correct-horse"),
             session_secret="change-me-to-a-long-random-string",
         )
+
+
+def test_public_mode_refuses_to_start_without_auth(monkeypatch, tmp_path):
+    with pytest.raises(RuntimeError, match="refusing to expose"):
+        _app(monkeypatch, tmp_path, enabled=False, deployment_mode="public")
 
 
 def test_health_is_public_when_auth_enabled(monkeypatch, tmp_path):

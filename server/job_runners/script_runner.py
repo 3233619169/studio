@@ -27,19 +27,17 @@ def _target_dir(payload: Dict[str, Any]) -> str:
 
 
 async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
-    # Router helpers stay in their module (they own the script specific rules);
-    # importing them here keeps the runner free of FastAPI and avoids a cycle.
     from server.core.prompt_registry import prompt_registry
     from server.core.provider_router import ProviderRouter
     from server.core import studio_rules
-    from server.routers.script import (
+    from server.services.script_service import (
         SCRIPT_STREAM_TOTAL_TIMEOUT,
-        _backup_script_before_write,
-        _chapter_target_seconds,
-        _record_chapter_ledger,
-        _script_output_mode,
-        _story_prompt_context,
+        backup_script_before_write,
+        chapter_target_seconds,
         find_script_path,
+        record_chapter_ledger,
+        script_output_mode,
+        story_prompt_context,
     )
     from studio_core import llm_trace
     from studio_core.style_lock import EMPTY_LOCK_TEXT, LOCK_FILE
@@ -101,21 +99,21 @@ async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
                 with open(full_source, "r", encoding="utf-8") as f:
                     source_part = f.read()[:3500]
 
-        target_seconds = _chapter_target_seconds(target_dir, ep, len(source_part))
+        target_seconds = chapter_target_seconds(target_dir, ep, len(source_part))
         _prompt_ex = prompt_registry.render_prompt_ex(
             "script_draft",
             {
                 "ep": ep,
                 "source_text": source_part,
                 "target_seconds": int(target_seconds),
-                "story_context": _story_prompt_context(target_dir, ep),
+                "story_context": story_prompt_context(target_dir, ep),
             },
             project_dir=target_dir,
             target="script_draft",
             signals=[],
         )
         system_prompt, user_prompt = _prompt_ex["system"], _prompt_ex["user"]
-        output_mode = _script_output_mode(ProviderRouter(project_dir=target_dir).cfg)
+        output_mode = script_output_mode(ProviderRouter(project_dir=target_dir).cfg)
         _refine_signals = []
 
     router_inst = ProviderRouter(project_dir=target_dir)
@@ -171,7 +169,7 @@ async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
             if os.path.isfile(full_source):
                 with open(full_source, "r", encoding="utf-8") as f:
                     source_part = f.read()[:3500]
-        target_seconds = _chapter_target_seconds(target_dir, ep, len(source_part))
+        target_seconds = chapter_target_seconds(target_dir, ep, len(source_part))
         min_chars = chapter_budget.script_body_floor(target_seconds, len(source_part))
         validator = draft_to_text.DraftRenderValidator(
             ep=ep, min_chars=min_chars, target_seconds=target_seconds)
@@ -257,7 +255,7 @@ async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
         out_file = os.path.join(target_dir, "scripts", f"ch-{ep:03d}.md")
         with open(out_file, "w", encoding="utf-8") as f:
             f.write(rendered)
-        _record_chapter_ledger(target_dir, ep)
+        record_chapter_ledger(target_dir, ep)
         studio_dir = os.path.join(target_dir, ".studio")
         os.makedirs(studio_dir, exist_ok=True)
         log_file = os.path.join(studio_dir, "refine-log.json")
@@ -288,11 +286,11 @@ async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
             }
         )
 
-    _backup_script_before_write(target_dir, ep)
+    backup_script_before_write(target_dir, ep)
     out_file = os.path.join(target_dir, "scripts", f"ch-{ep:03d}.md")
     with open(out_file, "w", encoding="utf-8") as f:
         f.write(rendered)
-    _record_chapter_ledger(target_dir, ep)
+    record_chapter_ledger(target_dir, ep)
     ctx.progress(1.0, f"第 {ep} 章剧本完成，字数: {len(rendered)}", stage="script_draft")
     ctx.emit("request_finished", {"ok": True, "elapsed_ms": int(elapsed * 1000)})
     return ctx.finish(

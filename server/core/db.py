@@ -19,10 +19,11 @@ import uuid
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
-from sqlalchemy import delete, func, inspect, or_, select, text, update
+from sqlalchemy import delete, exists, false, func, inspect, or_, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from server.db.models import Base, Job, JobEvent, PendingCancel, WorkerHeartbeat
+from server.db.models import Base, ExternalCall, Job, JobEvent, PendingCancel, WorkerHeartbeat
 from server.db.session import create_all, get_session_factory, get_sync_engine
 from server.settings import get_settings
 
@@ -67,6 +68,7 @@ def get_db(db_path: Optional[str] = None) -> Iterator[Session]:
 _LEASE_COLUMNS = {
     "lease_owner": "VARCHAR",
     "lease_expires_at": "FLOAT",
+    "lease_epoch": "INTEGER NOT NULL DEFAULT 0",
     "attempts": "INTEGER NOT NULL DEFAULT 0",
     "cancel_requested": "BOOLEAN NOT NULL DEFAULT 0",
     "client_request_id": "VARCHAR",
@@ -167,6 +169,41 @@ def _event_as_dict(event: JobEvent) -> Dict[str, Any]:
     data = {column.name: getattr(event, column.name) for column in event.__table__.columns}
     data["data"] = _json_load(data.get("data"))
     return data
+
+
+def _external_call_as_dict(call: ExternalCall) -> Dict[str, Any]:
+    data = {column.name: getattr(call, column.name) for column in call.__table__.columns}
+    data["result"] = _json_load(data.get("result"))
+    return data
+
+
+def _lease_clause(
+    job_id: str,
+    lease_owner: Optional[str],
+    lease_epoch: Optional[int],
+    *,
+    internal: bool,
+) -> Any:
+    """Build the owner+epoch predicate shared by every worker mutation.
+
+    Ownerless inline task-manager writes remain compatible.  They cannot touch a
+    row that currently has a worker lease.  Administrative repair of a leased
+    row must opt in explicitly with ``internal=True``.
+    """
+    clauses = [Job.id == job_id]
+    if internal:
+        return clauses
+    if lease_owner is None and lease_epoch is None:
+        # Ownerless epoch-0 rows are the inline task-manager compatibility path.
+        # Once a job has ever been leased, administrative writes must be explicit.
+        clauses.extend([Job.lease_owner.is_(None), Job.lease_epoch == 0])
+        return clauses
+    if lease_owner is None or lease_epoch is None:
+        # Keep a malformed fence from becoming an unfenced update.
+        clauses.append(false())
+        return clauses
+    clauses.extend([Job.lease_owner == lease_owner, Job.lease_epoch == lease_epoch])
+    return clauses
 
 
 def _add_event(
@@ -302,6 +339,7 @@ def create_or_attach_job(
                 created_at=now,
                 updated_at=now,
                 attempts=0,
+                lease_epoch=0,
                 cancel_requested=bool(cancelled_by_pending),
                 client_request_id=client_request_id,
                 active_dedupe_key=None if cancelled_by_pending else active_dedupe_key,
@@ -399,13 +437,22 @@ def heartbeat_job(
     job_id: str,
     message: Optional[str] = None,
     db_path: Optional[str] = None,
+    *,
+    lease_owner: Optional[str] = None,
+    lease_epoch: Optional[int] = None,
+    internal: bool = False,
 ) -> bool:
     now = time.time()
     factory = get_session_factory(db_path or get_default_db_path())
     with factory() as session, session.begin():
         result = session.execute(
             update(Job)
-            .where(Job.id == job_id, Job.status.in_(("queued", "running")))
+            .where(
+                *_lease_clause(
+                    job_id, lease_owner, lease_epoch, internal=internal
+                ),
+                Job.status.in_(("queued", "running")),
+            )
             .values(message=func.coalesce(message, Job.message), updated_at=now)
         )
         return bool(result.rowcount)
@@ -440,6 +487,9 @@ def _finish(
     event_type: str,
     db_path: Optional[str] = None,
     emit_event: bool = True,
+    lease_owner: Optional[str] = None,
+    lease_epoch: Optional[int] = None,
+    internal: bool = False,
 ) -> bool:
     now = time.time()
     factory = get_session_factory(db_path or get_default_db_path())
@@ -459,11 +509,18 @@ def _finish(
     if error is not None:
         values["error"] = error
     with factory() as session, session.begin():
-        job = session.get(Job, job_id)
-        if not job or job.status not in ("queued", "running"):
+        result_row = session.execute(
+            update(Job)
+            .where(
+                *_lease_clause(
+                    job_id, lease_owner, lease_epoch, internal=internal
+                ),
+                Job.status.in_(("queued", "running")),
+            )
+            .values(**values)
+        )
+        if not result_row.rowcount:
             return False
-        for key, value in values.items():
-            setattr(job, key, value)
         event_data = {"error": error} if error is not None else (result or {})
         if emit_event:
             _add_event(session, job_id, event_type, message, event_data, now)
@@ -477,6 +534,9 @@ def complete_job(
     db_path: Optional[str] = None,
     *,
     emit_event: bool = True,
+    lease_owner: Optional[str] = None,
+    lease_epoch: Optional[int] = None,
+    internal: bool = False,
 ) -> bool:
     return _finish(
         job_id,
@@ -486,6 +546,9 @@ def complete_job(
         event_type="done",
         db_path=db_path,
         emit_event=emit_event,
+        lease_owner=lease_owner,
+        lease_epoch=lease_epoch,
+        internal=internal,
     )
 
 
@@ -496,6 +559,9 @@ def fail_job(
     db_path: Optional[str] = None,
     *,
     emit_event: bool = True,
+    lease_owner: Optional[str] = None,
+    lease_epoch: Optional[int] = None,
+    internal: bool = False,
 ) -> bool:
     return _finish(
         job_id,
@@ -505,6 +571,9 @@ def fail_job(
         event_type="error",
         db_path=db_path,
         emit_event=emit_event,
+        lease_owner=lease_owner,
+        lease_epoch=lease_epoch,
+        internal=internal,
     )
 
 
@@ -512,13 +581,22 @@ def cancel_job_record(
     job_id: str,
     message: str = "任务已取消",
     db_path: Optional[str] = None,
+    *,
+    lease_owner: Optional[str] = None,
+    lease_epoch: Optional[int] = None,
+    internal: bool = False,
 ) -> bool:
     now = time.time()
     factory = get_session_factory(db_path or get_default_db_path())
     with factory() as session, session.begin():
         result = session.execute(
             update(Job)
-            .where(Job.id == job_id, Job.status.in_(("queued", "running")))
+            .where(
+                *_lease_clause(
+                    job_id, lease_owner, lease_epoch, internal=internal
+                ),
+                Job.status.in_(("queued", "running")),
+            )
             .values(
                 status="cancelled",
                 message=message,
@@ -542,7 +620,16 @@ def get_job(job_id: str, db_path: Optional[str] = None) -> Optional[Dict[str, An
     factory = get_session_factory(db_path or get_default_db_path())
     with factory() as session:
         job = session.get(Job, job_id)
-        return _as_dict(job) if job else None
+        if not job:
+            return None
+        data = _as_dict(job)
+        calls = session.scalars(
+            select(ExternalCall)
+            .where(ExternalCall.job_id == job_id)
+            .order_by(ExternalCall.id.asc())
+        ).all()
+        data["external_calls"] = [_external_call_as_dict(call) for call in calls]
+        return data
 
 
 def list_jobs(
@@ -616,12 +703,13 @@ def clear_finished_jobs(db_path: Optional[str] = None) -> int:
 def reap_expired_leases(db_path: Optional[str] = None) -> int:
     """Reclaim jobs whose worker died before finishing.
 
-    Two outcomes:
+    Two safety outcomes and one safe-retry outcome:
     - ``attempts >= max_attempts`` (all paid AI jobs use ``max_attempts=1``):
-      the job is marked ``failed``.  Re-running it would silently charge the
-      user a second time, so it must never return to the queue.
-    - otherwise: the lease is cleared and the job returns to ``queued`` for the
-      next worker; ``attempts`` only increases when it is actually claimed again.
+      the job is marked ``failed``.
+    - any ``dispatched``/``unknown`` external call: it becomes ``unknown`` and the
+      job fails for manual reconciliation, regardless of remaining attempts.
+    - otherwise the lease is cleared and the job returns to ``queued``; the next
+      claim increments both ``attempts`` and the independent ``lease_epoch``.
 
     Returns the number of rows touched.
     """
@@ -639,12 +727,40 @@ def reap_expired_leases(db_path: Optional[str] = None) -> int:
         ).all()
         for job in expired:
             touched += 1
-            if int(job.attempts or 0) >= max(1, int(job.max_attempts or 1)):
+            uncertain_calls = session.scalars(
+                select(ExternalCall).where(
+                    ExternalCall.job_id == job.id,
+                    ExternalCall.status.in_(("dispatched", "unknown")),
+                )
+            ).all()
+            for call in uncertain_calls:
+                call.status = "unknown"
+                call.error = call.error or "worker.lease_expired: 调用结果无法确认，需人工对账"
+                call.completed_at = call.completed_at or now
+                call.updated_at = now
+                _add_event(
+                    session,
+                    job.id,
+                    "external_call",
+                    "外部调用结果不确定，已禁止自动重试",
+                    {
+                        "status": "unknown",
+                        "call_key": call.call_key,
+                        "request_id": call.request_id,
+                        "lease_epoch": call.lease_epoch,
+                    },
+                    now,
+                )
+            exhausted = int(job.attempts or 0) >= max(1, int(job.max_attempts or 1))
+            if exhausted or uncertain_calls:
                 job.status = "failed"
                 job.error = (
                     "worker.lease_expired: 执行进程中断或租约超时，"
                     "为防重复扣费已停止自动重试"
                 )
+                if uncertain_calls:
+                    request_ids = ", ".join(call.request_id for call in uncertain_calls)
+                    job.error += f"；不确定外部调用 {request_ids}，请人工对账"
                 job.message = "任务执行中断（租约为防重复扣费不再重跑）"
                 job.lease_owner = None
                 job.lease_expires_at = None
@@ -654,7 +770,12 @@ def reap_expired_leases(db_path: Optional[str] = None) -> int:
                     job.id,
                     "error",
                     job.message,
-                    {"error": job.error, "stage": "worker", "attempts": job.attempts},
+                    {
+                        "error": job.error,
+                        "stage": "worker",
+                        "attempts": job.attempts,
+                        "lease_epoch": job.lease_epoch,
+                    },
                     now,
                 )
             else:
@@ -678,6 +799,8 @@ def claim_job(
     lease_seconds: float = 60.0,
     db_path: Optional[str] = None,
     kinds: Optional[Sequence[str]] = None,
+    *,
+    only_job_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Atomically claim one runnable job.
 
@@ -694,15 +817,24 @@ def claim_job(
         (Job.status == "running")
         & (Job.lease_expires_at.is_(None) | (Job.lease_expires_at < now)),
     )
+    uncertain_call = exists(
+        select(ExternalCall.id).where(
+            ExternalCall.job_id == Job.id,
+            ExternalCall.status.in_(("dispatched", "unknown")),
+        )
+    )
     kind_clause = Job.kind.in_(tuple(kinds)) if kinds else None
     with factory() as session, session.begin():
         query = select(Job.id).where(
             Job.cancel_requested.is_(False),
             runnable,
+            ~uncertain_call,
             Job.attempts < Job.max_attempts,
         )
         if kind_clause is not None:
             query = query.where(kind_clause)
+        if only_job_id:
+            query = query.where(Job.id == only_job_id)
         candidate = session.scalar(query.order_by(Job.created_at.asc()).limit(1))
         if not candidate:
             return None
@@ -710,15 +842,19 @@ def claim_job(
             Job.id == candidate,
             Job.cancel_requested.is_(False),
             runnable,
+            ~uncertain_call,
             Job.attempts < Job.max_attempts,
         )
         if kind_clause is not None:
             update_query = update_query.where(kind_clause)
+        if only_job_id:
+            update_query = update_query.where(Job.id == only_job_id)
         result = session.execute(
             update_query.values(
                 status="running",
                 lease_owner=worker_id,
                 lease_expires_at=now + lease_seconds,
+                lease_epoch=Job.lease_epoch + 1,
                 attempts=Job.attempts + 1,
                 updated_at=now,
                 message="任务执行中...",
@@ -727,7 +863,19 @@ def claim_job(
         if not result.rowcount:
             return None
         job = session.get(Job, candidate)
-        _add_event(session, candidate, "status", "任务执行中...", {"status": "running", "worker": worker_id}, now)
+        _add_event(
+            session,
+            candidate,
+            "status",
+            "任务执行中...",
+            {
+                "status": "running",
+                "worker": worker_id,
+                "lease_epoch": job.lease_epoch if job else None,
+                "attempts": job.attempts if job else None,
+            },
+            now,
+        )
         return _as_dict(job) if job else None
 
 
@@ -736,13 +884,20 @@ def heartbeat_lease(
     worker_id: str,
     lease_seconds: float = 60.0,
     db_path: Optional[str] = None,
+    *,
+    lease_epoch: int,
 ) -> bool:
     now = time.time()
     factory = get_session_factory(db_path or get_default_db_path())
     with factory() as session, session.begin():
         result = session.execute(
             update(Job)
-            .where(Job.id == job_id, Job.lease_owner == worker_id, Job.status == "running")
+            .where(
+                Job.id == job_id,
+                Job.lease_owner == worker_id,
+                Job.lease_epoch == lease_epoch,
+                Job.status == "running",
+            )
             .values(lease_expires_at=now + lease_seconds, updated_at=now)
         )
         return bool(result.rowcount)
@@ -752,23 +907,234 @@ def release_lease(
     job_id: str,
     worker_id: str,
     *,
+    lease_epoch: int,
     requeue: bool = True,
     db_path: Optional[str] = None,
 ) -> bool:
-    """Release a lease after a worker crashes or stops mid-job."""
+    """Release only the exact lease generation owned by this worker."""
+    now = time.time()
+    factory = get_session_factory(db_path or get_default_db_path())
+    fence = (
+        Job.id == job_id,
+        Job.lease_owner == worker_id,
+        Job.lease_epoch == lease_epoch,
+    )
+    with factory() as session, session.begin():
+        if requeue:
+            result = session.execute(
+                update(Job)
+                .where(*fence, Job.status == "running", Job.cancel_requested.is_(False))
+                .values(
+                    status="queued",
+                    message="任务已重新排队",
+                    lease_owner=None,
+                    lease_expires_at=None,
+                    updated_at=now,
+                )
+            )
+            if result.rowcount:
+                return True
+        result = session.execute(
+            update(Job)
+            .where(*fence)
+            .values(lease_owner=None, lease_expires_at=None, updated_at=now)
+        )
+        return bool(result.rowcount)
+
+
+def _blocked_external_call(call: Optional[ExternalCall], reason: str) -> Dict[str, Any]:
+    return {
+        "allowed": False,
+        "reason": reason,
+        "status": call.status if call else "unknown",
+        "request_id": call.request_id if call else None,
+        "call_key": call.call_key if call else None,
+    }
+
+
+def begin_external_call(
+    job_id: str,
+    call_key: str,
+    lease_owner: str,
+    lease_epoch: int,
+    db_path: Optional[str] = None,
+    *,
+    request_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """CAS-reserve one paid side effect before crossing the provider boundary.
+
+    The unique ``(job_id, call_key)`` row is the replay guard.  Any existing row
+    blocks automatic dispatch, including ``dispatched``/``unknown``; this code
+    never guesses that a timed-out provider call was free to repeat.
+    """
+    init_db(db_path)
+    key = str(call_key or "").strip()
+    if not key:
+        raise ValueError("external call_key is required")
+    stable_request_id = str(request_id or f"ext-{uuid.uuid4().hex}")
+    now = time.time()
+    factory = get_session_factory(db_path or get_default_db_path())
+
+    with factory() as session:
+        existing = session.scalar(
+            select(ExternalCall).where(
+                ExternalCall.job_id == job_id, ExternalCall.call_key == key
+            )
+        )
+        if existing is not None:
+            return _blocked_external_call(existing, "duplicate_dispatch")
+
+    try:
+        with factory() as session, session.begin():
+            # This update is the fence CAS and takes SQLite's write lock before
+            # the insert, so a concurrent claimant cannot invalidate the check.
+            fenced = session.execute(
+                update(Job)
+                .where(
+                    Job.id == job_id,
+                    Job.lease_owner == lease_owner,
+                    Job.lease_epoch == lease_epoch,
+                    Job.status == "running",
+                    Job.cancel_requested.is_(False),
+                )
+                .values(updated_at=now)
+            )
+            if not fenced.rowcount:
+                return {"allowed": False, "reason": "lease_lost", "status": "unknown"}
+            existing = session.scalar(
+                select(ExternalCall).where(
+                    ExternalCall.job_id == job_id, ExternalCall.call_key == key
+                )
+            )
+            if existing is not None:
+                return _blocked_external_call(existing, "duplicate_dispatch")
+            call = ExternalCall(
+                job_id=job_id,
+                call_key=key,
+                request_id=stable_request_id,
+                status="dispatched",
+                lease_owner=lease_owner,
+                lease_epoch=lease_epoch,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(call)
+            session.flush()
+            _add_event(
+                session,
+                job_id,
+                "external_call",
+                "外部调用已派发，结果待确认",
+                {
+                    "status": "dispatched",
+                    "call_key": key,
+                    "request_id": call.request_id,
+                    "lease_owner": lease_owner,
+                    "lease_epoch": lease_epoch,
+                },
+                now,
+            )
+            return {
+                "allowed": True,
+                "reason": "dispatched",
+                "status": call.status,
+                "request_id": call.request_id,
+                "call_key": call.call_key,
+            }
+    except IntegrityError:
+        # Cross-process backstop: the loser of the insert race observes the
+        # winner's durable row instead of dispatching a second paid request.
+        with factory() as session:
+            existing = session.scalar(
+                select(ExternalCall).where(
+                    ExternalCall.job_id == job_id, ExternalCall.call_key == key
+                )
+            )
+        return _blocked_external_call(existing, "duplicate_dispatch")
+
+
+def finish_external_call(
+    job_id: str,
+    call_key: str,
+    lease_owner: str,
+    lease_epoch: int,
+    status: str,
+    db_path: Optional[str] = None,
+    *,
+    error: Optional[str] = None,
+    result: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Record a provider outcome only for the exact owner+epoch that dispatched it."""
+    if status not in ("succeeded", "failed", "unknown"):
+        raise ValueError(f"unsupported external call status: {status}")
+    init_db(db_path)
     now = time.time()
     factory = get_session_factory(db_path or get_default_db_path())
     with factory() as session, session.begin():
-        job = session.get(Job, job_id)
-        if not job or job.lease_owner != worker_id:
+        fenced = session.execute(
+            update(Job)
+            .where(
+                Job.id == job_id,
+                Job.lease_owner == lease_owner,
+                Job.lease_epoch == lease_epoch,
+                Job.status == "running",
+            )
+            .values(updated_at=now)
+        )
+        if not fenced.rowcount:
             return False
-        job.lease_owner = None
-        job.lease_expires_at = None
-        if requeue and job.status == "running" and not job.cancel_requested:
-            job.status = "queued"
-            job.message = "任务已重新排队"
-        job.updated_at = now
+        updated = session.execute(
+            update(ExternalCall)
+            .where(
+                ExternalCall.job_id == job_id,
+                ExternalCall.call_key == call_key,
+                ExternalCall.lease_owner == lease_owner,
+                ExternalCall.lease_epoch == lease_epoch,
+                ExternalCall.status == "dispatched",
+            )
+            .values(
+                status=status,
+                result=_json_dump(result) if result is not None else None,
+                error=error,
+                updated_at=now,
+                completed_at=now,
+            )
+        )
+        if not updated.rowcount:
+            return False
+        call = session.scalar(
+            select(ExternalCall).where(
+                ExternalCall.job_id == job_id, ExternalCall.call_key == call_key
+            )
+        )
+        if call is not None:
+            _add_event(
+                session,
+                job_id,
+                "external_call",
+                "外部调用结果已确认" if status != "unknown" else "外部调用结果不确定，需人工对账",
+                {
+                    "status": status,
+                    "call_key": call.call_key,
+                    "request_id": call.request_id,
+                    "error": error,
+                    "lease_epoch": lease_epoch,
+                },
+                now,
+            )
     return True
+
+
+def list_external_calls(job_id: str, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    init_db(db_path)
+    factory = get_session_factory(db_path or get_default_db_path())
+    with factory() as session:
+        rows = session.scalars(
+            select(ExternalCall)
+            .where(ExternalCall.job_id == job_id)
+            .order_by(ExternalCall.id.asc())
+        ).all()
+        return [_external_call_as_dict(row) for row in rows]
 
 
 def is_cancel_requested(job_id: str, db_path: Optional[str] = None) -> bool:
@@ -910,7 +1276,10 @@ def list_global_task_events(
     """
     init_db(db_path)
     factory = get_session_factory(db_path or get_default_db_path())
-    status_events = ("status", "progress", "done", "error", "cancelled", "cancel_requested")
+    status_events = (
+        "status", "progress", "done", "error", "cancelled", "cancel_requested",
+        "external_call",
+    )
     with factory() as session:
         statement = (
             select(JobEvent, Job)

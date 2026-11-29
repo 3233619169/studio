@@ -6,10 +6,11 @@
   "packageManager": "pnpm@10.33.0",
   "scripts": {
     "dev": "vite",
-    "build": "pnpm run style:check && tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.node.json --noEmit && vite build",
+    "build": "pnpm run style:check && pnpm run api:check:committed && tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.node.json --noEmit && vite build",
     "api:export": "node scripts/export-openapi.mjs",
     "api:generate": "pnpm run api:export && openapi-typescript contracts/openapi.json -o src/api/schema.d.ts",
     "api:check": "node scripts/check-openapi.mjs",
+    "api:check:committed": "node scripts/check-openapi.mjs --committed-only",
     "style:check": "node scripts/check-type-tokens.mjs && node scripts/check-palette-tokens.mjs",
     "lint": "oxlint",
     "test": "vitest run",

@@ -179,14 +179,16 @@ async def run_asset_image(ctx: JobContext) -> Dict[str, Any]:
 
     ctx.progress(0.1, "正在调用生图模型渲染视觉形象", stage="asset_image", look_uid=look_uid, role=role)
     router_inst = ProviderRouter(project_dir=project_dir)
-    if ref_uris:
-        image = await router_inst.generate_image(
-            prompt=prompt, size=target_size, model=model or None, reference_images=ref_uris,
-        )
-    else:
-        image = await router_inst.generate_image(
-            prompt=prompt, size=target_size, model=model or None,
-        )
+    call_key = ctx.next_call_key("image", "asset_image", f"{look_uid}:{role}")
+    async with ctx.external_call(call_key):
+        if ref_uris:
+            image = await router_inst.generate_image(
+                prompt=prompt, size=target_size, model=model or None, reference_images=ref_uris,
+            )
+        else:
+            image = await router_inst.generate_image(
+                prompt=prompt, size=target_size, model=model or None,
+            )
 
     ctx.progress(0.8, "正在入库媒体文件", stage="asset_image", look_uid=look_uid, role=role)
     row = asset_media.ingest(

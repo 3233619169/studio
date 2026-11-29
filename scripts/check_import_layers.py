@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # no-self-test：静态检查器，判据由本文件的 main() 直接给出
-"""check_import_layers.py — 后端模块分层检查（模块顶层 import 才算边）。
+"""check_import_layers.py — 后端模块分层检查（启动图 + 全量架构边）。
 
-同时守卫 `studio_core/`（唯一确定性领域核心）与 `scripts/`（薄入口/运维脚本）：
+顶层 import 用于守卫 Web 启动图；函数内 import 用于守卫真实依赖方向，
+避免延迟导入绕过 `studio_core → server`、`job_runners → routers` 等红线。
 1. **模块级无环**：顶层 import 构成的图不能有强连通分量；
 2. **叶子保持是叶子**：`fsio` / `hashutil` / `prompt_grammar` / `drama_format`
    只许依赖标准库与彼此，不许反向依赖业务枢纽；
-3. **单向依赖红线**：`studio_core/` 不许反向依赖 `server/` HTTP 层或 `scripts/`；
+3. **单向依赖红线**：全量 import（含函数内）禁止 `studio_core → server/scripts`、
+   `job_runners/core/services → routers`、`routers → job_runners` 等反向边；
 4. **门禁不进 Web 启动图**：`server/` 顶层不许 import 纯门禁/旧流水线模块
    （check_h3 / check_delivery / content_gate / gate_engine /
    ledger / cast_lock / stage_plan / work_locks 等）；需要时在函数内延迟 import。
@@ -129,6 +131,40 @@ def module_refs(path):
     return refs
 
 
+def all_import_refs(path):
+    """Return every import, including function-local imports hidden from startup graphs."""
+    with open(path, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+    refs = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            refs.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            refs.add(node.module)
+    return refs
+
+
+def architecture_violations(root=ROOT):
+    """Enforce dependency direction independently from the top-level startup graph."""
+    problems = []
+    rules = (
+        (Path(root) / "studio_core", ("server", "scripts"), "studio_core must not depend on server/scripts"),
+        (Path(root) / "server" / "job_runners", ("server.routers",), "job_runners must not depend on routers"),
+        (Path(root) / "server" / "core", ("server.routers",), "server.core must not depend on routers"),
+        (Path(root) / "server" / "services", ("server.routers",), "services must not depend on routers"),
+        (Path(root) / "server" / "routers", ("server.job_runners",), "routers must not depend on job_runners"),
+        (Path(root) / "server" / "db", ("server.core", "server.routers", "server.services", "studio_core"), "db must remain an adapter leaf"),
+    )
+    for directory, forbidden_roots, message in rules:
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.rglob("*.py")):
+            for ref in sorted(all_import_refs(path)):
+                if any(ref == bad or ref.startswith(bad + ".") for bad in forbidden_roots):
+                    problems.append("%s: %s" % (path.relative_to(root).as_posix(), message))
+    return problems
+
+
 def main():
     problems = []
 
@@ -182,6 +218,8 @@ def main():
     for component in strongly_connected(scripts_adj):
         problems.append("scripts 模块级循环依赖：%s" % " ↔ ".join(sorted(component)))
 
+    problems.extend(architecture_violations(ROOT))
+
     if problems:
         sys.stdout.write("分层检查失败（%d 项）：\n" % len(problems))
         for problem in problems:
@@ -189,7 +227,8 @@ def main():
         return 1
 
     sys.stdout.write(
-        "PASS 模块分层：studio_core %d 个模块 + scripts %d 个脚本无顶层环，共享叶子与隔离边界完好\n"
+        "PASS 模块分层：studio_core %d 个模块 + scripts %d 个脚本无顶层环；"
+        "共享叶子、全量 import 方向与隔离边界完好\n"
         % (len(core_known), len(scripts_known))
     )
     return 0
