@@ -758,28 +758,3 @@ def compile_all(facts: AssetFacts, profile: str = "generic") -> Dict[str, Prompt
     if facts.kind not in ROLE_SETS:
         raise ValueError(f"未知资产类型: {facts.kind}")
     return {role: compile_pack(facts, role, profile) for role in ROLE_SETS[facts.kind]}
-
-
-def english_identity(facts: AssetFacts) -> str:
-    """H3 `[subject_definitions]` 的唯一英文身份句：只从事实层取，禁止 LLM 另写。"""
-    if facts.kind == "character":
-        return facts.english_lock or ""
-    if facts.kind == "scene":
-        return facts.extra.get("english_space", "")
-    if facts.kind == "prop":
-        return facts.extra.get("english_shape", "")
-    return ""
-
-
-def summarize(pack: PromptPack) -> Dict[str, Any]:
-    return {
-        "code": pack.code,
-        "kind": pack.kind,
-        "role": pack.role,
-        "chars": len(pack.text),
-        "needs_facts": pack.needs_facts,
-        "missing": pack.missing,
-        "issues": pack.issues,
-        "text": pack.text,
-        "reference_roles": pack.reference_roles,
-    }

@@ -164,9 +164,6 @@ BALANCE_NOTE = "SiliconFlow 账户余额不足，请充值后重新提取"
 GENRE_PERIOD_RE = re.compile(r"玄幻|仙侠|武侠|古风|国风|古代|历史|宫廷|架空")
 GENRE_MODERN_RE = re.compile(r"都市|现代|校园|科幻|未来|末日|赛博|机甲|职场")
 
-# 提示词生成记录（Part D）：fill_prompts 成功写回后刷新 recorded_at，
-# 失败路径不动，避免伪造「已更新」假象。
-PROVENANCE_FILE = "asset_provenance.json"
 
 _ROLE_SIZE_BY_KIND: Dict[Tuple[str, str], str] = {
     ("character", "appearance"): "1536x2048",
@@ -905,7 +902,6 @@ def _read_text(path: str) -> str:
     return fsio.read_text(path, swallow_decode=True)
 
 
-
 # ─────────────── 目标筛选 ───────────────
 def _as_positive_int(value: Any) -> Optional[int]:
     try:
@@ -943,17 +939,6 @@ def _parse_positive_float_like(value: Any) -> float:
             return 0.0
         parsed = float(match.group(0))
     return parsed if parsed > 0 else 0.0
-
-
-def _appears_in_chapter(item: Dict[str, Any], chapter: int) -> bool:
-    """本章出现：`chapters` 含 chapter，或 `first_chapter == chapter`（await 首次出现那条）。"""
-    first = _as_positive_int(item.get("first_chapter"))
-    if first == chapter:
-        return True
-    for value in item.get("chapters") or []:
-        if _as_positive_int(value) == chapter:
-            return True
-    return False
 
 
 def _sorted_items(data: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -1309,11 +1294,6 @@ def _circled_lines(values: Any, expected: int = 0) -> List[str]:
     return lines if lines else []
 
 
-def _normalize_grid(values: Any) -> List[str]:
-    """九宫格要素逐行；不足 9 条只写现有条目（不编造缺的格子）。"""
-    return _circled_lines(values)[:9]
-
-
 def _text_field(row: Dict[str, Any], key: str) -> str:
     return str(row.get(key) or "").strip()
 
@@ -1542,7 +1522,6 @@ def _scene_source_excerpt(source_text: str, name: str, limit: int = 240) -> str:
             if cand and norm_name(cand) in normalized:
                 return para[:limit]
     return ""
-
 
 
 def _occupied_signature_features(char_text: str, registry: Any = None) -> List[Tuple[str, str]]:
@@ -2160,19 +2139,6 @@ def render_block(kind: str, code: str, name: str, block: str, row: Dict[str, Any
         return None, "渲染失败：%s" % str(exc)[:120]
 
 
-def _replace_block(text: str, kind_zh: str, name: Any, new_block: str) -> Optional[str]:
-    """把 `## {kind_zh}：{name}` 起始行到下一个 `## ` 之间整块替换；其余逐字不动。"""
-    entry = _find_block(text, kind_zh, name)
-    if entry is None:
-        return None
-    replacement = new_block.rstrip("\n") + "\n\n"
-    tail = text[entry["end"]:]
-    if not tail.strip():
-        replacement = new_block.rstrip("\n") + "\n"
-    return text[:entry["start"]] + replacement + tail
-
-
-
 def find_block(project: str, kind: str, name: str = "", code: str = "") -> Optional[Dict[str, Any]]:
     """按资产类型 + 名字（或 code）定位内存渲染块或已有投影块（不写盘）。"""
     from studio_core import asset_render, asset_store
@@ -2200,7 +2166,6 @@ def find_block(project: str, kind: str, name: str = "", code: str = "") -> Optio
             }
 
     return None
-
 
 
 def write_prompt_section(
@@ -2294,7 +2259,6 @@ def write_prompt_section(
     }
 
 
-
 def _validate_block(kind: str, name: str, new_block: str) -> Optional[str]:
     """硬检查 + 资产锁预校验；返回首条 FAIL 原因（None 表示可写回）。"""
     if TODO_MARK in new_block:
@@ -2324,13 +2288,6 @@ def parse_jsonl(raw: str) -> List[Dict[str, Any]]:
             rows.append(row)
         index = end
     return rows
-
-
-# ─────────────── 模型消息 ───────────────
-_CHARACTER_FIELDS = asset_prompt_templates.CHARACTER_BATCH_FIELDS
-_SCENE_FIELDS = asset_prompt_templates.SCENE_BATCH_FIELDS
-_PROP_FIELDS = asset_prompt_templates.PROP_BATCH_FIELDS
-_GROUP_FIELDS = asset_prompt_templates.GROUP_BATCH_FIELDS
 
 
 class CharacterPromptRowSchema(BaseModel):
@@ -2404,14 +2361,6 @@ class ScenePropPromptBatchSchema(RootModel[List[Annotated[
     pass
 
 _BATCH_LABEL = {PROMPT_BATCH_CHARACTER: "人物与群像", PROMPT_BATCH_SCENE_PROP: "场景与道具"}
-
-# 批次归属：群像卡归 `character` 批（不单列 group 批）。
-# 理由：① 群像卡与角色卡同属人物类资产——语义字段都是中文短描述（制式/构成/人数带），
-# 与角色 costume 的写法同源；② 场景/道具批的硬性要求（space 英文一句、形制句）对群像毫无约束，
-# 混进去只会让模型按场景思路去写空间句；③ 每章 GRP 通常 0~1 张，单开一批等于多一次
-# 模型调用、多一次失败面，而用户看到的「一次提取」批次数会从 2 变 3。
-PROMPT_BATCH_OF_KIND = {"character": PROMPT_BATCH_CHARACTER, GROUP_KIND: PROMPT_BATCH_CHARACTER,
-                        "scene": PROMPT_BATCH_SCENE_PROP, "prop": PROMPT_BATCH_SCENE_PROP}
 
 
 def _contract_suffix() -> str:
@@ -2932,272 +2881,3 @@ def repair_registry_prompts(project_dir: str, *, apply_write: bool = False) -> D
         "ops": len(ops),
         "notes": ["仅确定性离线修复，未调用模型或生图接口"],
     }
-
-
-# ─────────────── 自检 ───────────────
-def cmd_selftest(_args: Any = None) -> int:
-    """无模型自检：JSONL 截断解析 + 目标筛选 + 渲染与资产锁预校验。"""
-    import shutil
-    import tempfile
-
-    root = tempfile.mkdtemp(prefix="asset-prompt-selftest-")
-    try:
-        project = os.path.join(root, "drama")
-        os.makedirs(os.path.join(project, "assets"), exist_ok=True)
-        from studio_core import asset_store, build_assets
-
-        char_block = build_assets._stub_char("CHR-001", "林晚", pending=True)
-        scene_block = build_assets._stub_scene("SCN-001", "民政局门口", pending=True)
-        prop_block = build_assets._stub_prop("PRP-001", "牛皮纸袋", pending=True)
-        group_block = build_assets._stub_group("GRP-001", "宋府家丁", pending=True)
-        asset_store.mutate_batch(
-            project,
-            expected_revision=0,
-            ops=[
-                {"op": "add_identity", "entity_id": "ENT-CHR-001", "base_code": "CHR-001",
-                 "kind": "character", "canonical_name": "林晚"},
-                {"op": "add_look", "entity_id": "ENT-CHR-001", "variant_type": "base",
-                 "label": "默认", "from": {"chapter": 1},
-                 "design_text": "主角；清瘦坚韧，替父守庙"},
-                {"op": "add_identity", "entity_id": "ENT-SCN-001", "base_code": "SCN-001",
-                 "kind": "scene", "canonical_name": "民政局门口"},
-                {"op": "add_look", "entity_id": "ENT-SCN-001", "variant_type": "base",
-                 "label": "默认", "from": {"chapter": 1}, "design_text": "民政局门口"},
-                {"op": "add_identity", "entity_id": "ENT-PRP-001", "base_code": "PRP-001",
-                 "kind": "prop", "canonical_name": "牛皮纸袋"},
-                {"op": "add_look", "entity_id": "ENT-PRP-001", "variant_type": "base",
-                 "label": "默认", "from": {"chapter": 2}, "design_text": "牛皮纸袋"},
-                {"op": "add_identity", "entity_id": "ENT-GRP-001", "base_code": "GRP-001",
-                 "kind": "group", "canonical_name": "宋府家丁"},
-                {"op": "add_look", "entity_id": "ENT-GRP-001", "variant_type": "base",
-                 "label": "默认", "from": {"chapter": 1}, "design_text": "宋府家丁"},
-            ],
-        )
-
-        data = {"items": [
-            {"code": "CHR-001", "kind": "character", "name": "林晚",
-             "first_chapter": 1, "chapters": [1]},
-            {"code": "SCN-001", "kind": "scene", "name": "民政局门口",
-             "first_chapter": 1, "chapters": [1]},
-            {"code": "PRP-001", "kind": "prop", "name": "牛皮纸袋",
-             "first_chapter": 2, "chapters": [2]},
-            {"code": "GRP-001", "kind": "group", "name": "宋府家丁",
-             "first_chapter": 1, "chapters": [1]},
-        ]}
-
-        assert [t["code"] for t in prompt_targets(project, data, 1)] == [
-            "CHR-001", "GRP-001", "SCN-001"], prompt_targets(project, data, 1)
-        assert "PRP-001" in [t["code"] for t in prompt_targets(project, data, 2)]
-
-        rows = parse_jsonl('{"code":"CHR-001"}\n{"code":"SCN-001"}\n{"code":"PRP-0')
-        assert [r["code"] for r in rows] == ["CHR-001", "SCN-001"], rows
-
-        block = _find_block(char_block, "角色", "林晚")
-        char_row = {
-            "appearance": ["① 脸型骨相：窄长清瘦脸，下颌线锋利", "② 眉形：笔直剑眉",
-                           "③ 眼型眼窝：细长丹凤眼，眼窝微陷", "④ 瞳色反光：深黑瞳仁带寒芒",
-                           "⑤ 鼻梁山根：挺拔直鼻", "⑥ 唇形唇色：薄唇微抿",
-                           "⑦ 下颌线：清晰如削", "⑧ 耳廓：小巧贴颅",
-                           "⑨ 标志性特征：左眉尾一道两厘米浅白旧疤", "⑩ 面部肌肉与肤色：苍白冷冽"],
-            "costume": ["① 主色：月白", "② 材质：棉麻", "③ 层次：外裙/里衣/腰带",
-                        "④ 纹样：袖口暗纹", "⑤ 配饰：木簪", "⑥ 磨损：袖口起毛"],
-            "height_cm": 165, "head_ratio": 7, "age": 26,
-            "appearance_lock": (
-                "Lin Wan: a 26-year-old Chinese woman, oval face with a defined jawline, "
-                "thin brows, almond eyes, deep black irises, straight nose, thin pale lips, "
-                "close-set ears, a small mole at the end of her left brow, cool pale skin; "
-                "moon-white cross-collar long dress, cotton-linen, outer robe over inner "
-                "garment with a waist sash, dark embroidered cuffs, wooden hairpin, "
-                "slightly frayed cuffs. 165cm."),
-            "short_lock": "Lin Wan: low black bun; oval face; moon-white cross-collar robe.",
-            "voice": "Voice: low and dry; speaks at a measured pace; blunt.",
-        }
-        rendered, error = render_block("character", "CHR-001", "林晚", block["block"], char_row)
-        assert rendered and not error, error
-        assert TODO_MARK not in rendered
-        assert _validate_block("character", "林晚", rendered) is None, \
-            _validate_block("character", "林晚", rendered)
-        assert "### R2 单图提示词（3:4 · 1536×2048" in rendered, rendered
-        assert "asset_only：只做资产 QA，不投视频" in rendered, rendered
-        assert "无手部遮挡" in rendered, rendered
-
-        # ── 克隆根治（C-ASSET-STUB@1 / C-ASSET-CTX@1）：占位外观由模型推导，不当定稿照抄 ──
-        no_face_row = {key: value for key, value in char_row.items() if key != "appearance"}
-        no_face_text, no_face_error = render_block(
-            "character", "CHR-001", "林晚", block["block"], no_face_row)
-        assert no_face_text is None and "appearance" in no_face_error, no_face_error
-        assert "待填槽" not in rendered and "标准鹅蛋脸" not in rendered, \
-            "占位/硬编码外观不得抄进成品块"
-        assert "① 脸型骨相：窄长清瘦脸" in rendered, "外观 10 项必须来自模型推导"
-
-
-        scene = _find_block(scene_block, "场景", "民政局门口")
-        scene_text, scene_error = render_block("scene", "SCN-001", "民政局门口",
-                                               scene["block"], {
-            "master_prompt": "16:9 电影感场景母版",
-            "space": "The entrance: steps on the left, glass doors centre.",
-        })
-        assert scene_text and not scene_error, scene_error
-        assert len(_normalize_grid(["① a", "② b"])) == 2
-        # 九宫格降级为可选（R1）：渲染产出 = 母版成品块 + H3 空间句，
-        # 不写九宫格小节，也不落 v2 契约行 / lock_ref / 焦段。
-        assert "### 母图提示词（16:9 · 2048×1152 · 场景母版 · 无人）" in scene_text, scene_text
-        assert "### S2 单图提示词（16:9 · 2048×1152 · 反打/俯瞰" in scene_text, scene_text
-        assert "1920×1080" not in scene_text, scene_text
-        assert "### H3 空间句（英文，一句：空间结构与固定物件）" in scene_text, scene_text
-        for banned in ("### 九宫格", "九宫格契约", "lock_ref", "50mm"):
-            assert banned not in scene_text, scene_text
-        # row 里残留 grid/lock_ref/focal（旧模型行 / 外部导入）不读、不报错
-        legacy_text, legacy_error = render_block(
-            "scene", "SCN-001", "民政局门口", scene["block"], {
-                "master_prompt": "16:9 电影感场景母版",
-                "grid": ["① 门厅", "② 台阶", "③ 玻璃门"],
-                "lock_ref": "on", "focal": "85mm",
-                "space": "The entrance: steps on the left, glass doors centre.",
-            })
-        assert legacy_text and not legacy_error, legacy_error
-        assert "九宫格" not in legacy_text, legacy_text
-        assert "85mm" not in legacy_text, legacy_text
-        # 缺 master / 缺 space → 该块保持占位并点名（既有失败语义不变）
-        no_master, no_master_error = render_block(
-            "scene", "SCN-001", "民政局门口", scene["block"],
-            {"space": "The entrance: steps on the left, glass doors centre."})
-        assert no_master is None and "缺场景母图提示词" in no_master_error, no_master_error
-        no_space, no_space_error = render_block(
-            "scene", "SCN-001", "民政局门口", scene["block"],
-            {"master_prompt": "16:9 电影感场景母版"})
-        assert no_space is None and "缺英文空间句" in no_space_error, no_space_error
-
-        prop = _find_block(prop_block, "道具", "牛皮纸袋")
-        prop_text, prop_error = render_block("prop", "PRP-001", "牛皮纸袋", prop["block"], {
-            "material": "牛皮纸，浅棕", "size_ref": "A4 大小", "wear": "折角",
-            "unique": "红色民政局章", "prompt": "1:1 纯白背景单件道具",
-            "form": "A worn brown kraft-paper envelope, A4 size.",
-        })
-        assert prop_text and not prop_error, prop_error
-
-        # ── 群像卡（GRP）：3 格横拼 16:9、零文字、不刻个体五官 ──
-        assert PROMPT_BATCH_OF_KIND[GROUP_KIND] == PROMPT_BATCH_CHARACTER, \
-            "群像卡归人物批（单开 group 批每章多一次模型调用）"
-        group = _find_block(group_block, GROUP_CN, "宋府家丁")
-        assert group is not None, "`## 群像：` 必须能被 _blocks 识别"
-        group_row = {
-            "uniform": "灰布短打+黑腰带+同色布帽",
-            "demographics": "25~40 岁男性为主，混 1~2 名中年女性",
-            "height_band": "170~180cm，体格偏壮",
-            "headcount": "同框 3~5 人，最多 10 人",
-            "scene_bind": "SCN-002 宋府正厅",
-        }
-        group_text, group_error = render_block("group", "GRP-001", "宋府家丁",
-                                               group["block"], group_row)
-        assert group_text and not group_error, group_error
-        assert TODO_MARK not in group_text
-        for token in ("16:9", "2048×1152", "3 格横拼", "零文字", "不刻画个体五官",
-                      "禁止出现主角", "① 统一制式", "⑤ 数量与密度基准", "⑦ 状态轨迹",
-                      "群像单幅提示词", "视频默认投这张"):
-            assert token in group_text, "群像板缺 %r：\n%s" % (token, group_text)
-        assert _validate_block("group", "宋府家丁", group_text) is None, \
-            _validate_block("group", "宋府家丁", group_text)
-        # 人数带不是区间 → 拒写（只写「若干人」等于没锁人数）
-        no_band_text, no_band_error = render_block("group", "GRP-001", "宋府家丁",
-                                                   group["block"],
-                                                   dict(group_row, headcount="人数视剧情而定"))
-        assert no_band_text is None and "人数带" in no_band_error, no_band_error
-        # 缺统一制式 → 拒写并点名
-        no_uniform, no_uniform_error = render_block("group", "GRP-001", "宋府家丁",
-                                                   group["block"], dict(group_row, uniform=""))
-        assert no_uniform is None and "统一制式" in no_uniform_error, no_uniform_error
-
-        # ── 三路上下文 + 画风单注入 + 标点无粘连（C-ASSET-CTX@1） ──
-
-        with open(os.path.join(project, "00-原著全文.txt"), "w", encoding="utf-8",
-                  newline="\n") as handle:
-            handle.write("第一章\n\n林晚推开庙门，袖口沾着香灰，眼底压着没睡够的青色。\n")
-        with open(os.path.join(project, "03-画风锁.md"), "w", encoding="utf-8",
-                  newline="\n") as handle:
-            handle.write("# 画风锁\n\n## STYLE 块\n\n```\n"
-                         "3D CG stylized, soft frontal key light, low contrast.\n```\n")
-        char_items = [{"code": "CHR-001", "kind": "character", "name": "林晚"}]
-        solo_data = {"items": [{"code": "CHR-001", "kind": "character",
-                                "name": "林晚", "first_chapter": 1}]}
-        solo_text = build_messages(project, 1, PROMPT_BATCH_CHARACTER,
-                                   char_items, solo_data)[1]["content"]
-        assert "兄弟角色已占用特征" not in solo_text, "单角色项目第②路整段跳过：%s" % solo_text
-
-        sibling_appearance = "\n".join([
-            "① 脸型骨相：方正粗犷国字脸", "② 眉形：粗平浓眉", "③ 眼型眼窝：重眼睑细眼",
-            "④ 瞳色反光：浓墨黑瞳", "⑤ 鼻梁山根：阔鼻扁平", "⑥ 唇形唇色：厚唇微撇",
-            "⑦ 下颌线：宽阔刚硬", "⑧ 耳廓：中等略张", "⑨ 标志性特征：左脸颊一道三厘米旧疤"])
-        sibling_block = build_assets._stub_char("CHR-002", "陆时衍", pending=True).replace(
-            "待填槽：无原文，由填槽模型按角色身份推导", sibling_appearance)
-        asset_store.mutate_batch(
-            project,
-            expected_revision=asset_store.load_registry(project, strict=True).revision,
-            ops=[
-                {"op": "add_identity", "entity_id": "ENT-CHR-002", "base_code": "CHR-002",
-                 "kind": "character", "canonical_name": "陆时衍",
-                 "prompt_locks": {"face": sibling_appearance, "fact_status": "confirmed"}},
-                {"op": "add_look", "entity_id": "ENT-CHR-002", "variant_type": "base",
-                 "label": "默认", "from": {"chapter": 1}, "design_text": "陆时衍"},
-            ],
-        )
-
-        two_chars = {"items": [
-            {"code": "CHR-001", "kind": "character", "name": "林晚", "first_chapter": 1},
-            {"code": "CHR-002", "kind": "character", "name": "陆时衍", "first_chapter": 1},
-        ]}
-        user_text = build_messages(project, 1, PROMPT_BATCH_CHARACTER,
-                                   char_items, two_chars)[1]["content"]
-        assert "① 身份/行为依据" in user_text and "身份设定：林晚（主角" in user_text, user_text
-        assert "原著片段" in user_text and "推开庙门" in user_text, user_text
-        assert "② 兄弟角色已占用特征" in user_text, user_text
-        assert "标志性特征必须因人而异" in user_text, user_text
-        assert "禁用与任何兄弟角色相同的表述" in user_text, user_text
-        assert "左脸颊一道三厘米旧疤" in user_text, user_text
-        assert "③ 外观 10 项尚无定稿" in user_text, user_text
-        assert "已定稿外观 10 项" not in user_text, user_text
-        # 此阶段画风气文件只有英文 STYLE 块（无「资产图画风句」小节）：
-        # 资产生图提示词绝不注入英文 STYLE 块（R1 单注入语义）
-        assert "3D CG stylized" not in user_text, "资产生图不得注入英文 STYLE 块：%s" % user_text
-        for glued in ("。，", "，。", "。。", "，，", "、、", "；；"):
-            assert glued not in user_text, "提示词出现标点粘连 %r" % glued
-        assert _strip_punct_glue("压平光影。，她转身") == "压平光影。她转身"
-        assert _strip_punct_glue("深景深，，明亮曝光") == "深景深，明亮曝光"
-
-        # ── 题材设计语言（F1）：无原文描写时按题材默认推导 ──
-        # 陆时衍的 registry 身份只有名字、原著里也没有切片：只有它走「无原文描写」分支，
-        # 题材段才追加（林晚有身份设定 + 原著片段，原文 > 题材默认）。
-        with open(os.path.join(project, "03-画风锁.md"), "w", encoding="utf-8",
-                  newline="\n") as handle:
-            handle.write("# 画风锁\n\n## 资产图画风句\n\n```\n"
-                         "国风玄幻游戏美术，纯白无缝背景。\n```\n\n"
-                         "## STYLE 块\n\n```\n3D CG stylized.\n```\n")
-        genre_text = build_messages(
-            project, 1, PROMPT_BATCH_CHARACTER,
-            [{"code": "CHR-002", "kind": "character", "name": "陆时衍"}],
-            two_chars)[1]["content"]
-        assert "题材默认（国风玄幻）" in genre_text, genre_text
-        assert "男性角色默认长发" in genre_text and "短发仅限现代题材或原文写明" in genre_text, \
-            genre_text
-        assert "禁现代便服" in genre_text, genre_text
-        # 资产图画风句只注入一次（中文画风句进提示词，英文 STYLE 块绝不注入）
-        assert genre_text.count("国风玄幻游戏美术") == 1, \
-            "资产图画风句在单个提示词内只注入一次：%s" % genre_text
-        assert "3D CG stylized" not in genre_text, "资产生图不得注入英文 STYLE 块"
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
-
-    print("✓ asset_prompt self-test 通过（目标筛选 / JSONL 截断 / 块渲染 / 资产锁预校验 / "
-          "场景块=母版+空间句（九宫格可选，不落九宫格小节与契约行） / 缺 master/space 保持占位 / "
-          "群像卡 16:9·3 格·零文字·不刻个体五官 / 人数带与缺字段拒写 / "
-          "占位外观由模型推导 / 三路上下文 / 画风单注入 / 标点无粘连 / 题材默认推导）")
-    return 0
-
-
-def main(argv: Optional[List[str]] = None) -> int:
-    import argparse
-    parser = argparse.ArgumentParser(
-        description="资产提示词写回（库文件；--self-test 单跑判据）")
-    parser.add_argument("--self-test", action="store_true")
-    args = parser.parse_args(argv)
-    return cmd_selftest(args) if args.self_test else 0

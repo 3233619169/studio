@@ -137,7 +137,6 @@ FACE_ITEMS: Tuple[Tuple[str, str, Tuple[str, ...], str], ...] = (
 )
 
 FACE_BY_MARKER = {FACE_MARKERS[i]: item for i, item in enumerate(FACE_ITEMS)}
-FACE_BY_LABEL = {item[1]: item for item in FACE_ITEMS}
 FACE_LABEL_BY_KEY = {item[0]: item[1] for item in FACE_ITEMS}
 
 # 模型与人工实际写出来的短标签（`眉形` / `瞳色反光` / `鼻梁山根` / `下颌线`…）
@@ -940,28 +939,3 @@ def _dedupe_list(items: Iterable[str]) -> List[str]:
         if item and item not in out:
             out.append(item)
     return out
-
-
-def audit_facts(facts: AssetFacts) -> Dict[str, Any]:
-    """单个资产的事实健康度。"""
-    issues: List[str] = []
-    if facts.missing:
-        issues.append("缺事实：" + "、".join(facts.missing))
-    if facts.kind == "character":
-        if len([k for k in FACE_LABEL_BY_KEY if k in facts.facts]) < 6:
-            issues.append("外观不足 6/10")
-        if not facts.english_lock:
-            issues.append("缺英文外观锁（H3 主体定义会漂移）")
-    if facts.kind == "scene" and facts.get("fixed_objects") and len(_split_objects(facts.get("fixed_objects"))) < 2:
-        issues.append("固定物件不足 2 件")
-    return {
-        "code": facts.code,
-        "name": facts.name,
-        "kind": facts.kind,
-        "registry_kind": facts.registry_kind,
-        "source": facts.source,
-        "alias_of": facts.alias_of,
-        "missing": facts.missing,
-        "issues": issues,
-        "needs_facts": facts.needs_facts,
-    }

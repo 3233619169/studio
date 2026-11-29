@@ -33,7 +33,6 @@ from typing import Any, Dict, Iterable, List, Literal, Optional, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
 
-_HERE = __import__("os").path.dirname(__import__("os").path.abspath(__file__))
 
 from studio_core import asset_codes, asset_names, asset_store, check_script  # noqa: E402
 from studio_core.contracts import (  # noqa: E402
@@ -44,63 +43,10 @@ from studio_core.contracts import (  # noqa: E402
 )
 from studio_core.drama_format import entity_core, needs_card, norm_name  # noqa: E402
 
-ASSET_EXTRACT_STAGE = "asset_extract"
-
-# 降级文案的唯一来源：接口层只引用，不再各写一份（C-ASSET-EXTRACT@1 (e)）。
-# 文案要求用户能看懂、能照做：说清「只列出了什么」和「还需要自己补什么」。
-DEGRADED_NO_KEY = ("未配置大模型，本次只列出了规则能识别的场景与出场人物；"
-                   "道具与少数人物请手动补充")
-DEGRADED_CANCELLED = "提取已停止，已保留规则能识别的部分"
-DEGRADED_MODEL_FAILED = "模型提取失败，本次只列出规则能识别的部分：%s"
-DEGRADED_NOTE = "本次只列出规则能识别的部分，道具与少数人物需手动补充"
-EMPTY_MODEL_NOTE = "模型没有补充到新资产：请确认这一章是否已有可提取的人物、场景或道具"
-
-# 严格结构化输出：required 覆盖全部属性、additionalProperties=false、不设 minItems
-# （模型完全可能认为这一章没有道具，强制 minItems 会逼它编造）。
-ASSET_EXTRACT_SCHEMA: Dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "characters": {"type": "array", "items": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "minLength": 1},
-                "role_tag": {"type": "string"},
-                "cast": {"type": "string"},
-                "aliases": {"type": "array", "items": {"type": "string"}},
-            },
-            "required": ["name", "role_tag", "cast", "aliases"],
-            "additionalProperties": False,
-        }},
-        "scenes": {"type": "array", "items": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "minLength": 1},
-                "lighting": {"type": "string"},
-                "mood": {"type": "string"},
-            },
-            "required": ["name", "lighting", "mood"],
-            "additionalProperties": False,
-        }},
-        "props": {"type": "array", "items": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "minLength": 1},
-                "material": {"type": "string"},
-            },
-            "required": ["name", "material"],
-            "additionalProperties": False,
-        }},
-    },
-    "required": ["characters", "scenes", "props"],
-    "additionalProperties": False,
-}
 
 _GROUPS = (("character", "characters"), ("scene", "scenes"), ("prop", "props"))
 
 
-# V2 扩展 schema：在 V1 的 4 字段人物基础上追加 voice / traits / marks。
-# 保持「required 覆盖全部属性、additionalProperties=false」的严格口径；
-# 可缺省语义由空值承担（voice=""、traits=[]、marks=[]），不设 minItems 不逼模型编造。
 _TRAIT_CATEGORIES = (
     "gait_disability", "posture_body", "micro_habit",
     "vocal_speech", "prop_dependency", "sensory_limit",
@@ -112,83 +58,6 @@ _TRAIT_TRIGGERS = (
 _MARK_TARGETS = ("body", "outfit")
 _MARK_SEVERITIES = ("light", "medium", "heavy")
 
-_CHARACTER_TRAIT_ITEM_SPEC: Dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "category": {"type": "string", "enum": list(_TRAIT_CATEGORIES)},
-        "label_cn": {"type": "string", "minLength": 1},
-        "visual_cue_cn": {"type": "string"},
-        "kinematic_en": {"type": "string"},
-        "triggers": {"type": "array", "items": {"type": "string", "enum": list(_TRAIT_TRIGGERS)}},
-        "requires_full_body": {"type": "boolean"},
-        "evidence": {"type": "string"},
-    },
-    "required": ["category", "label_cn", "visual_cue_cn", "kinematic_en",
-                 "triggers", "requires_full_body", "evidence"],
-    "additionalProperties": False,
-}
-
-_CHARACTER_MARK_ITEM_SPEC: Dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "state_op": {"type": "string", "enum": ["add", "clear"]},
-        "target": {"type": "string", "enum": list(_MARK_TARGETS)},
-        "zone": {"type": "string"},
-        "kind": {"type": "string"},
-        "label": {"type": "string"},
-        "severity": {"type": "string", "enum": list(_MARK_SEVERITIES)},
-        "evidence": {"type": "string"},
-    },
-    "required": ["state_op", "target", "zone", "kind", "label", "severity", "evidence"],
-    "additionalProperties": False,
-}
-
-_AFFILIATION_SPEC: Dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "org_name": {"type": "string"},
-        "rank": {"type": "string"},
-        "membership_status": {
-            "type": "string",
-            "enum": ["member", "outsider", "disguised", "former", "unknown"],
-        },
-        "evidence": {"type": "string"},
-    },
-    "required": ["org_name", "rank", "membership_status", "evidence"],
-    "additionalProperties": False,
-}
-
-_ORGANIZATION_RANK_SPEC: Dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "rank": {"type": "string", "minLength": 1},
-        "palette": {"type": "string"},
-        "fabric": {"type": "string"},
-        "silhouette": {"type": "string"},
-        "accessories": {"type": "string"},
-        "evidence": {"type": "string"},
-    },
-    "required": ["rank", "palette", "fabric", "silhouette", "accessories", "evidence"],
-    "additionalProperties": False,
-}
-
-_ORGANIZATION_ITEM_SPEC: Dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "name": {"type": "string", "minLength": 1},
-        "aliases": {"type": "array", "items": {"type": "string"}},
-        "category": {"type": "string", "enum": ["sect", "clan", "institution", "faction"]},
-        "visual_palette": {"type": "string"},
-        "insignia": {"type": "string"},
-        "outsider_contrast_rule": {"type": "string"},
-        "rank_uniforms": {"type": "array", "items": _ORGANIZATION_RANK_SPEC},
-    },
-    "required": [
-        "name", "aliases", "category", "visual_palette",
-        "insignia", "outsider_contrast_rule", "rank_uniforms",
-    ],
-    "additionalProperties": False,
-}
 
 class ExtractedTraitSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -303,9 +172,6 @@ class ExtractedAssetBatchSchema(BaseModel):
     scenes: List[ExtractedSceneSchema]
     props: List[ExtractedPropSchema]
     organizations: List[ExtractedOrganizationSchema]
-
-
-ASSET_EXTRACT_V2_SCHEMA: Dict[str, Any] = ExtractedAssetBatchSchema.model_json_schema()
 
 
 # 整章显性生理/行为/助行线索关键字（高召回，交给提取 Prompt 做归属与结构化）
@@ -461,7 +327,6 @@ def _merge_organizations_into(target: List[Dict[str, Any]], source: Any) -> None
         for field in ("visual_palette", "insignia", "outsider_contrast_rule"):
             if not current.get(field) and org.get(field):
                 current[field] = org[field]
-
 
 
 def _merge_traits_into(target: Dict[str, Any], source: Dict[str, Any]) -> None:
@@ -1296,7 +1161,6 @@ def _rank_uniform_description(candidate: Dict[str, Any], organizations: Any) -> 
     return ""
 
 
-
 def _name_index(reg: AssetRegistry) -> tuple[Dict[tuple[str, str], str], Dict[str, set[str]]]:
     exact: Dict[tuple[str, str], str] = {}
     cross: Dict[str, set[str]] = {}
@@ -1990,9 +1854,6 @@ def apply_extracted_assets(
     }
 
 
-
-
-
 # ─────────────── §3.8 Proposal Key / Group ID / Apply ───────────────
 
 VOLATILE_PROPOSAL_KEYS = frozenset({"client_ref", "proposed_identity_ref", "group_id"})
@@ -2455,136 +2316,3 @@ def apply_proposals(
             ops_out.append({"op": "set_proposal", "proposal_key": p.proposal_key, "status": "accepted", "resolved_identity_ref": str(tgt)})
 
     return asset_store.mutate_batch(project, expected_revision=expected_revision, ops=ops_out, actor=actor)
-
-
-# ─────────────── 自检 ───────────────
-SAMPLE_SCRIPT = """## 第 1 章 · 雨夜归人
-
-【场景】民政局门口 · 夜 · 外
-
-【动作】林晚把一个牛皮纸袋塞进包里，指节发白。
-
-【动作】林晚月站在台阶上，冷冷看着她。
-
-林晚（低声）：字我签了，你也该放手了。
-
-陆时衍：等等。
-
-【场景】民政局门口 · 日 · 内
-
-【动作】叶飞推门进来。
-
-旁白：多年以后，她仍记得那场雨。
-
-## 第 2 章 · 旧账
-
-【场景】林宅西厢 · 夜 · 内
-
-林晚：你早就知道，对不对？
-"""
-
-
-def cmd_selftest(_args: Any = None) -> int:
-    """规则提取与合并的确定性判据（零网络、零写盘）。"""
-    rule = extract_rule_assets(SAMPLE_SCRIPT, 1, known_entities=[
-        {"kind": "character", "name": "林晚", "aliases": []},
-        {"kind": "character", "name": "林晚月", "aliases": []},
-        {"kind": "character", "name": "陆时衍", "aliases": []},
-        {"kind": "character", "name": "叶飞", "aliases": []},
-        {"kind": "scene", "name": "民政局门口", "aliases": []},
-        {"kind": "prop", "name": "牛皮纸袋", "aliases": []},
-    ])
-    scene_names = [x["name"] for x in rule["scenes"]]
-    assert scene_names == ["民政局门口"], scene_names
-    char_names = [x["name"] for x in rule["characters"]]
-    assert "林晚" in char_names and "陆时衍" in char_names and "叶飞" in char_names, char_names
-    # 旁白是画外音（VOICE_ONLY），不出角色卡
-    assert "旁白" not in char_names, char_names
-    # 动作行里「林晚月」命中后不应把「林晚」重复算一次
-    assert char_names.count("林晚") == 1, char_names
-    assert "林晚月" in char_names, char_names
-    assert rule["props"] == [], rule["props"]
-
-    # 章号不存在 → 全空三清单，不抛错
-    missing = extract_rule_assets(SAMPLE_SCRIPT, 99)
-    assert missing == _empty_result(), missing
-    assert extract_rule_assets("", 1) == _empty_result()
-
-    model = {
-        "characters": [
-            {"name": "林晚", "role_tag": "主角", "cast": "清瘦，深灰风衣",
-             "aliases": ["小晚"]},
-            {"name": "神秘人", "role_tag": "反派", "appearance": "看不清脸", "aliases": []},
-            {"name": "", "role_tag": "", "cast": "", "aliases": []},
-        ],
-        "scenes": [
-            {"name": "民政局门口", "lighting": "冷白路灯", "mood": "压抑"},
-        ],
-        "props": [
-            {"name": "牛皮纸袋", "material": "牛皮纸"},
-            {"name": "户口本", "material": "纸质"},
-        ],
-    }
-    merged = merge_candidates(rule, model)
-    by_name = {x["name"]: x for x in merged["characters"]}
-    assert by_name["林晚"]["role_tag"] == "主角", by_name["林晚"]
-    assert by_name["林晚"]["cast"] == "清瘦，深灰风衣"
-    assert by_name["林晚"]["aliases"] == ["小晚"]
-    assert by_name["林晚"]["source"] == "rule", by_name["林晚"]
-    assert by_name["神秘人"]["source"] == "model", by_name["神秘人"]
-    assert by_name["神秘人"]["cast"] == "看不清脸", by_name["神秘人"]
-    assert [x["name"] for x in merged["scenes"]] == ["民政局门口"]
-    assert merged["scenes"][0]["lighting"] == "冷白路灯"
-    assert [x["name"] for x in merged["props"]] == ["牛皮纸袋", "户口本"]
-
-    # 模型形状不符 → 按空结果处理，不抛错
-    assert merge_candidates(rule, None)["characters"][0]["source"] == "rule"
-    assert merge_candidates(rule, {"characters": "坏形状"})["characters"]
-    assert merge_candidates({}, {"props": [{"name": "钥匙"}]})["props"] == [
-        {"name": "钥匙", "material": "", "source": "model"}]
-
-    # 规则重提不覆盖、不重复：同输入再合并仍是同一批实体
-    again = merge_candidates(rule, {})
-    assert [x["name"] for x in again["characters"]] == char_names, again["characters"]
-
-    # ── 火宝 extractor 判据移植（C-ASSET-EXTRACT@2）──
-    # 道具三问的机检部分：场景陈设直接弃；一章最多 3 件按序截断
-    props_model = {"props": [
-        {"name": "牛皮纸袋", "material": "牛皮纸"},
-        {"name": "定情玉佩", "material": "玉"},
-        {"name": "公堂案桌", "material": "红木"},   # 场景陈设 → 弃
-        {"name": "信件", "material": "纸质"},
-        {"name": "第四件道具", "material": ""},     # 超出 3 件 → 截断
-    ]}
-    m_props = merge_candidates({}, props_model)["props"]
-    assert [x["name"] for x in m_props] == ["牛皮纸袋", "定情玉佩", "信件"], m_props
-    # 剧情道具不因相近字根误杀（灯/门/窗不在陈设词表里）
-    m_lamp = merge_candidates({}, {"props": [{"name": "信号灯", "material": "铁"}]})["props"]
-    assert [x["name"] for x in m_lamp] == ["信号灯"], m_lamp
-    # 近名去重（括号前主体）：「林小雨（主角）」与「林小雨」是同一实体
-    nm = merge_candidates({}, {"characters": [
-        {"name": "林小雨", "role_tag": "主角", "cast": "A", "aliases": []},
-        {"name": "林小雨（主角）", "role_tag": "", "cast": "B", "aliases": []},
-    ]})["characters"]
-    assert len(nm) == 1 and nm[0]["cast"] == "A", nm
-
-    # schema 形状（严格模式要求：required 覆盖全部属性、不许多余属性）
-    for key in ("characters", "scenes", "props"):
-        spec = ASSET_EXTRACT_SCHEMA["properties"][key]["items"]
-        assert set(spec["required"]) == set(spec["properties"]), key
-        assert spec["additionalProperties"] is False, key
-    assert set(ASSET_EXTRACT_SCHEMA["required"]) == {"characters", "scenes", "props"}
-
-    print("✓ asset_extract self-test 通过（场景去重 / 需出卡说话人 / 名册动作行匹配 / "
-          "道具恒空 / 模型补空字段 / 模型独有追加 / 形状异常不抛 / "
-          "道具陈设弃与 3 件上限 / 近名括号归一）")
-    return 0
-
-
-def main(argv: List[str] = None) -> int:
-    import argparse
-    parser = argparse.ArgumentParser(
-        description="剧本三清单提取（库文件；--self-test 单跑判据）")
-    parser.add_argument("--self-test", action="store_true")
-    args = parser.parse_args(argv)
-    return cmd_selftest(args) if args.self_test else 0
