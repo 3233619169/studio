@@ -11,8 +11,7 @@
   --summary-only     通过的章不展开；只有 FAIL/WARN 章出详情，末行合计照打
   --fail-only        连 WARN 都不展开，只出 FAIL（排错用，判据不变）
 
-**判据一条都没放宽**：作用域只是「这次要看哪些章」，不在作用域里的章照样
-被 `verify_all.py --all` 的全量真门覆盖；`--summary-only` 不改变退出码，
+**判据一条都没放宽**：作用域只是「这次要看哪些章」；`--summary-only` 不改变退出码，
 FAIL 章照常逐条展开。默认值 = 旧行为（全扫 + 全展开），存量用法不受影响。
 
 用法（各 checker 共用）：
@@ -30,7 +29,7 @@ def add_scope_args(p, note=None):
     """给 ArgumentParser 挂上三个作用域参数；note 用来交代该脚本特有的差异。"""
     p.add_argument("--chapter",
                    help="只查这些章（逗号分隔，如 7 或 7,8）；不传=全项目扫。"
-                        "交付日的真门是 verify_all.py --all 全量跑，单章迭代期用它")
+                        "单章迭代期用它，不传=全项目扫")
     p.add_argument("--summary-only", action="store_true",
                    help="通过的章不展开，只印有问题章与末行合计（判定与退出码不变）")
     p.add_argument("--fail-only", action="store_true",

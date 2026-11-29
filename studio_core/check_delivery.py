@@ -13,7 +13,7 @@
   软性（WARN）：只一句台词的配角没卡 · 只读投影缺失/漂移 · 分镜段落数异常
 
 用法：
-    Web 交付页的「三层交付」自动检查，或 `verify_all` 调用纯函数
+    Web 交付页的「三层交付」自动检查调用纯函数
     `run_gate(project, chapter=..., all_eps=..., summary_only=...)`。
     不再提供命令行入口。
 """
@@ -1213,7 +1213,7 @@ def check_project(project, nums, *, include_ar=True, for_export=False):
 # = 44 行，翻三屏全是同一句话，真正要改的种类只有 11 个。
 # 所以这里做的是「坏消息食谱化」：判据一条没放宽，issues 列表、FAIL 数、退出码
 # 全不动，动的是**打印**——按规则归并，每类给一次苗定 + 命中清单 + 一处完整提示。
-# 机器侧（gate_engine.collect_diagnostics / verify_all）读的仍是原始 issues。
+# 机器侧（gate_engine.collect_diagnostics）读的仍是原始 issues。
 _OBJ_PREFIX_RE = re.compile(
     r"^(?:03-画风锁|assets/\.asset_list\.json|[^·：\n]+\.md)"
     r"(?:·[^：\n]{0,40})?：")
@@ -1307,7 +1307,7 @@ def print_report(issues, project, summary_only=False, fail_only=False, verbose=F
             print(f"（{len(warns)} 项 WARN 归 {kinds} 类，同规则已合并；"
                   f"要看逐资产全量加 --verbose，机器侧读的仍是未折叠列表）")
     if summary_only and warns:
-        print(f"（--summary-only：{len(warns)} 条 WARN 已折叠，全量看 verify_all.py --all）")
+        print(f"（--summary-only：{len(warns)} 条 WARN 已折叠）")
     kinds_line = ""
     if warns:
         kinds = len({rule_key(m)[0] for m in warns})

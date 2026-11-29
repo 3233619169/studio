@@ -23,7 +23,7 @@ WARN：
   · --allow-unverified-source 放行后，出处无从核对
 
 用法：
-    Web 剧本页的「改编保真」自动检查，或 `verify_all` 调用纯函数
+    Web 剧本页的「改编保真」自动检查调用纯函数
     `run_gate(project, chapter=..., summary_only=..., allow_unverified_source=...)`。
     不再提供命令行入口。
 """

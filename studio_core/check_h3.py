@@ -8,7 +8,7 @@
 
 用法（由 Web 分镜工作台/交付页调用；纯函数入口 `run_gate(project, ...)`）：
     Web 分镜工作台的分镜诊断
-    `verify_all` 调用 `run_gate(project, chapter=..., segment=..., duration=..., ...)`
+    纯函数 `run_gate(project, chapter=..., segment=..., duration=..., ...)`
 """
 
 import contextlib
@@ -570,8 +570,7 @@ def check_segment(seg, duration, allow_dissolve=False, duration_from="",
                                            f"放行但仍要抽查成片：H3 对叠化的执行不稳，接缝处优先用硬切 + 末帧回流"))
                 else:
                     issues.append(("FAIL", f"使用了 {bt}，非明确要求不得用叠化/淡入淡出。"
-                                           f"剧本确实写了【转场】叠化时，在交付核对时用 "
-                                           f"`verify_all.py --allow-dissolve` 放行；"
+                                           f"剧本确实写了【转场】叠化时，在交付核对时人工确认放行；"
                                            f"不许为了让门闭嘴而把它改成硬切——那是改导演意图"))
 
         plain = strip_dialogue(desc)

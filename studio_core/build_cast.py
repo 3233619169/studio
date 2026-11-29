@@ -159,7 +159,7 @@ def cmd_selftest(_a):
 
 
 def run_gate(project):
-    """门禁纯函数：返回 (退出码, 输出文本)，由 verify_all / Web 直接调用。"""
+    """门禁纯函数：返回 (退出码, 输出文本)，由 Web 直接调用。"""
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
         rc = cmd_build(project, check=True)

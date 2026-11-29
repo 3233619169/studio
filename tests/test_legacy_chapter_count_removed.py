@@ -11,6 +11,6 @@ from studio_core import ledger
 def test_ledger_schema_and_module_entry_no_longer_expose_total_chapter_goal():
     assert "target_chapters" not in ledger.EMPTY
 
-    # Web-only：台账只暴露 cmd_* / verify_project 纯函数，不再有 CLI main()。
+    # Web-only：台账只暴露 load 等纯函数，不再有 CLI main()。
     assert not hasattr(ledger, "main")
     assert not hasattr(ledger, "build_parser")

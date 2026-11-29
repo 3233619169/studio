@@ -14,7 +14,7 @@
 
 **只报不改**：本脚本全部结论都是 WARN，不阻断、不改写台词，退出码永远是 0
 （路径不存在/用法错误才是 2）。下游有「台词逐字保留」铁律，改台词必须回
-台词过站（`references/dialogue-doctor.md` §五）。本脚本**不并入** `verify_all` 的 FAIL 集。
+台词过站（`references/dialogue-doctor.md` §五）。本脚本**不并入**交付门禁的 FAIL 集。
 
 **处方层**：每条命中带 `fix_hint`（≤3 条候选改法，`references/dialogue-prescription.md`）。
 处方只**换说法**、不**加信息**——任何原著没有的事实（谁做的/为什么/后来怎样）一律落

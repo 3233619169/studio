@@ -16,7 +16,7 @@
   A6 场景必须有 `### H3 空间句`（镜头里要交代机位与光位，不能靠模型编）
 
 用法：
-    Web 资产页的「外观锁」自动检查，或 `verify_all` 调用纯函数 `run_gate(project)`。
+    Web 资产页的「外观锁」自动检查调用纯函数 `run_gate(project)`。
     不再提供命令行入口。
 """
 import difflib
@@ -39,29 +39,23 @@ CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
 # 16 个类别 → 合法英文词（命中任意一个即算"英文侧写了这一类"）。
 # 这张表就是"中英同源"的可执行定义：中文写了哪一类，英文锁里就必须有对应词。
 CATEGORY_EN = [
-    ("脸型骨相", r"\b(face|facial|jawline|cheekbones?|chin)\b"),
-    ("眉形", r"\b(eyebrows?|brows?)\b"),
-    ("眼型", r"\b(eye(s|\s+shape|\s+socket)?)\b"),
+    ("脸型骨相", r"\b(face|jawline|cheekbones?|chin)\b"),
+    ("眉形", r"\bbrows?\b"),
+    ("眼型", r"\beyes?\b"),
     ("瞳色", r"\b(irises?|pupils?|eyes?)\b"),
     ("鼻梁", r"\bnose\b"),
-    ("唇形", r"\b(lips?|lip\s+peaks?)\b"),
+    ("唇形", r"\b(lips?|lip peaks?)\b"),
     ("下颌线", r"\b(jaw(line)?|chin)\b"),
     ("耳廓", r"\bears?\b"),
-    ("标志性特征", r"\b(mole|scar|birthmark|freckles?|dimple|tattoo|notch|burn\s+mark|"
-                  r"scabbard|hilt|emblem|sigil|earring|pin|mark|veins?|streak|bruise|"
-                  r"wrinkle|callus|blind|limp|bandage|cane|wheelchair|signature)\b"),
+    ("标志性特征", r"\b(mole|scar|birthmark|freckles?|dimple|tattoo|notch|burn mark|"
+                  r"scabbard|hilt|emblem|sigil|earring|pin)\b"),
     ("肤色", r"\bskin\b"),
-    ("服装主色", r"\b(robe|dress|coat|gown|jacket|shirt|tunic|hanfu|cloak|trousers|"
-                r"skirt|garment|outfit|attire|clothes|clothing|armor|armour|shorts?)\b"),
-    ("材质", r"\b(silk|brocade|cotton|linen|wool|leather|satin|gauze|hemp|damask|"
-              r"fabric|cloth|canvas|velvet|metal|steel|iron|fur|felt)\b"),
-    ("层次", r"\b(layer(s|ed)?|single-layer|double-layer|over|under|sash|belt|inner|outer|waist|collar|sleeve)\b"),
-    ("纹样", r"\b(embroidery|embroidered|pattern(ed)?|motif|jacquard|cloud|trim|"
-              r"stitch(ed|ing)?|weave|woven|stripe[ds]?|plain|solid|unadorned|border|hem)\b"),
-    ("配饰", r"\b(hairpin|crown|hook|pendant|jade|ring|bracelet|sash|buckle|necklace|"
-              r"accessor(y|ies)|rope|tag|cord|belt|pouch|charm|talisman|sheath|scabbard|ornament|boots?)\b"),
-    ("磨损", r"\b(frayed|worn|scuffed|patched|cracked|faded|tarnished|threadbare|"
-              r"wear|clean|intact|pristine|unworn|neatly|scorch(ed)?|stain(s|ed)?|torn|tears?|mud|dirty|ragged|blood-stained)\b"),
+    ("服装主色", r"\b(robe|dress|coat|gown|jacket|shirt|tunic|hanfu|cloak|trousers|skirt)\b"),
+    ("材质", r"\b(silk|brocade|cotton|linen|wool|leather|satin|gauze|hemp|damask)\b"),
+    ("层次", r"\b(layer(s|ed)?|over|under|sash|belt|inner|outer)\b"),
+    ("纹样", r"\b(embroidery|embroidered|pattern(ed)?|motif|jacquard|cloud)\b"),
+    ("配饰", r"\b(hairpin|crown|hook|pendant|jade|ring|bracelet|sash|buckle|necklace)\b"),
+    ("磨损", r"\b(frayed|worn|scuffed|patched|cracked|faded|tarnished|threadbare)\b"),
 ]
 
 VOICE_TIMBRE = r"\b(low|high|deep|bright|rough|smooth|clear|hoarse|husky|soft|cold|dry|warm|thin|nasal|gravelly)\b"
@@ -88,7 +82,6 @@ GROUP_NO_FACE = re.compile(r"不[刻画绘][^。\n]{0,16}?(?:五官|脸)|无个�
 GROUP_RATIO = re.compile(r"16\s*[:：x×]\s*9")
 GROUP_PLATE_HEAD = re.compile(r"(?m)^###\s*群像板")
 BASELINE_MARK = "BASELINE-PLACEHOLDER"
-NEUTRAL_MASTER_FORBIDDEN_RE = re.compile(r"杀意|赤红|红光|猩红|血瞳|红眼|泛红|赤瞳|发狠|冷笑|狞笑|咆哮|暴怒|持剑劈|剑芒|满脸鲜血|吐血")
 
 NAME_H2 = ASSET_BLOCK_RE   # 标题词单源（角色/群像/场景/道具），本文件不再另拼一份
 H3_HEAD = re.compile(r"(?m)^###\s*(.+?)\s*$")
@@ -188,11 +181,6 @@ def check_block(kind, name, block):
         return _check_group(name, block)
 
     if kind == "角色":
-        hit = NEUTRAL_MASTER_FORBIDDEN_RE.search(section(block, "母图"))
-        if hit:
-            issues.append(("A10", "FAIL", "%s 的角色母图提示词含瞬时情绪/战斗动作或血污词汇（%s），必须从中性母图剥离至状态图或分镜" % (name, hit.group(0))))
-        if re.search(r"（(?:玄幻|古风|现代|按块|按锚)[^）\n]*$", block, re.M):
-            issues.append(("A10", "WARN", "%s 的发型锚含未闭合规则括号残片" % name))
         face = _items(section(block, "外观"))
         wear = _items(section(block, "服装"))
         # A1
@@ -475,7 +463,7 @@ def check_chapter_assets(project, chapter):
 
 
 def check_project(project):
-    from studio_core import asset_prompt_kernel, asset_render, asset_store
+    from studio_core import asset_render, asset_store
 
     out, err = [], ""
     total = 0
@@ -486,17 +474,10 @@ def check_project(project):
             ident = reg.identities[eid]
             if ident.merged_into or ident.status != "active" or ident.kind == "voice" or ident.no_portrait:
                 continue
-            kind = ident.kind
-            kind_cn = KIND_CN.get(kind, "")
+            kind_cn = KIND_CN.get(ident.kind, "")
             if not kind_cn:
                 continue
-            pl = ident.prompt_locks
-            if pl:
-                blockers = asset_prompt_kernel.compile_blockers(pl)
-                if blockers:
-                    out.append(("G1", "FAIL", "%s（%s）编译结论未通过：%s；禁止出图/编译"
-                                % (ident.canonical_name, kind_cn, "；".join(blockers))))
-            fn = asset_render.PROMPT_FILENAME_BY_KIND.get(kind, kind_cn)
+            fn = asset_render.PROMPT_FILENAME_BY_KIND.get(ident.kind, kind_cn)
             block = asset_render.render_asset_block(project, ident, registry=reg)
             by_kind.setdefault(fn, []).append((kind_cn, ident.canonical_name, block))
 

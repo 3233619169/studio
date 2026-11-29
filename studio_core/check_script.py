@@ -6,7 +6,7 @@
   软性（WARN）：单章字数（逐镜模式下是软约束）、台词单句过长、人物表外的说话人、章标题缺失
 
 用法（由 Web 剧本页调用；模块级 `python -m` 已关闭）：
-    Web 剧本页的剧本门，或 `verify_all` 调用纯函数 `run_gate(project, chapter=...)`。
+    Web 剧本页的剧本门调用纯函数 `run_gate(project, chapter=...)`。
 
 退出码：0 全过 · 1 有 FAIL（「一份剧本都解析不出章号」也算 FAIL，不是跳过）· 2 路径不存在
 """
@@ -854,7 +854,7 @@ def report(results, cfg, summary_only=False, fail_only=False, explain=False):
     tail = f" 已豁免 {waived_n}" if waived_n else ""
     if quiet:
         print(f"\n合计 {len(results)} 章 · FAIL {fails} · WARN {warns}{tail}"
-              + ("（--summary-only：无问题的章已折叠，全量看 verify_all.py --all）" if not fails else ""))
+              + ("（--summary-only：无问题的章已折叠）" if not fails else ""))
         if fails:
             print("⛔ FAIL 必须清零才能交付下一批。")
         return 1 if fails else 0
