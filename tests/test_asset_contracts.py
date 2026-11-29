@@ -23,11 +23,6 @@ def test_minimal_project_fixture_round_trip(minimal_project):
     mf = contracts.RefManifest.model_validate(raw_mf)
     assert contracts.RefManifest.model_validate(mf.model_dump()) == mf
 
-    raw_sb = json.loads((minimal_project / "storyboard" / "ch-001.json").read_text(encoding="utf-8"))
-    seg = contracts.StoryboardSegment.model_validate(raw_sb["segments"][0])
-    assert seg.subjects[0].look_uid == "LK-000001"
-    assert seg.frame_mode == "reference"
-
 
 def test_frame_key_must_be_object_not_string():
     fk = contracts.FrameKey(chapter=1, segment=2, kind="first_frame")

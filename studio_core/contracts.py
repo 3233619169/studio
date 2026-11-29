@@ -338,28 +338,6 @@ class ShotCastOverride(BaseModel):
     evidence: str = ""
 
 
-class StoryboardShot(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
-    no: int = Field(ge=1)
-    size: str = ""
-    move: str = ""
-    dur_sec: float | None = None
-    action_cn: str = ""
-    action_en: str = ""
-    dialogue: list[dict[str, Any]] = Field(default_factory=list)
-    cast_overrides: list[ShotCastOverride] = Field(default_factory=list)
-
-
-class StoryboardSegment(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
-    segment_id: int = Field(ge=1)
-    shots: list[StoryboardShot] = Field(default_factory=list)
-    subjects: list[SubjectSlotModel] = Field(default_factory=list)
-    frame_mode: Literal["reference", "first_last"] = "reference"
-
-
 # ─────────────── Proposal & Registry (§3.4, §3.8) ───────────────
 
 
@@ -404,44 +382,6 @@ class AssetRegistry(BaseModel):
 
 
 AssetRegistryView = AssetRegistry
-
-
-class RegistryEvent(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    event_id: str
-    at: str
-    type: Literal[
-        "identity.add",
-        "identity.update",
-        "identity.merge",
-        "identity.split",
-        "identity.retire",
-        "identity.kind_change",
-        "identity.rekind",
-        "name.add",
-        "name.confirm",
-        "look.add",
-        "look.update",
-        "look.rekey",
-        "look.retire",
-        "mark.add",
-        "mark.clear",
-        "trait.add",
-        "trait.update",
-        "trait.clear",
-        "trait.remove",
-        "proposal.add",
-        "proposal.resolve",
-        "batch",
-        "migration",
-        "source.sync",
-        "organization.upsert",
-    ]
-    before_revision: int = Field(ge=0)
-    after_revision: int = Field(ge=0)
-    payload: dict[str, Any] = Field(default_factory=dict)
-    actor: str = "api"
 
 
 class Finding(BaseModel):
@@ -610,21 +550,6 @@ class RefPlanModel(BaseModel):
     slots: List[_LegacyRefSlotModel] = Field(default_factory=list)
     dropped: List[RefDroppedModel] = Field(default_factory=list)
     route_exclusive: str = "no first_frame/last_frame"
-
-
-class CompiledSegmentBundle(BaseModel):
-    """从分镜卡 IR 单次确定性编译出的段级全目标产物集合。"""
-
-    model_config = ConfigDict(extra="allow")
-
-    chapter: int = Field(..., ge=1)
-    segment_id: int = Field(..., ge=1)
-    duration_sec: int = 0
-    h3_body: str = ""
-    seedance20_body: str = ""
-    dreamina_body: str = ""
-    ref_plans: Dict[str, RefPlanModel] = Field(default_factory=dict)
-    issues: List[str] = Field(default_factory=list)
 
 
 # ─────────────── AssetDeps / SourceManifest (§3.7) ───────────────
@@ -1044,23 +969,3 @@ class AssetExtractProposalSchema(BaseModel):
     proposed_kind_changes: list[ProposedKindChangeItem] = Field(default_factory=list)
 
 
-class AssetMigrationStep(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    name: str
-    status: Literal["pending", "in_progress", "done", "failed", "skipped"]
-
-
-class AssetMigrationStatus(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    state: Literal["required", "in_progress", "done", "failed"]
-    steps: list[AssetMigrationStep] = Field(default_factory=list)
-    plan_hash: str = ""
-    uid_map: dict[str, str] = Field(default_factory=dict)
-    conflicts: list[dict[str, Any]] = Field(default_factory=list)
-    affected_chapters: list[int] = Field(default_factory=list)
-    legacy_frame_orphans: list[dict[str, Any]] = Field(default_factory=list)
-    started_at: str | None = None
-    expires_at: str | None = None
-    error: str | None = None

@@ -22,7 +22,7 @@ def test_studio_core_packaging_and_zero_legacy_wiring():
 
     assert studio_core.__file__ is not None
     assert contracts.RefPlanModel.model_validate({"chapter": 1, "segment": 1, "model": "seedance20"}).chapter == 1
-    assert contracts.CompiledSegmentBundle(chapter=1, segment_id=1, duration_sec=8).segment_id == 1
+
 
     # 兼容垫片已删除：server/core 不再提供第二套模块身份
     for shim in ("storyboard_compiler", "compilers", "asset_manager", "style_lock"):

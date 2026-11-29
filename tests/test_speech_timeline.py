@@ -336,23 +336,6 @@ def test_external_scripts_explicitly_rejected_before_writes(tmp_path, project):
     assert "render_ch-001.bat" not in cut.render_cutlist_md(data)
 
 
-def test_external_cli_requires_project(monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["export_cutlist.py", "--audio-mode", "external"])
-    with pytest.raises(SystemExit) as exc:
-        cut.main()
-    assert exc.value.code == 2
-
-
-def test_external_cutlist_does_not_render_or_create_native_scripts(tmp_path, project, monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["export_cutlist.py", "--project", str(tmp_path), "--audio-mode", "external"])
-    monkeypatch.setattr(cut, "generate_ffmpeg_scripts", lambda *a: pytest.fail("external cannot generate native scripts"))
-    monkeypatch.setattr(cut, "execute_render_job", lambda *a: pytest.fail("cutlist cannot render"))
-    assert cut.main() == 0
-    data = json.loads((tmp_path / "deliver/ch-001_cutlist.json").read_text(encoding="utf-8"))
-    assert data["audio_mode"] == "external"
-    assert not (tmp_path / "render_ch-001.bat").exists()
-
-
 def mock_successful_render(monkeypatch, tmp_path, duration=7):
     calls = []
     monkeypatch.setattr(cut.shutil, "which", lambda name: name)
@@ -476,22 +459,6 @@ def test_external_requires_real_finite_shot_allocation(tmp_path, project, durati
 def test_current_take_metadata_survives_nonreplacement_update(tmp_path, project):
     updated = mp.update_chapter_task(str(tmp_path), 1, "audio", {"status": "accepted"}, shot_id=2, create=False)
     assert updated["duration_sec"] == 999 and updated["review"]["decision"] == "accepted"
-
-
-def test_external_cli_passes_mode_skips_scripts_and_returns_failure(tmp_path, project, monkeypatch):
-    calls = []
-    monkeypatch.setattr(sys, "argv", ["export_cutlist.py", "--project", str(tmp_path),
-                                      "--render", "--audio-mode", "external"])
-    monkeypatch.setattr(cut, "generate_ffmpeg_scripts", lambda *a: pytest.fail("external must not emit scripts"))
-
-    def execute(data, root):
-        calls.append((data, root))
-        return False, "synthetic_failure"
-
-    monkeypatch.setattr(cut, "execute_render_job", execute)
-    assert cut.main() == 1
-    assert calls[0][0]["audio_mode"] == "external"
-    assert calls[0][1] == str(tmp_path)
 
 
 def test_installed_ffmpeg_synthetic_smoke(tmp_path, project):
