@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { File as NodeFile } from "node:buffer"
+import { toast } from "sonner"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 
 import { api, deriveAssetItems, mediaObjectUrl } from "@/api/actions"
@@ -15,6 +16,14 @@ import type {
   RegistryLook,
   RegistryOrganization,
 } from "@/types"
+
+/**
+ * 媒体工作台契约（C-MEDIA-OBJECT-URL@1 / C-API-REVIEW-REMOVAL@1 / C-ROLE-LABELS@1）：
+ * 1) mediaObjectUrl 双参签名：传 project 时为 assets/objects 路径追加多项目查询参数；
+ * 2) 审图流程整体删除：MediaGrid 无审图按钮，卡片操作收口为「设为主图」+ 上传替换，
+ *    上传即自动生效（toast「已上传并设为当前图」）；
+ * 3) 槽位 / 卡片文案走 ROLE_LABEL_MAP 中文短名，英文状态徽章（approved / video_ready）零残留。
+ */
 
 const SHA_A = "a".repeat(64)
 const SHA_B = "b".repeat(64)
@@ -77,7 +86,7 @@ function mediaEntry(overrides: Partial<AssetMediaItemResponse> = {}): AssetMedia
 function mediaIndexOf(): AssetMediaIndex {
   return {
     "LK-000001": {
-      appearance: [mediaEntry()],
+      appearance: [mediaEntry({ is_hero: true })],
       side: [
         mediaEntry({
           role: "side",
@@ -113,19 +122,24 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe("媒体对象 URL（C-MEDIA-FRONTEND@1）", () => {
-  test("assets/objects 相对路径统一改写为 /assets/objects/<basename>", () => {
+describe("媒体对象 URL（C-MEDIA-OBJECT-URL@1）", () => {
+  test("assets/objects 相对路径统一改写，传 project 时追加多项目查询参数", () => {
     expect(mediaObjectUrl(`assets/objects/${SHA_A}.png`)).toBe(`/assets/objects/${SHA_A}.png`)
     expect(mediaObjectUrl(`/assets/objects/${SHA_B}.webp`)).toBe(`/assets/objects/${SHA_B}.webp`)
-    expect(mediaObjectUrl(`assets/other/ref.png`)).toBe("/assets/other/ref.png")
+    expect(mediaObjectUrl(`assets/objects/${SHA_A}.png`, "/p/demo")).toBe(
+      `/assets/objects/${SHA_A}.png?project=${encodeURIComponent("/p/demo")}`,
+    )
+    // 非 objects 路径（如 /assets/ref/...）不追加查询参数；空 file 返回空串
+    expect(mediaObjectUrl("assets/other/ref.png", "/p/demo")).toBe("/assets/other/ref.png")
     expect(mediaObjectUrl("")).toBe("")
+    expect(mediaObjectUrl("", "/p/demo")).toBe("")
   })
 })
 
 describe("媒体 actions 请求形状（C-MEDIA-API@1）", () => {
   test("uploadAssetMedia 走 upload-replace multipart，键为 file/look_uid/role/provider_policy", async () => {
     const fetchMock = vi.fn(async (_request: RequestInfo | URL) =>
-      jsonResponse(mediaEntry({ status: "needs_review", video_ready: false })),
+      jsonResponse(mediaEntry()),
     )
     vi.stubGlobal("fetch", fetchMock)
 
@@ -161,38 +175,21 @@ describe("媒体 actions 请求形状（C-MEDIA-API@1）", () => {
     appendSpy.mockRestore()
   })
 
-  test("reviewAssetMedia / setAssetHero 只传 v2 字段与 CAS 期望值", async () => {
+  test("setAssetHero 只传 v2 字段与 CAS 期望值（前端审图 API 已删除）", async () => {
     const fetchMock = vi.fn(async (_request: RequestInfo | URL) => jsonResponse(mediaEntry()))
     vi.stubGlobal("fetch", fetchMock)
 
-    await api.reviewAssetMedia("/p/demo", {
-      lookUid: "LK-000001",
-      mediaId: "MED-000001",
-      decision: "approve",
-      expectedSha256: SHA_A,
-      expectedRegistryRevision: 7,
-    })
     await api.setAssetHero("/p/demo", { lookUid: "LK-000001", mediaId: "MED-000001" })
 
-    const reviewReq = fetchMock.mock.calls[0][0] as Request
-    expect(new URL(reviewReq.url).pathname).toBe("/api/assets/review")
-    const reviewBody = (await reviewReq.clone().json()) as Record<string, unknown>
-    expect(reviewBody).toMatchObject({
-      project: "/p/demo",
-      look_uid: "LK-000001",
-      media_id: "MED-000001",
-      decision: "approve",
-      expected_sha256: SHA_A,
-      expected_registry_revision: 7,
-    })
-
-    const heroReq = fetchMock.mock.calls[1][0] as Request
+    const heroReq = fetchMock.mock.calls[0][0] as Request
     expect(new URL(heroReq.url).pathname).toBe("/api/assets/set-hero")
     const heroBody = (await heroReq.clone().json()) as Record<string, unknown>
     expect(heroBody).toMatchObject({
       project: "/p/demo",
+      drama: "/p/demo",
       look_uid: "LK-000001",
       media_id: "MED-000001",
+      expected_media_revision: null,
     })
   })
 
@@ -265,7 +262,7 @@ describe("MediaGrid 媒体工作台", () => {
     vi.restoreAllMocks()
   })
 
-  test("按 role 固定分组，展示 version/status/integrity/video_ready", () => {
+  test("按 role 固定分组，展示版本 / 当前主图状态，审图入口与英文徽章零残留", () => {
     render(
       <MediaGrid
         project="/p/demo"
@@ -279,48 +276,24 @@ describe("MediaGrid 媒体工作台", () => {
     expect(screen.getByText("多视图参考")).toBeTruthy()
     expect(screen.getByText("首尾帧")).toBeTruthy()
     expect(screen.getByText("拼版母图")).toBeTruthy()
-    expect(screen.getByText("外观母图")).toBeTruthy()
+    expect(screen.getByText("半身母图")).toBeTruthy()
     expect(screen.getAllByText("v1").length).toBeGreaterThan(0)
-    expect(screen.getAllByText("approved").length).toBeGreaterThan(0)
-    expect(screen.getByText("video_ready")).toBeTruthy()
+    // 上传即自动生效：主图状态用「当前主图」徽章，非主图卡片保留「设为主图」按钮
+    expect(screen.getAllByText("当前主图").length).toBeGreaterThan(0)
+    expect(screen.getAllByRole("button", { name: "设为主图" }).length).toBeGreaterThan(0)
+    expect(screen.queryByRole("button", { name: "审图" })).toBeNull()
+    expect(screen.queryByText("approved")).toBeNull()
+    expect(screen.queryByText("video_ready")).toBeNull()
   })
 
-  test("审图通过走 reviewAssetMedia(approve) 并带 CAS 期望值", async () => {
-    const reviewSpy = vi.spyOn(api, "reviewAssetMedia").mockResolvedValue(mediaEntry())
-    const onRefresh = vi.fn()
-
-    render(
-      <MediaGrid
-        project="/p/demo"
-        identities={[IDENTITY]}
-        looks={[LOOK_BASE]}
-        mediaIndex={mediaIndexOf()}
-        onRefresh={onRefresh}
-      />,
-    )
-
-    fireEvent.click(screen.getAllByRole("button", { name: "审图" })[0])
-    fireEvent.click(await screen.findByRole("button", { name: "通过" }))
-
-    await waitFor(() => expect(reviewSpy).toHaveBeenCalledTimes(1))
-    expect(reviewSpy.mock.calls[0][0]).toBe("/p/demo")
-    expect(reviewSpy.mock.calls[0][1]).toMatchObject({
-      lookUid: "LK-000001",
-      mediaId: "MED-000001",
-      decision: "approve",
-      role: "appearance",
-      expectedSha256: SHA_A,
-    })
-    await waitFor(() => expect(onRefresh).toHaveBeenCalled())
-  })
-
-  test("设置 hero 走 setAssetHero，上传替换走 uploadAssetMedia(files)", async () => {
+  test("设置主图走 setAssetHero，上传替换走 uploadAssetMedia(files)，toast 为中文语义", async () => {
     const heroSpy = vi
       .spyOn(api, "setAssetHero")
       .mockResolvedValue(mediaEntry({ version: 2 }))
     const uploadSpy = vi
       .spyOn(api, "uploadAssetMedia")
-      .mockResolvedValue(mediaEntry({ status: "needs_review", video_ready: false }))
+      .mockResolvedValue(mediaEntry())
+    const successSpy = vi.spyOn(toast, "success")
     const onRefresh = vi.fn()
 
     const view = render(
@@ -333,15 +306,17 @@ describe("MediaGrid 媒体工作台", () => {
       />,
     )
 
-    const heroButton = screen.getAllByRole("button", { name: /Hero/ })[0]
+    // appearance 条目已是主图（当前主图徽章），首个可点击的是 side 卡片按钮
+    const heroButton = screen.getAllByRole("button", { name: "设为主图" })[0]
     fireEvent.click(heroButton)
     await waitFor(() => expect(heroSpy).toHaveBeenCalledWith("/p/demo", {
       lookUid: "LK-000001",
-      mediaId: "MED-000001",
+      mediaId: "MED-SIDE-1",
     }))
+    expect(successSpy).toHaveBeenCalledWith("已设为当前主图")
 
     const uploadInput = view.getByTestId("asset-media-upload-input") as HTMLInputElement
-    fireEvent.click(screen.getAllByRole("button", { name: "上传 外观母图" })[0])
+    fireEvent.click(screen.getAllByRole("button", { name: "上传 半身母图" })[0])
     const file = new File([new Uint8Array([9])], "upload.png", { type: "image/png" })
     fireEvent.change(uploadInput, { target: { files: [file] } })
 
@@ -352,6 +327,8 @@ describe("MediaGrid 媒体工作台", () => {
       role: "appearance",
     })
     expect(uploadSpy.mock.calls[0][1].file).toBeInstanceOf(File)
+    expect(successSpy).toHaveBeenCalledWith("已上传并设为当前图")
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled())
   })
 
   test("无造型时渲染空态", () => {
@@ -361,7 +338,7 @@ describe("MediaGrid 媒体工作台", () => {
 })
 
 describe("RefPlanPreview 造型详情预览", () => {
-  test("派生 slot/lineage/role/video_ready 与 dropped，展示预算口径", () => {
+  test("派生 slot/lineage/role 与已就绪徽章，展示预算口径与多项目 URL", () => {
     const plan = deriveRefPlanPreview(LOOK_STATE, [LOOK_BASE, LOOK_STATE], mediaIndexOf())
 
     // 自身 state_view 被驳回 → dropped；血统链的 approved 媒体成为槽位
@@ -378,6 +355,7 @@ describe("RefPlanPreview 造型详情预览", () => {
         looks={[LOOK_BASE, LOOK_STATE]}
         mediaIndex={mediaIndexOf()}
         identity={IDENTITY}
+        project="/p/demo"
       />,
     )
 
@@ -386,6 +364,24 @@ describe("RefPlanPreview 造型详情预览", () => {
     expect(screen.getByText(/#2/)).toBeTruthy()
     expect(screen.getByText(/预算 2/)).toBeTruthy()
     expect(screen.getByText(/未入槽（dropped · 1）/)).toBeTruthy()
+    expect(screen.getByText("已就绪")).toBeTruthy()
+    expect(screen.getByText("未就绪")).toBeTruthy()
+    // 槽位缩略图经 mediaObjectUrl(file, project) 携带多项目查询参数
+    const slotImages = screen.getAllByRole("img")
+    expect(slotImages).toHaveLength(2)
+    expect(slotImages[0].getAttribute("src")).toContain("?project=%2Fp%2Fdemo")
+  })
+
+  test("无可用参考图时渲染中文空态", () => {
+    render(
+      <RefPlanPreview
+        look={LOOK_STATE}
+        looks={[LOOK_BASE, LOOK_STATE]}
+        mediaIndex={{}}
+        identity={IDENTITY}
+      />,
+    )
+    expect(screen.getByText("暂无可用参考图")).toBeTruthy()
   })
 
   test("媒体 tab 集成 MediaGrid 与 RefPlanPreview", () => {
@@ -419,12 +415,12 @@ describe("RefPlanPreview 造型详情预览", () => {
       />,
     )
 
-    expect(screen.getByRole("button", { name: "上传 外观母图" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "上传 半身母图" })).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: "AI 生成 全身背面" }))
     expect(onGenerateRole).toHaveBeenCalledWith(LOOK_BASE, "back")
   })
 
-  test("旧视角无历史媒体时不显示空槽，有历史媒体仍显示卡片与审图", () => {
+  test("旧视角无历史媒体时不显示空槽，有历史媒体仍显示卡片与设为主图", () => {
     const onGenerateRole = vi.fn()
     const view = render(
       <MediaGrid
@@ -438,12 +434,12 @@ describe("RefPlanPreview 造型详情预览", () => {
 
     const refs = screen.getByRole("region", { name: "多视图参考" })
     expect(within(refs).getByText("视角 · 全身正面")).toBeTruthy()
-    expect(within(refs).getByText("视角 · 特征侧颜 (按需)")).toBeTruthy()
+    expect(within(refs).getByText("视角 · 特征侧颜")).toBeTruthy()
     expect(within(refs).getByText("视角 · 全身背面")).toBeTruthy()
-    expect(screen.queryByText("视角 · 四分之三侧")).toBeNull()
-    expect(screen.queryByText("视角 · 状态视图")).toBeNull()
-    expect(screen.queryByRole("button", { name: "AI 生成 四分之三侧" })).toBeNull()
-    expect(screen.queryByRole("button", { name: "AI 生成 状态视图" })).toBeNull()
+    expect(screen.queryByText("视角 · 3/4 侧颜")).toBeNull()
+    expect(screen.queryByText("视角 · 状态/战损视图")).toBeNull()
+    expect(screen.queryByRole("button", { name: "AI 生成 3/4 侧颜" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "AI 生成 状态/战损视图" })).toBeNull()
 
     view.rerender(
       <MediaGrid
@@ -468,15 +464,15 @@ describe("RefPlanPreview 造型详情预览", () => {
       />,
     )
 
-    expect(within(refs).getByText("四分之三侧")).toBeTruthy()
-    expect(within(refs).getByRole("button", { name: "审图" })).toBeTruthy()
-    expect(within(screen.getByRole("region", { name: "外观与状态" })).getByText("状态视图")).toBeTruthy()
-    expect(within(screen.getByRole("region", { name: "外观与状态" })).getByRole("button", { name: "审图" })).toBeTruthy()
-    expect(screen.queryByText("视角 · 四分之三侧")).toBeNull()
-    expect(screen.queryByText("视角 · 状态视图")).toBeNull()
+    expect(within(refs).getByText("3/4 侧颜")).toBeTruthy()
+    expect(within(refs).getByRole("button", { name: "设为主图" })).toBeTruthy()
+    expect(within(screen.getByRole("region", { name: "外观与状态" })).getByText("状态/战损视图")).toBeTruthy()
+    expect(within(screen.getByRole("region", { name: "外观与状态" })).getByRole("button", { name: "设为主图" })).toBeTruthy()
+    expect(screen.queryByText("视角 · 3/4 侧颜")).toBeNull()
+    expect(screen.queryByText("视角 · 状态/战损视图")).toBeNull()
   })
 
-  test("场景多视图参考只保留反向场景空槽", () => {
+  test("场景多视图参考只保留反打/俯瞰空槽", () => {
     const sceneIdentity: RegistryIdentity = {
       ...IDENTITY,
       base_code: "SCN-001",
@@ -494,9 +490,9 @@ describe("RefPlanPreview 造型详情预览", () => {
     )
 
     const refs = screen.getByRole("region", { name: "多视图参考" })
-    expect(within(refs).getByText("视角 · 反向场景")).toBeTruthy()
+    expect(within(refs).getByText("视角 · 反打/俯瞰")).toBeTruthy()
     expect(within(refs).queryByText("视角 · 全身正面")).toBeNull()
-    expect(within(refs).queryByText("视角 · 特征侧颜 (按需)")).toBeNull()
+    expect(within(refs).queryByText("视角 · 特征侧颜")).toBeNull()
     expect(within(refs).queryByText("视角 · 全身背面")).toBeNull()
   })
 
@@ -553,7 +549,7 @@ describe("RefPlanPreview 造型详情预览", () => {
     expect(items[0].organization?.name).toBe("玄天宗")
   })
 
-  test("目标视角提示词与 look 定位保持兼容优先级", () => {
+  test("目标视角提示词与 look 定位保持兼容优先级，视角短名走 C-ROLE-LABELS@1 映射", () => {
     const item = {
       code: "CHR-001", kind: "character", name: "叶飞", target_role: "back",
       target_look_uid: "LK-MISSING", target_prompt: "target prompt",
@@ -563,7 +559,20 @@ describe("RefPlanPreview 造型详情预览", () => {
     expect(resolveAssetImageTarget(item, [IDENTITY], [LOOK_BASE])).toEqual({
       lookUid: "LK-000001", role: "back", prompt: "target prompt",
     })
-    expect(ROLE_LABEL_MAP.full_body_proportion).toBe("全身正面")
-    expect(ROLE_LABEL_MAP.master_sheet).toBe("上游设定母板 (不投视频)")
+    expect(ROLE_LABEL_MAP).toEqual({
+      appearance: "半身母图",
+      full_body_proportion: "全身正面",
+      three_quarter: "3/4 侧颜",
+      side: "特征侧颜",
+      back: "全身背面",
+      state_view: "状态/战损视图",
+      location: "场景母版",
+      location_reverse: "反打/俯瞰",
+      prop_form: "道具主图",
+      crowd_uniform: "群像制式",
+      master_sheet: "多格设定母板",
+      first_frame: "首帧",
+      last_frame: "尾帧",
+    })
   })
 })

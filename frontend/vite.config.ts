@@ -37,6 +37,11 @@ export default defineConfig(({ mode }) => {
           target: apiTarget,
           changeOrigin: true,
         },
+        // 内容寻址媒体对象（assets/objects/<sha>.<ext>），带 ?project= 多项目作用域
+        '/assets/objects': {
+          target: apiTarget,
+          changeOrigin: true,
+        },
       },
     },
     build: {

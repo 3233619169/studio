@@ -654,6 +654,11 @@
             "title": "Integrity",
             "type": "string"
           },
+          "is_hero": {
+            "default": false,
+            "title": "Is Hero",
+            "type": "boolean"
+          },
           "look_uid": {
             "title": "Look Uid",
             "type": "string"
@@ -14116,6 +14121,38 @@
             "schema": {
               "title": "Filename",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drama",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Drama"
             }
           }
         ],

@@ -3335,34 +3335,53 @@ export const VIEW_ROLES_BY_KIND = {
   group: ["crowd_uniform", "state_view", "master_sheet"],
 } as const satisfies Record<AssetListItem["kind"], readonly MediaRole[]>
 
+/** 视角短名：槽位按钮与版本栈的主标签（C-ROLE-LABELS@1）。 */
 export const ROLE_LABEL_MAP: Record<MediaRole, string> = {
-  appearance: "母图 · 半身锁脸",
+  appearance: "半身母图",
   full_body_proportion: "全身正面",
-  three_quarter: "3/4 侧颜 (R2)",
-  side: "特征侧颜 (按需)",
+  three_quarter: "3/4 侧颜",
+  side: "特征侧颜",
   back: "全身背面",
   state_view: "状态/战损视图",
   location: "场景母版",
-  location_reverse: "反打/俯瞰 (S2)",
+  location_reverse: "反打/俯瞰",
   prop_form: "道具主图",
   crowd_uniform: "群像制式",
-  master_sheet: "上游设定母板 (不投视频)",
+  master_sheet: "多格设定母板",
   first_frame: "首帧",
   last_frame: "尾帧",
 }
 
+/** 比例角标：槽位按钮上的画幅短标；非固定画幅视角显示 —。 */
+export const ROLE_ASPECT_RATIO: Record<MediaRole, string> = {
+  appearance: "3:4",
+  full_body_proportion: "3:4",
+  three_quarter: "3:4",
+  side: "3:4",
+  back: "3:4",
+  state_view: "3:4",
+  location: "16:9",
+  location_reverse: "16:9",
+  prop_form: "1:1",
+  crowd_uniform: "16:9",
+  master_sheet: "—",
+  first_frame: "—",
+  last_frame: "—",
+}
+
+/** 1 行规格微提示：右栏底部提示条专用，不再塞进视角胶囊。 */
 export const ROLE_ASPECT_HINT: Record<MediaRole, string> = {
-  appearance: "3:4 · 1536×2048 · 全员必填 · 独立单图",
-  full_body_proportion: "3:4 · 1536×2048 · 垫半身母图生成 · S/A 级必填",
-  three_quarter: "3:4 · 1536×2048 · 垫母图生成",
-  side: "3:4 · 1536×2048 · 垫半身母图生成 · 仅不对称特征",
-  back: "3:4 · 1536×2048 · 串联垫半身+全身正面 · S 级必填",
-  state_view: "3:4 · 1536×2048 · 垫母图生成",
-  location: "16:9 · 2048×1152 · 无人深景深",
-  location_reverse: "16:9 · 2048×1152 · 垫母版生成",
-  prop_form: "1:1 · 1024×1024 · 纯白无手持",
-  crowd_uniform: "16:9 · 2048×1152 · 无个体脸",
-  master_sheet: "仅外部图生图拆图参考 · slot_eligible=false",
+  appearance: "3:4 · 半身锁脸 · 独立主图",
+  full_body_proportion: "3:4 · 垫半身母图生成",
+  three_quarter: "3:4 · 垫母图生成",
+  side: "3:4 · 仅不对称特征（刀疤/独眼罩/异色瞳/单侧发饰）",
+  back: "3:4 · 串联垫半身 + 全身正面",
+  state_view: "3:4 · 垫母图生成",
+  location: "16:9 · 无人深景深",
+  location_reverse: "16:9 · 垫母版生成",
+  prop_form: "1:1 · 纯白无缝底 · 单件居中无手持",
+  crowd_uniform: "16:9 · 无个体脸",
+  master_sheet: "仅作拆图参考，不直接用于视频生成",
   first_frame: "视频帧",
   last_frame: "视频帧",
 }

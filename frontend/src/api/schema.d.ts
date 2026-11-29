@@ -987,6 +987,11 @@ export interface components {
        * @enum {string}
        */
       integrity: "ok" | "missing" | "orphaned";
+      /**
+       * Is Hero
+       * @default false
+       */
+      is_hero?: boolean;
       /** Look Uid */
       look_uid: string;
       /** Media Id */
@@ -6998,6 +7003,10 @@ export interface operations {
   /** Serve Object Asset */
   serve_object_asset_assets_objects__filename__get: {
     parameters: {
+      query?: {
+        project?: string | null;
+        drama?: string | null;
+      };
       path: {
         filename: string;
       };

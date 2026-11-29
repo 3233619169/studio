@@ -241,6 +241,7 @@ def _build_media_index_response(
                         video_ready=bool(e.get("video_ready")),
                         created_at=str(e.get("created_at") or ""),
                         reviewed_at=e.get("reviewed_at"),
+                        is_hero=bool(e.get("is_hero")),
                     )
                 )
             if items_out:
@@ -622,6 +623,7 @@ async def upload_asset_image(
             provider_policy=provider_policy,
             provider="upload",
             actor="api",
+            auto_approve=True,
         )
     except Exception as exc:
         raise _translate_media_error(exc) from exc

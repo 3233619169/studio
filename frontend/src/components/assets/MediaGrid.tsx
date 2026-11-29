@@ -3,11 +3,10 @@ import { Crown, Film, ImagePlus, Sparkles, Star, Upload } from "lucide-react"
 import { toast } from "sonner"
 
 import { api, mediaObjectUrl, type MediaRole } from "@/api/actions"
-import { MediaReviewDialog } from "@/components/assets/MediaReviewDialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { assetViewRolesForKind } from "@/lib/novelFlow"
+import { assetViewRolesForKind, ROLE_LABEL_MAP } from "@/lib/novelFlow"
 import { absoluteTimeLabel, relativeTimeLabel } from "@/lib/relativeTime"
 import type {
   AssetMediaIndex,
@@ -15,22 +14,6 @@ import type {
   RegistryIdentity,
   RegistryLook,
 } from "@/types"
-
-const ROLE_LABEL: Record<MediaRole, string> = {
-  appearance: "外观母图",
-  state_view: "状态视图",
-  location: "场景",
-  location_reverse: "反向场景",
-  full_body_proportion: "全身正面",
-  three_quarter: "四分之三侧",
-  back: "全身背面",
-  side: "特征侧颜 (按需)",
-  prop_form: "道具形态",
-  crowd_uniform: "群像制式",
-  first_frame: "首帧",
-  last_frame: "尾帧",
-  master_sheet: "拼版母图",
-}
 
 interface RoleGroup {
   key: string
@@ -59,19 +42,6 @@ const VIEW_ROLES_BY_GROUP_ORDER: Record<string, readonly MediaRole[]> = {
   scene_prop: ["location", "prop_form", "crowd_uniform"],
 }
 
-const STATUS_VARIANT: Record<
-  AssetMediaItemResponse["status"],
-  "success" | "destructive" | "secondary" | "info"
-> = {
-  approved: "success",
-  rejected: "destructive",
-  stale: "destructive",
-  superseded: "secondary",
-  needs_review: "info",
-}
-
-type MediaEntryWithHero = AssetMediaItemResponse & { is_hero?: boolean }
-
 export interface MediaGridProps {
   project: string
   identities: RegistryIdentity[]
@@ -88,8 +58,8 @@ export interface MediaGridProps {
 }
 
 /**
- * v2 媒体工作台：按 role 分组展示内容寻址媒体，支持审图 / hero / 上传替换。
- * 所有写动作都走媒体 API，成功后重新拉 `/api/assets/list` 刷新 media_index。
+ * v2 媒体工作台：按 role 分组展示内容寻址媒体，支持主图切换 / 上传替换。
+ * 上传即自动生效（无需审图）；所有写动作都走媒体 API，成功后重新拉 `/api/assets/list` 刷新 media_index。
  */
 export function MediaGrid({
   project,
@@ -104,11 +74,6 @@ export function MediaGrid({
   generatingKey = null,
 }: MediaGridProps) {
   const [selectedUid, setSelectedUid] = React.useState<string>(initialLookUid ?? "")
-  const [reviewTarget, setReviewTarget] = React.useState<{
-    lookUid: string
-    role: MediaRole
-    entry: AssetMediaItemResponse
-  } | null>(null)
   const [busyKey, setBusyKey] = React.useState<string | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const uploadTargetRef = React.useRef<{ lookUid: string; role: MediaRole } | null>(null)
@@ -142,7 +107,7 @@ export function MediaGrid({
         lookUid: target.lookUid,
         role: target.role,
       })
-      toast.success("已上传并入库，等待审图")
+      toast.success("已上传并设为当前图")
       await onRefresh?.()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "上传资产媒体失败")
@@ -156,10 +121,10 @@ export function MediaGrid({
     setBusyKey(key)
     try {
       await api.setAssetHero(project, { lookUid, mediaId: entry.media_id })
-      toast.success("已设为 hero")
+      toast.success("已设为当前主图")
       await onRefresh?.()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "设置 hero 失败")
+      toast.error(err instanceof Error ? err.message : "设置主图失败")
     } finally {
       setBusyKey(null)
     }
@@ -246,7 +211,7 @@ export function MediaGrid({
                 const allowedRoles = kind && kind !== "voice"
                   ? assetViewRolesForKind(kind).filter((role) => groupRoleOrder.includes(role))
                   : []
-                // 新视角真源只收口可操作空槽；下方 rows 仍读取历史分组，旧视角有媒体时照常展示与审图。
+                // 新视角真源只收口可操作空槽；下方 rows 仍读取历史分组，旧视角有媒体时照常展示。
                 const primaryRole: MediaRole =
                   group.key === "scene_prop"
                     ? kind === "scene"
@@ -275,7 +240,7 @@ export function MediaGrid({
                         className="h-6 gap-1 text-ui-micro cursor-pointer"
                       >
                         <Upload className="size-3" />
-                        <span>{`上传 ${ROLE_LABEL[primaryRole]}`}</span>
+                        <span>{`上传 ${ROLE_LABEL_MAP[primaryRole] || primaryRole}`}</span>
                       </Button>
                     </div>
 
@@ -292,14 +257,11 @@ export function MediaGrid({
                               className="flex flex-wrap items-center gap-1.5 rounded border border-border/50 bg-background/70 px-2 py-1 text-ui-micro"
                             >
                               <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-                                {`视角 · ${ROLE_LABEL[role]}`}
+                                {`视角 · ${ROLE_LABEL_MAP[role] || role}`}
                               </span>
-                              {role === "master_sheet" ? (
-                                <Badge variant="outline" size="sm">slot_eligible=false · 只做审校不投视频</Badge>
-                              ) : null}
-                              <Badge variant={latest ? STATUS_VARIANT[latest.status] : "secondary"} size="sm">
-                                {latest?.status ?? "未上传"}
-                              </Badge>
+                              {latest ? null : (
+                                <Badge variant="secondary" size="sm">未上传</Badge>
+                              )}
                               <Button
                                 size="xs"
                                 variant="outline"
@@ -316,7 +278,7 @@ export function MediaGrid({
                                   disabled={generatingKey === roleGenerateKey}
                                   onClick={() => void onGenerateRole(selectedLook, role)}
                                   className="h-6 gap-1 cursor-pointer"
-                                  aria-label={`AI 生成 ${ROLE_LABEL[role]}`}
+                                  aria-label={`AI 生成 ${ROLE_LABEL_MAP[role] || role}`}
                                 >
                                   <Sparkles className="size-3" />
                                   AI 生成
@@ -336,7 +298,7 @@ export function MediaGrid({
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-1.5">
                         {rows.map(({ role, entry }) => {
-                          const hero = Boolean((entry as MediaEntryWithHero).is_hero)
+                          const hero = Boolean(entry.is_hero)
                           const heroBusy = busyKey === `hero:${entry.media_id}`
                           const uploadBusy = busyKey === `upload:${selectedLook.uid}:${role}`
                           return (
@@ -346,7 +308,7 @@ export function MediaGrid({
                             >
                               {entry.file ? (
                                 <img
-                                  src={mediaObjectUrl(entry.file)}
+                                  src={mediaObjectUrl(entry.file, project)}
                                   alt={`${selectedLook.label}-${role}`}
                                   className="size-14 rounded object-cover border border-border/60 bg-muted/30 shrink-0"
                                 />
@@ -356,30 +318,22 @@ export function MediaGrid({
                               <div className="min-w-0 flex-1 space-y-0.5">
                                 <div className="flex items-center justify-between gap-1">
                                   <span className="font-medium truncate">
-                                    {ROLE_LABEL[role] || role}
+                                    {ROLE_LABEL_MAP[role] || role}
                                   </span>
                                   <span className="font-mono text-muted-foreground">
                                     {`v${entry.version}`}
                                   </span>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1">
-                                  <Badge variant={STATUS_VARIANT[entry.status]} size="sm">
-                                    {entry.status}
-                                  </Badge>
                                   {entry.integrity === "ok" ? null : (
                                     <Badge variant="destructive" size="sm">
-                                      {entry.integrity}
+                                      文件缺失
                                     </Badge>
                                   )}
-                                  {entry.video_ready ? (
-                                    <Badge variant="success" size="sm">
-                                      video_ready
-                                    </Badge>
-                                  ) : null}
                                   {hero ? (
-                                    <Badge variant="info" size="sm" className="gap-0.5">
+                                    <Badge variant="success" size="sm" className="gap-0.5">
                                       <Crown className="size-2.5" />
-                                      <span>hero</span>
+                                      <span>当前主图</span>
                                     </Badge>
                                   ) : null}
                                 </div>
@@ -392,31 +346,25 @@ export function MediaGrid({
                                   </div>
                                 ) : null}
                                 <div className="flex items-center gap-1 pt-0.5">
-                                  <Button
-                                    size="xs"
-                                    variant="outline"
-                                    onClick={() => setReviewTarget({ lookUid: selectedLook.uid, role, entry })}
-                                    className="h-5.5 px-1.5 text-ui-micro cursor-pointer"
-                                  >
-                                    审图
-                                  </Button>
-                                  <Button
-                                    size="xs"
-                                    variant="ghost"
-                                    disabled={heroBusy || hero}
-                                    onClick={() => void handleSetHero(selectedLook.uid, entry)}
-                                    className="h-5.5 px-1.5 text-ui-micro gap-0.5 cursor-pointer"
-                                  >
-                                    <Star className="size-2.5" />
-                                    <span>Hero</span>
-                                  </Button>
+                                  {hero ? null : (
+                                    <Button
+                                      size="xs"
+                                      variant="ghost"
+                                      disabled={heroBusy}
+                                      onClick={() => void handleSetHero(selectedLook.uid, entry)}
+                                      className="h-5.5 px-1.5 text-ui-micro gap-0.5 cursor-pointer"
+                                    >
+                                      <Star className="size-2.5" />
+                                      <span>设为主图</span>
+                                    </Button>
+                                  )}
                                   <Button
                                     size="icon-xs"
                                     variant="ghost"
                                     disabled={uploadBusy}
                                     onClick={() => beginUpload(selectedLook.uid, role)}
                                     className="size-5.5 cursor-pointer"
-                                    aria-label={`替换 ${role}`}
+                                    aria-label={`替换 ${ROLE_LABEL_MAP[role] || role}`}
                                   >
                                     <Upload className="size-2.5" />
                                   </Button>
@@ -436,18 +384,6 @@ export function MediaGrid({
           </>
         ) : null}
       </div>
-
-      <MediaReviewDialog
-        open={reviewTarget !== null}
-        project={project}
-        lookUid={reviewTarget?.lookUid || ""}
-        role={reviewTarget?.role || "appearance"}
-        entry={reviewTarget?.entry || null}
-        onOpenChange={(open) => {
-          if (!open) setReviewTarget(null)
-        }}
-        onReviewed={onRefresh}
-      />
     </div>
   )
 }

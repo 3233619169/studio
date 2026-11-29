@@ -681,6 +681,7 @@ class AssetMediaItemResponse(BaseModel):
     video_ready: bool = False
     created_at: str = ""
     reviewed_at: str | None = None
+    is_hero: bool = False
 
 
 class AssetListResponse(BaseModel):

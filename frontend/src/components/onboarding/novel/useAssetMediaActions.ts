@@ -132,7 +132,7 @@ export function useAssetMediaActions({
     [project, canRun, identities, looks, onRefresh],
   )
 
-  // 本地图片直传：v2 造型媒体唯一入口（内容寻址 ingest，上传后进入 needs_review）
+  // 本地图片直传：v2 造型媒体唯一入口（内容寻址 ingest，上传即自动生效为当前图）
   const handleUploadImage = React.useCallback(
     async (item: AssetListItem, file: File) => {
       if (!file) return
@@ -157,7 +157,7 @@ export function useAssetMediaActions({
       notify({ type: "info", msg: `正在上传替换「${item.name}」的参考图...` })
       try {
         await api.uploadAssetMedia(project, { file, lookUid: look.uid, role })
-        notify({ type: "success", msg: `「${item.name}」的参考图已上传，等待审图` })
+        notify({ type: "success", msg: `「${item.name}」的参考图已上传并设为当前图` })
         onRefresh?.()
       } catch (err) {
         notify({ type: "error", msg: err instanceof Error ? err.message : "上传失败" })

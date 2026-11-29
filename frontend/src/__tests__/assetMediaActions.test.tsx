@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react"
+import { toast } from "sonner"
 import { afterEach, describe, expect, test, vi } from "vitest"
 
 import { api } from "@/api/actions"
@@ -9,7 +10,8 @@ import type { AssetListItem, RegistryIdentity, RegistryLook } from "@/types"
  * 资产媒体动作的单一份实现（Wave 3 收尾）：
  * 1) 单张出图必须先预检拿令牌，再执行；生成中按资产 code 标记，结束后清除；
  * 2) 本地上传必须按 look.uid 匹配造型，角色 / 场景 / 道具走不同 role；
- * 3) canRun=false 时不发任何付费请求（付费红线由 Hook 一处兜住）。
+ * 3) 上传即自动生效（R2）：成功 toast 为中文语义「已上传并设为当前图」，无审图卡点；
+ * 4) canRun=false 时不发任何付费请求（付费红线由 Hook 一处兜住）。
  */
 
 const ITEM: AssetListItem = {
@@ -145,8 +147,9 @@ describe("useAssetMediaActions", () => {
     expect(result.current.generatingCode).toBeNull()
   })
 
-  test("上传替换按 look.uid 匹配基础造型，角色走 appearance", async () => {
+  test("上传替换按 look.uid 匹配基础造型走 appearance，成功 toast 为「已上传并设为当前图」", async () => {
     const upload = vi.spyOn(api, "uploadAssetMedia").mockResolvedValue({ ok: true } as never)
+    const success = vi.spyOn(toast, "success")
     const onRefresh = vi.fn()
 
     const { result } = renderHook(() =>
@@ -169,10 +172,13 @@ describe("useAssetMediaActions", () => {
       role: "appearance",
     })
     expect(onRefresh).toHaveBeenCalledTimes(1)
+    // 上传即自动生效：不再有 needs_review 卡点，toast 直说已设为当前图
+    expect(success).toHaveBeenCalledWith("「叶飞」的参考图已上传并设为当前图")
   })
 
   test("场景资产上传走 location，且缺造型档案时不发请求", async () => {
     const upload = vi.spyOn(api, "uploadAssetMedia").mockResolvedValue({ ok: true } as never)
+    const success = vi.spyOn(toast, "success")
     const scene: AssetListItem = { ...ITEM, code: "SCN-001", kind: "scene", name: "紫竹林" }
     const sceneIdentity: RegistryIdentity = {
       ...IDENTITY,
@@ -202,6 +208,7 @@ describe("useAssetMediaActions", () => {
       "/p/demo",
       expect.objectContaining({ lookUid: "LK-000002", role: "location" }),
     )
+    expect(success).toHaveBeenCalledWith("「紫竹林」的参考图已上传并设为当前图")
 
     upload.mockClear()
     const withoutLook = renderHook(() =>

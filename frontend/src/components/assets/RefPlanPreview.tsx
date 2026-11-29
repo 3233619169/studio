@@ -137,13 +137,22 @@ export interface RefPlanPreviewProps {
   identity?: RegistryIdentity | null
   /** 后端直出 ref_plan 时优先使用；缺省按 registry + media_index 派生 */
   plan?: RefPlanPreviewData
+  /** 项目路径：透传给 mediaObjectUrl 生成 /assets/objects 多项目请求参数 */
+  project?: string
 }
 
 /**
  * 造型详情的 ref_plan 预览：slot / lineage / role / budget / dropped。
  * 纯只读视图，不推导 video_ready，也不生成任何 legacy ref 地址。
  */
-export function RefPlanPreview({ look, looks, mediaIndex, identity, plan }: RefPlanPreviewProps) {
+export function RefPlanPreview({
+  look,
+  looks,
+  mediaIndex,
+  identity,
+  plan,
+  project,
+}: RefPlanPreviewProps) {
   const data = React.useMemo(
     () => plan ?? deriveRefPlanPreview(look, looks, mediaIndex),
     [plan, look, looks, mediaIndex],
@@ -171,7 +180,7 @@ export function RefPlanPreview({ look, looks, mediaIndex, identity, plan }: RefP
 
       {data.slots.length === 0 ? (
         <div className="rounded border border-dashed border-border/60 px-2 py-2 text-ui-micro text-muted-foreground">
-          暂无 approved 媒体可进入参考槽
+          暂无可用参考图
         </div>
       ) : (
         <div className="space-y-1">
@@ -185,7 +194,7 @@ export function RefPlanPreview({ look, looks, mediaIndex, identity, plan }: RefP
               </Badge>
               {slot.file ? (
                 <img
-                  src={mediaObjectUrl(slot.file)}
+                  src={mediaObjectUrl(slot.file, project)}
                   alt={slot.name}
                   className="size-7 rounded object-cover border border-border/60 bg-background shrink-0"
                 />
@@ -203,7 +212,7 @@ export function RefPlanPreview({ look, looks, mediaIndex, identity, plan }: RefP
               ) : null}
               <span className="font-mono text-muted-foreground">{`v${slot.version}`}</span>
               <Badge variant={slot.video_ready ? "success" : "secondary"} size="sm">
-                {slot.video_ready ? "video_ready" : "未就绪"}
+                {slot.video_ready ? "已就绪" : "未就绪"}
               </Badge>
             </div>
           ))}

@@ -11,7 +11,8 @@ import type { AssetListItem, RegistryCharacterTrait, RegistryIdentity, RegistryL
  * 人物持久特征（CharacterTrait）工作台契约：
  * 1) 名册详情 / 检查器展示 traits（类别、标签、生命周期、R2 徽章）与 behavior_cn；
  * 2) 新增 / 编辑 / 标定康复 / 删除特征全部走既有 /api/assets/mutate；
- * 3) 保存行为锁写入 prompt_locks.behavior_* 且 fact_status=confirmed。
+ * 3) 保存行为锁写入 prompt_locks.behavior_* 且 fact_status=confirmed；
+ * 4) 检查器中特征 / 音色 / 行为锁收敛到「档案与特征」Tab 唯一呈现（R4 零重复）。
  */
 
 const TRAIT: RegistryCharacterTrait = {
@@ -104,16 +105,23 @@ describe("人物持久特征工作台", () => {
     expect(screen.getByText(/第 1 章/)).toBeTruthy()
   })
 
-  test("AssetInspectorDetail 渲染持久特征与行为锁小节", () => {
+  test("AssetInspectorDetail 档案与特征 Tab 唯一呈现持久特征与行为锁", () => {
     render(<AssetInspectorDetail asset={makeAsset()} identities={[IDENTITY]} looks={[LOOK]} />)
 
-    const refsTab = screen.getByRole("tab", { name: "版本与引用" })
-    fireEvent.mouseDown(refsTab)
-    fireEvent.click(refsTab)
+    // Radix TabsTrigger 在 mousedown（左键）时激活
+    const profileTab = screen.getByRole("tab", { name: "档案与特征" })
+    fireEvent.mouseDown(profileTab)
+    fireEvent.click(profileTab)
 
-    expect(screen.getByText("持久特征与动作约束")).toBeTruthy()
-    expect(screen.getByText("左腿微跛拄木拐")).toBeTruthy()
-    expect(screen.getByText(/行为锁：左腿拖拽、重心压在木拐上/)).toBeTruthy()
+    expect(screen.getByText("角色特征与声音档案")).toBeTruthy()
+    // R4：特征 / 行为锁从 Tab1 删除，全仓库检查器内只出现这一份
+    expect(screen.getAllByText("左腿微跛拄木拐")).toHaveLength(1)
+    // 标签与值分属两个 span（testing-library 只匹配元素直接文本节点），分别断言并各自保持唯一
+    expect(screen.getAllByText("行为动作锁：")).toHaveLength(1)
+    expect(screen.getAllByText("左腿拖拽、重心压在木拐上")).toHaveLength(1)
+    expect(screen.getByText("R2 全身")).toBeTruthy()
+    expect(screen.getByText("左腿发力滞后拖拽、重心压在右手木拐上，步态一深一浅")).toBeTruthy()
+    expect(screen.getByText("limps unevenly dragging stiff left leg")).toBeTruthy()
   })
 
   test("新增特征走 add_trait 并自动分配 T-02 编号", async () => {

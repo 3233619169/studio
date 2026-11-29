@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, test, vi } from "vitest"
 
 import { api } from "@/api/actions"
@@ -12,11 +12,12 @@ import {
 import type { AssetListItem, AssetMediaItemResponse, RegistryIdentity, RegistryLook } from "@/types"
 
 /**
- * 资产详情（Inspector）契约：
- * 1) 不传回调时保持只读——生成/上传按钮都不渲染；
- * 2) 无图给「AI 生成」，有图给「重新生成」，都回调 onGenerate；
- * 3) 上传走隐藏 input，把文件与资产一起交给 onReplaceImage；
- * 4) 档案（资产 ID / 引用章节）默认折叠，不抢创作区。
+ * 资产检查器契约（C-INSPECTOR-TABS@1 / C-LIGHTBOX-PAYLOAD@1 / C-MEDIA-SELECTION@1 / C-API-REVIEW-REMOVAL@1）：
+ * 1) 不传回调时保持只读——生成 / 上传替换 / 造型上下文条都不渲染，审图入口零残留；
+ * 2) 5 区布局 + 三段 Tab（提示词 / 档案与特征 / 版本与引用）：造型上下文条与特征区块唯一呈现；
+ * 3) 草稿保护（R6）：切视角保留未保存草稿、轮询刷新不覆盖 dirty，生成前先自动保存、失败中止生图；
+ * 4) 版本栈「设为主图」走 api.setAssetHero；放大预览 onLightbox 收到当前视角 { url, name, subtitle }；
+ * 5) 上传即自动生效：拖拽图片到视口直接触发 onReplaceImage，无任何 needs_review 卡点。
  */
 
 function makeAsset(overrides: Partial<AssetListItem> = {}): AssetListItem {
@@ -82,20 +83,27 @@ function makeMedia(overrides: Partial<AssetMediaItemResponse> = {}): AssetMediaI
   }
 }
 
+function openTab(tabName: string | RegExp) {
+  const tab = screen.getByRole("tab", { name: tabName })
+  // Radix TabsTrigger 在 mousedown（左键）时激活
+  fireEvent.mouseDown(tab)
+  fireEvent.click(tab)
+}
+
 describe("AssetInspectorDetail 动作入口", () => {
-  test("未传回调时保持只读：不渲染生成 / 上传入口", () => {
+  test("未传回调时保持只读：不渲染生成 / 上传替换入口与造型上下文条", () => {
     render(<AssetInspectorDetail asset={makeAsset()} />)
 
     expect(screen.queryByRole("button", { name: /AI 生成|重新生成/ })).toBeNull()
-    expect(screen.queryByRole("button", { name: "上传" })).toBeNull()
-    expect(screen.queryByRole("group", { name: "Look 状态/换装" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "上传替换" })).toBeNull()
+    expect(screen.queryByRole("group", { name: "造型 / 状态" })).toBeNull()
+    // 审图流程整体删除：任何状态下都不再有审图按钮
+    expect(screen.queryByRole("button", { name: "审图" })).toBeNull()
     expect(screen.getByText("待生成")).toBeTruthy()
     expect(screen.getByText("CHR-001")).toBeTruthy()
 
-    const refsTab = screen.getByRole("tab", { name: "版本与引用" })
-    fireEvent.mouseDown(refsTab)
-    fireEvent.click(refsTab)
-    expect(screen.getByText("身份主键")).toBeTruthy()
+    openTab(/版本与引用/)
+    expect(screen.getByText("当前造型尚未生成或上传图片")).toBeTruthy()
   })
 
   test("无图给「AI 生成」，有图给「重新生成」，都回调 onGenerate", () => {
@@ -129,37 +137,46 @@ describe("AssetInspectorDetail 动作入口", () => {
     expect(onReplaceImage).toHaveBeenCalledWith(expect.objectContaining({ code: "CHR-001" }), file)
   })
 
-  test("造型与多视图在检查器内管理，关联分镜段可直达", () => {
-    const identity: RegistryIdentity = {
-      entity_id: "ENT-CHR-001", base_code: "CHR-001", kind: "character", canonical_name: "叶飞",
-      names: [{ text: "叶飞", kind: "canonical", chapter: 1 }], marks: [],
-    }
-    const look: RegistryLook = {
-      uid: "LK-1", entity_id: "ENT-CHR-001", look_id: "CHR-001", variant_type: "base", label: "青衫常服",
-      from: { chapter: 1, segment: 1 }, design_text: "青衫少年", variation_text: "", era: null, status: "active",
-    }
-    const onJumpSegment = vi.fn()
+  test("拖拽图片到预览视口直接触发 onReplaceImage 上传替换", () => {
+    const onReplaceImage = vi.fn()
+    render(<AssetInspectorDetail asset={makeAsset()} onReplaceImage={onReplaceImage} />)
+
+    const file = new File(["x"], "drop.png", { type: "image/png" })
+    fireEvent.drop(screen.getByText("待生成"), { dataTransfer: { files: [file] } })
+
+    expect(onReplaceImage).toHaveBeenCalledTimes(1)
+    expect(onReplaceImage).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "CHR-001", target_role: "appearance" }),
+      file,
+    )
+  })
+
+  test("三段 Tab 渲染且区块唯一呈现：造型上下文条唯一、档案区块唯一", () => {
     render(
       <AssetInspectorDetail
         asset={makeAsset()}
+        identities={[makeIdentity()]}
+        looks={[makeLook()]}
         project="/p/demo"
-        identities={[identity]}
-        looks={[look]}
         onSaved={vi.fn()}
-        onJumpSegment={onJumpSegment}
-        storyboardSegments={[{ segment_id: 3, chapter: 1, duration_label: "10s", duration_sec: 10, shot_count: 1, full_prompt: "", ref_images: [{ slot: "Image1", code: "CHR-001", name: "叶飞" }] }]}
       />,
     )
-    const refsTab = screen.getByRole("tab", { name: "版本与引用" })
-    fireEvent.mouseDown(refsTab)
-    fireEvent.click(refsTab)
-    fireEvent.click(screen.getByRole("button", { name: "段 3" }))
-    expect(onJumpSegment).toHaveBeenCalledWith(3)
-    expect(screen.getByText("青衫常服")).toBeTruthy()
-    expect(screen.getByRole("button", { name: "新增造型" })).toBeEnabled()
+
+    expect(screen.getByRole("tab", { name: "提示词" })).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "档案与特征" })).toBeTruthy()
+    expect(screen.getByRole("tab", { name: /版本与引用/ })).toBeTruthy()
+
+    // 造型选择收敛到区 1 唯一一份（R4：删除 Tab1 / Tab2 重复 Look 选择器）
+    expect(screen.getAllByRole("group", { name: "造型 / 状态" })).toHaveLength(1)
+    expect(screen.getAllByRole("button", { name: "+ 新增造型" })).toHaveLength(1)
+
+    openTab("档案与特征")
+    // 特征 / 音色 / 行为锁收敛到「档案与特征」唯一呈现（R4：删除 Tab1 重复区块）
+    expect(screen.getAllByText("基础设定")).toHaveLength(1)
+    expect(screen.getAllByText("角色特征与声音档案")).toHaveLength(1)
   })
 
-  test("默认 Tab 展示更新时间、音色、持久特征与 R2 全身徽章", () => {
+  test("档案与特征 Tab 展示更新时间、音色、持久特征与 R2 全身徽章", () => {
     const identity: RegistryIdentity = {
       entity_id: "ENT-CHR-001",
       base_code: "CHR-001",
@@ -187,95 +204,209 @@ describe("AssetInspectorDetail 动作入口", () => {
     }
     render(<AssetInspectorDetail asset={makeAsset()} identities={[identity]} />)
 
-    expect(screen.getByText("上次更新：刚刚")).toBeTruthy()
+    expect(screen.getByText("更新于 刚刚")).toBeTruthy()
+
+    openTab("档案与特征")
     expect(screen.getByText(/Voice: low and clear/)).toBeTruthy()
     expect(screen.getAllByText("左肩微塌").length).toBeGreaterThan(0)
     expect(screen.getByText("R2 全身")).toBeTruthy()
     expect(screen.getAllByText("left shoulder droops").length).toBeGreaterThan(0)
   })
 
-  test("切换资产或刷新 master_prompt 时同步 textarea 草稿", () => {
+  test("dirty 草稿不随 master_prompt 刷新被覆盖，切资产才回填新提示词", () => {
     const { rerender } = render(<AssetInspectorDetail asset={makeAsset({ master_prompt: "第一版母图" })} />)
     const textarea = screen.getByLabelText("叶飞 的母图提示词") as HTMLTextAreaElement
     fireEvent.change(textarea, { target: { value: "未保存草稿" } })
     expect(textarea.value).toBe("未保存草稿")
 
     rerender(<AssetInspectorDetail asset={makeAsset({ master_prompt: "第二版母图" })} />)
-    expect(textarea.value).toBe("第二版母图")
+    // R6：后端轮询刷新 initialPrompt 不静默覆盖用户正在编辑的草稿
+    expect(textarea.value).toBe("未保存草稿")
 
     rerender(<AssetInspectorDetail asset={makeAsset({ code: "CHR-002", name: "张超", master_prompt: "张超母图" })} />)
     expect((screen.getByLabelText("张超 的母图提示词") as HTMLTextAreaElement).value).toBe("张超母图")
   })
 
-  test("切换背面视角后上传写入精确 target_role / target_look_uid / target_prompt", () => {
-    const identity: RegistryIdentity = {
-      entity_id: "ENT-CHR-001", base_code: "CHR-001", kind: "character", canonical_name: "叶飞", names: [], marks: [],
-    }
-    const look: RegistryLook = {
-      uid: "LK-1", entity_id: "ENT-CHR-001", look_id: "CHR-001", variant_type: "base", label: "青衫常服",
-      from: { chapter: 1, segment: 1 }, design_text: "青衫少年", variation_text: "", era: null, status: "active",
-    }
-    const onReplaceImage = vi.fn()
+  test("切视角保留未保存草稿，生成前先自动保存脏草稿再回调 onGenerate", async () => {
+    const updatePrompt = vi.spyOn(api, "updateAssetPrompt").mockResolvedValue({ ok: true } as never)
+    const onGenerate = vi.fn()
     render(
       <AssetInspectorDetail
-        asset={makeAsset({ has_prompt: false, master_prompt: "", view_prompts: { appearance: "hero", back: "back prompt" } })}
-        identities={[identity]}
-        looks={[look]}
-        onReplaceImage={onReplaceImage}
+        asset={makeAsset({ view_prompts: { appearance: "基线提示", back: "背面提示" } })}
+        identities={[makeIdentity()]}
+        looks={[makeLook()]}
+        project="/p/demo"
+        onGenerate={onGenerate}
+        onSaved={vi.fn()}
       />,
     )
 
-    fireEvent.click(screen.getByRole("button", { name: /背面/ }))
-    const file = new File(["x"], "back.png", { type: "image/png" })
-    fireEvent.change(screen.getByLabelText("选择 叶飞 的替换图文件"), { target: { files: [file] } })
+    const textarea = screen.getByLabelText("叶飞 的母图提示词") as HTMLTextAreaElement
+    expect(textarea.value).toBe("基线提示")
+    fireEvent.change(textarea, { target: { value: "手工改过的提示" } })
 
-    expect(onReplaceImage).toHaveBeenCalledWith(expect.objectContaining({
-      code: "CHR-001",
-      target_role: "back",
-      target_look_uid: "LK-1",
-      target_prompt: "back prompt",
-    }), file)
+    fireEvent.click(screen.getByRole("button", { name: /^全身正面/ }))
+    expect((screen.getByLabelText("叶飞 的母图提示词") as HTMLTextAreaElement).value).not.toBe("手工改过的提示")
+
+    // 切回原视角：草稿缓存回填，未保存修改不丢
+    fireEvent.click(screen.getByRole("button", { name: /^半身母图/ }))
+    expect((screen.getByLabelText("叶飞 的母图提示词") as HTMLTextAreaElement).value).toBe("手工改过的提示")
+    expect(screen.getByText(/将自动保存修改并生成/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole("button", { name: "AI 生成" }))
+    await waitFor(() =>
+      expect(updatePrompt).toHaveBeenCalledWith(expect.objectContaining({
+        project: "/p/demo",
+        code: "CHR-001",
+        role: "appearance",
+        look_uid: "LK-1",
+        prompt: "手工改过的提示",
+      })),
+    )
+    await waitFor(() => expect(onGenerate).toHaveBeenCalledTimes(1))
+    expect(onGenerate).toHaveBeenCalledWith(expect.objectContaining({
+      target_role: "appearance",
+      target_prompt: "手工改过的提示",
+    }))
   })
 
-  test("背面视角待审媒体可就地通过审图", async () => {
-    const review = vi.spyOn(api, "reviewAssetMedia").mockResolvedValue({} as AssetMediaItemResponse)
-    const identity: RegistryIdentity = {
-      entity_id: "ENT-CHR-001", base_code: "CHR-001", kind: "character", canonical_name: "叶飞", names: [], marks: [],
-    }
-    const look: RegistryLook = {
-      uid: "LK-1", entity_id: "ENT-CHR-001", look_id: "CHR-001", variant_type: "base", label: "青衫常服",
-      from: { chapter: 1, segment: 1 }, design_text: "青衫少年", variation_text: "", era: null, status: "active",
-    }
-    const entry: AssetMediaItemResponse = {
-      look_uid: "LK-1", role: "back", media_id: "MED-BACK", object_id: "OBJ-BACK", version: 1,
-      sha256: "b".repeat(64), file: "assets/objects/back.png", status: "needs_review", integrity: "ok", video_ready: false,
-    }
+  test("生成前保存脏草稿失败时中止生图，绝不拿未保存提示词付费", async () => {
+    const updatePrompt = vi.spyOn(api, "updateAssetPrompt").mockRejectedValue(new Error("保存失败"))
+    const onGenerate = vi.fn()
+    render(
+      <AssetInspectorDetail
+        asset={makeAsset({ view_prompts: { appearance: "基线提示" } })}
+        identities={[makeIdentity()]}
+        looks={[makeLook()]}
+        project="/p/demo"
+        onGenerate={onGenerate}
+        onSaved={vi.fn()}
+      />,
+    )
+
+    fireEvent.change(screen.getByLabelText("叶飞 的母图提示词"), { target: { value: "未保存草稿" } })
+    fireEvent.click(screen.getByRole("button", { name: "AI 生成" }))
+
+    await waitFor(() => expect(updatePrompt).toHaveBeenCalledTimes(1))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(onGenerate).not.toHaveBeenCalled()
+  })
+
+  test("版本栈对非主图条目提供「设为主图」，点击走 api.setAssetHero", async () => {
+    const setHero = vi.spyOn(api, "setAssetHero").mockResolvedValue({} as AssetMediaItemResponse)
     const onSaved = vi.fn()
     render(
       <AssetInspectorDetail
-        asset={makeAsset({ view_prompts: { appearance: "hero", back: "back prompt" } })}
-        identities={[identity]}
-        looks={[look]}
+        asset={makeAsset()}
+        identities={[makeIdentity()]}
+        looks={[makeLook()]}
         project="/p/demo"
-        mediaIndex={{ "LK-1": { back: [entry] } }}
+        mediaIndex={{
+          "LK-1": {
+            appearance: [
+              makeMedia({ version: 1, created_at: "2099-01-01T00:00:00Z" }),
+              makeMedia({ version: 2, media_id: "MED-2", is_hero: true, created_at: "2099-01-01T01:00:00Z" }),
+            ],
+          },
+        }}
         onSaved={onSaved}
       />,
     )
 
-    fireEvent.click(screen.getByRole("button", { name: /背面/ }))
-    fireEvent.click(screen.getByRole("button", { name: "通过审图" }))
+    openTab(/版本与引用/)
+    expect(screen.getByText("当前主图")).toBeTruthy()
 
-    await waitFor(() => expect(review).toHaveBeenCalledWith("/p/demo", expect.objectContaining({
-      lookUid: "LK-1",
-      mediaId: "MED-BACK",
-      role: "back",
-      decision: "approve",
-      expectedSha256: "b".repeat(64),
-    })))
-    expect(onSaved).toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", { name: "设为主图" }))
+    await waitFor(() =>
+      expect(setHero).toHaveBeenCalledWith("/p/demo", { lookUid: "LK-1", mediaId: "MED-1" }),
+    )
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
   })
 
-  test("角色黄金三槽平铺，特殊侧颜与上游母板默认折叠", () => {
+  test("点击预览视口触发 onLightbox，负载为当前视角的 url/name/subtitle", () => {
+    const onLightbox = vi.fn()
+    render(
+      <AssetInspectorDetail
+        asset={makeAsset()}
+        identities={[makeIdentity()]}
+        looks={[makeLook()]}
+        mediaIndex={{ "LK-1": { appearance: [makeMedia()] } }}
+        onLightbox={onLightbox}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole("img", { name: "叶飞" }))
+
+    expect(onLightbox).toHaveBeenCalledWith({
+      url: "/assets/objects/appearance.png",
+      name: "叶飞",
+      subtitle: "半身母图",
+    })
+  })
+
+  test("造型上下文条可切换 Look，子造型独立提示词优先且继承基线追加变化限定", () => {
+    const base = makeLook({
+      label: "常服",
+      view_prompts: { appearance: "常服半身", back: "常服背面" },
+    })
+    const damaged = makeLook({
+      uid: "LK-2",
+      look_id: "CHR-001-S1",
+      variant_type: "state",
+      label: "战损",
+      parent_uid: "LK-1",
+      variation_text: "袖口撕裂带血",
+      view_prompts: { appearance: "战损半身", full_body_proportion: "战损全身独立稿" },
+    })
+    const outfit = makeLook({
+      uid: "LK-3",
+      look_id: "CHR-001-O1",
+      variant_type: "outfit",
+      label: "换装A",
+      parent_uid: "LK-1",
+      design_text: "白袍金纹",
+      view_prompts: { appearance: "换装A半身" },
+    })
+    render(
+      <AssetInspectorDetail
+        asset={makeAsset({
+          view_prompts: { appearance: "资产半身基线", back: "资产背面基线" },
+        })}
+        project="/p/demo"
+        identities={[makeIdentity()]}
+        looks={[base, damaged, outfit]}
+        onSaved={vi.fn()}
+      />,
+    )
+
+    const lookGroup = screen.getByRole("group", { name: "造型 / 状态" })
+    const heading = screen.getByRole("heading", { name: /生图提示词/ })
+    expect(lookGroup.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const textarea = screen.getByLabelText("叶飞 的母图提示词") as HTMLTextAreaElement
+    expect(textarea.value).toBe("常服半身")
+
+    fireEvent.click(within(lookGroup).getByRole("button", { name: "战损" }))
+    expect(textarea.value).toBe("战损半身")
+    fireEvent.click(screen.getByRole("button", { name: /^全身正面/ }))
+    expect(textarea.value).toBe("战损全身独立稿")
+
+    fireEvent.click(screen.getByRole("button", { name: /^全身背面/ }))
+    expect(textarea.value).toContain("资产背面基线")
+    expect(textarea.value).toContain("【当前造型：战损 / 袖口撕裂带血】")
+    expect(textarea.value).not.toContain("常服背面")
+
+    fireEvent.click(within(lookGroup).getByRole("button", { name: "换装A" }))
+    expect(textarea.value).toContain("资产背面基线")
+    expect(textarea.value).toContain("【当前造型：换装A / 白袍金纹】")
+
+    // 「+ 新增造型」按钮位于造型 group 之外的右侧（design.md §3.1），用 screen 级查询
+    fireEvent.click(screen.getByRole("button", { name: "+ 新增造型" }))
+    expect(screen.getByRole("dialog")).toBeTruthy()
+  })
+
+  test("角色黄金三槽平铺，补充视角与设定母板默认折叠", () => {
     expect(PRIMARY_VIEW_ROLES_BY_KIND).toEqual({
       character: ["appearance", "full_body_proportion", "back"],
       scene: ["location", "location_reverse"],
@@ -311,80 +442,115 @@ describe("AssetInspectorDetail 动作入口", () => {
 
     const primaryGroup = screen.getByRole("group", { name: "生图视角" })
     expect(within(primaryGroup).getAllByRole("button")).toHaveLength(3)
-    expect(within(primaryGroup).getByRole("button", { name: /母图 · 半身锁脸/ })).toBeTruthy()
+    expect(within(primaryGroup).getByRole("button", { name: /半身母图/ })).toBeTruthy()
     expect(within(primaryGroup).getByRole("button", { name: /^全身正面/ })).toBeTruthy()
     expect(within(primaryGroup).getByRole("button", { name: /^全身背面/ })).toBeTruthy()
-    expect(screen.queryByRole("button", { name: /3\/4 侧颜|状态\/战损视图/ })).toBeNull()
+    expect(screen.queryByRole("button", { name: /特征侧颜|多格设定母板/ })).toBeNull()
 
-    const summary = screen.getByText("特殊侧颜与上游母板（按需展开）")
-    const details = summary.closest("details") as HTMLDetailsElement
-    expect(details).not.toHaveAttribute("open")
-    expect(within(details).getByText("特征侧颜 · 仅单侧刀疤/独眼罩/异色瞳/单侧发饰等非对称特征开启")).toBeTruthy()
-    expect(within(details).getByText(/上游设定母板 · 非 QA · 不投视频 · 仅作外部出图拆图底板/)).toBeTruthy()
+    const expand = screen.getByRole("button", { name: "补充视角与设定母板" })
+    expect(expand.getAttribute("aria-expanded")).toBe("false")
+    fireEvent.click(expand)
+    expect(expand.getAttribute("aria-expanded")).toBe("true")
+    expect(screen.getByRole("button", { name: /特征侧颜/ })).toBeTruthy()
+    expect(screen.getByRole("button", { name: /多格设定母板/ })).toBeTruthy()
     expect(within(primaryGroup).queryByRole("button", { name: /特征侧颜/ })).toBeNull()
-    expect(within(primaryGroup).queryByRole("button", { name: /上游设定母板/ })).toBeNull()
+
+    // 上游母板选中后底部 1 行提示条只给规格语义，不再硬塞长规格进胶囊
+    fireEvent.click(screen.getByRole("button", { name: /多格设定母板/ }))
+    expect(screen.getByText("仅作拆图参考，不直接用于视频生成")).toBeTruthy()
   })
 
-  test("Tab1 顶部 Look 可切换，子造型独立提示词优先且继承基线追加变化限定", () => {
-    const base = makeLook({
-      label: "常服",
-      view_prompts: { appearance: "常服半身", back: "常服背面" },
-    })
-    const damaged = makeLook({
-      uid: "LK-2",
-      look_id: "CHR-001-S1",
-      variant_type: "state",
-      label: "战损",
-      parent_uid: "LK-1",
-      variation_text: "袖口撕裂带血",
-      view_prompts: { appearance: "战损半身", full_body_proportion: "战损全身独立稿" },
-    })
-    const outfit = makeLook({
-      uid: "LK-3",
-      look_id: "CHR-001-O1",
-      variant_type: "outfit",
-      label: "换装A",
-      parent_uid: "LK-1",
-      design_text: "白袍金纹",
-      view_prompts: { appearance: "换装A半身" },
-    })
+  test("切换背面视角后上传写入精确 target_role / target_look_uid / target_prompt", () => {
+    const identity: RegistryIdentity = {
+      entity_id: "ENT-CHR-001", base_code: "CHR-001", kind: "character", canonical_name: "叶飞", names: [], marks: [],
+    }
+    const look: RegistryLook = {
+      uid: "LK-1", entity_id: "ENT-CHR-001", look_id: "CHR-001", variant_type: "base", label: "青衫常服",
+      from: { chapter: 1, segment: 1 }, design_text: "青衫少年", variation_text: "", era: null, status: "active",
+    }
+    const onReplaceImage = vi.fn()
     render(
       <AssetInspectorDetail
-        asset={makeAsset({
-          view_prompts: { appearance: "资产半身基线", back: "资产背面基线" },
-        })}
-        project="/p/demo"
-        identities={[makeIdentity()]}
-        looks={[base, damaged, outfit]}
-        onSaved={vi.fn()}
+        asset={makeAsset({ has_prompt: false, master_prompt: "", view_prompts: { appearance: "hero", back: "back prompt" } })}
+        identities={[identity]}
+        looks={[look]}
+        onReplaceImage={onReplaceImage}
       />,
     )
 
-    const lookGroup = screen.getByRole("group", { name: "Look 状态/换装" })
-    const heading = screen.getByRole("heading", { name: "生图提示词" })
-    expect(lookGroup.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    const textarea = screen.getByLabelText("叶飞 的母图提示词") as HTMLTextAreaElement
-    expect(textarea.value).toBe("常服半身")
+    fireEvent.click(screen.getByRole("button", { name: /背面/ }))
+    const file = new File(["x"], "back.png", { type: "image/png" })
+    fireEvent.change(screen.getByLabelText("选择 叶飞 的替换图文件"), { target: { files: [file] } })
 
-    fireEvent.click(within(lookGroup).getByRole("button", { name: "战损" }))
-    expect(textarea.value).toBe("战损半身")
-    fireEvent.click(screen.getByRole("button", { name: /^全身正面/ }))
-    expect(textarea.value).toBe("战损全身独立稿")
-
-    fireEvent.click(screen.getByRole("button", { name: /^全身背面/ }))
-    expect(textarea.value).toContain("资产背面基线")
-    expect(textarea.value).toContain("【当前造型：战损 / 袖口撕裂带血】")
-    expect(textarea.value).not.toContain("常服背面")
-
-    fireEvent.click(within(lookGroup).getByRole("button", { name: "换装A" }))
-    expect(textarea.value).toContain("资产背面基线")
-    expect(textarea.value).toContain("【当前造型：换装A / 白袍金纹】")
-
-    fireEvent.click(within(lookGroup).getByRole("button", { name: "[+ 新增状态/换装]" }))
-    expect(screen.getByRole("dialog")).toBeTruthy()
+    expect(onReplaceImage).toHaveBeenCalledWith(expect.objectContaining({
+      code: "CHR-001",
+      target_role: "back",
+      target_look_uid: "LK-1",
+      target_prompt: "back prompt",
+    }), file)
   })
 
-  test("当前 Look 至少两张真实单图时渲染零算力像素拼图 QA 区", () => {
+  test("背面缺少前置视角时禁用 AI 生成并提示补齐，上传替换保持可用", () => {
+    const identity = makeIdentity()
+    const look = makeLook()
+    const onGenerate = vi.fn()
+    const props = {
+      asset: makeAsset({ view_prompts: { appearance: "半身母图", back: "背面提示词" } }),
+      identities: [identity],
+      looks: [look],
+      onGenerate,
+      onReplaceImage: vi.fn(),
+    }
+    const view = render(<AssetInspectorDetail {...props} />)
+
+    fireEvent.click(screen.getByRole("button", { name: /^全身背面/ }))
+    expect(screen.getByText(/背面生成需先补齐「全身正面」前置视角；AI 生成前请先补齐前置视角，外部手工生图可直接上传/)).toBeTruthy()
+    expect(screen.getByRole("button", { name: "AI 生成" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "上传替换" })).toBeEnabled()
+
+    view.rerender(
+      <AssetInspectorDetail
+        {...props}
+        mediaIndex={{
+          "LK-1": {
+            full_body_proportion: [makeMedia({
+              role: "full_body_proportion",
+              media_id: "MED-FULL-ONLY",
+              file: "assets/objects/full-body-only.png",
+              status: "needs_review",
+            })],
+          },
+        }}
+      />,
+    )
+    expect(screen.getByText(/背面生成需先补齐「半身母图」前置视角；AI 生成前请先补齐前置视角，外部手工生图可直接上传/)).toBeTruthy()
+    expect(screen.getByRole("button", { name: "AI 生成" })).toBeDisabled()
+
+    view.rerender(
+      <AssetInspectorDetail
+        {...props}
+        mediaIndex={{
+          "LK-1": {
+            appearance: [makeMedia()],
+            full_body_proportion: [makeMedia({
+              role: "full_body_proportion",
+              media_id: "MED-FULL",
+              file: "assets/objects/full-body.png",
+              status: "needs_review",
+            })],
+          },
+        }}
+      />,
+    )
+    expect(screen.queryByText(/背面生成需先补齐「全身正面」前置视角/)).toBeNull()
+    expect(screen.getByRole("button", { name: "AI 生成" })).toBeEnabled()
+    expect(screen.getByRole("img", { name: "半身母图参考缩略图" })).toBeTruthy()
+    expect(screen.getByRole("img", { name: "全身正面参考缩略图" })).toBeTruthy()
+    expect(screen.getByRole("link", { name: "下载半身母图参考" })).toBeTruthy()
+    expect(screen.getByRole("link", { name: "下载全身正面参考" })).toBeTruthy()
+  })
+
+  test("当前 Look 至少两张真实单图时渲染多视图拼图对比折叠面板", () => {
     render(
       <AssetInspectorDetail
         asset={makeAsset()}
@@ -403,72 +569,12 @@ describe("AssetInspectorDetail 动作入口", () => {
       />,
     )
 
-    const summary = screen.getByText("真实像素一致性拼图（零算力 QA）")
+    const summary = screen.getByText("多视图拼图对比")
     const details = summary.closest("details") as HTMLDetailsElement
     fireEvent.click(summary)
     expect(within(details).getAllByRole("img")).toHaveLength(2)
-    expect(within(details).getByRole("img", { name: "母图 · 半身锁脸 真实像素缩略图" })).toBeTruthy()
+    expect(within(details).getByRole("img", { name: "半身母图 真实像素缩略图" })).toBeTruthy()
     expect(within(details).getByRole("img", { name: "全身正面 真实像素缩略图" })).toBeTruthy()
     expect(within(details).getByRole("button", { name: "导出拼图 PNG" })).toBeEnabled()
-  })
-
-  test("背面缺少全身正面时禁用 AI 串联生成但上传保持可用", () => {
-    const identity = makeIdentity()
-    const look = makeLook()
-    const onGenerate = vi.fn()
-    const props = {
-      asset: makeAsset({ view_prompts: { appearance: "半身母图", back: "背面提示词" } }),
-      identities: [identity],
-      looks: [look],
-      onGenerate,
-      onReplaceImage: vi.fn(),
-    }
-    const view = render(<AssetInspectorDetail {...props} />)
-
-    fireEvent.click(screen.getByRole("button", { name: /全身背面/ }))
-    expect(screen.getByText("需先有「全身正面」，才能与半身母图串联生成背面（外部手工图生图可直接上传）")).toBeTruthy()
-    expect(screen.getByRole("button", { name: "AI 生成" })).toBeDisabled()
-    expect(screen.getByRole("button", { name: "上传" })).toBeEnabled()
-
-    view.rerender(
-      <AssetInspectorDetail
-        {...props}
-        mediaIndex={{
-          "LK-1": {
-            full_body_proportion: [makeMedia({
-              role: "full_body_proportion",
-              media_id: "MED-FULL-ONLY",
-              file: "assets/objects/full-body-only.png",
-              status: "needs_review",
-            })],
-          },
-        }}
-      />,
-    )
-    expect(screen.getByText("需先有「半身母图」，才能与全身正面串联生成背面（外部手工图生图可直接上传）")).toBeTruthy()
-    expect(screen.getByRole("button", { name: "AI 生成" })).toBeDisabled()
-
-    view.rerender(
-      <AssetInspectorDetail
-        {...props}
-        mediaIndex={{
-          "LK-1": {
-            appearance: [makeMedia()],
-            full_body_proportion: [makeMedia({
-              role: "full_body_proportion",
-              media_id: "MED-FULL",
-              file: "assets/objects/full-body.png",
-              status: "needs_review",
-            })],
-          },
-        }}
-      />,
-    )
-    expect(screen.queryByText("需先有「全身正面」，才能与半身母图串联生成背面（外部手工图生图可直接上传）")).toBeNull()
-    expect(screen.getByRole("button", { name: "AI 生成" })).toBeEnabled()
-    expect(screen.getByRole("img", { name: "半身母图参考缩略图" })).toBeTruthy()
-    expect(screen.getByRole("img", { name: "全身正面参考缩略图" })).toBeTruthy()
-    expect(screen.getByRole("link", { name: "下载半身母图参考" })).toBeTruthy()
-    expect(screen.getByRole("link", { name: "下载全身正面参考" })).toBeTruthy()
   })
 })

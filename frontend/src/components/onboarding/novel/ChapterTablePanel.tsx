@@ -745,7 +745,7 @@ export function ChapterTablePanel({
   const [focusSegmentId, setFocusSegmentId] = React.useState<number | null>(null)
   // 资产页：选中卡片 → 右检查器展开身份 / 提示词 / 引用清单
   const [selectedAssetCode, setSelectedAssetCode] = React.useState<string | null>(null)
-  const [assetLightbox, setAssetLightbox] = React.useState<AssetListItem | null>(null)
+  const [assetLightbox, setAssetLightbox] = React.useState<{ url: string; name: string; subtitle?: string } | null>(null)
 
   React.useEffect(() => {
     if (!project) return
@@ -2416,9 +2416,8 @@ export function ChapterTablePanel({
             organizations={assetLists?.[currentEp]?.organizations ?? {}}
             storyboardSegments={storyboardSegments}
             onSaved={() => void refreshAssetStage()}
-            onLightbox={(item) => {
-              setSelectedAssetCode(item.code)
-              setAssetLightbox(item)
+            onLightbox={(payload) => {
+              setAssetLightbox(payload)
             }}
             onJumpSegment={(segmentId) => {
               setDetailTab("storyboard")
@@ -2997,9 +2996,13 @@ export function ChapterTablePanel({
 
       <Dialog open={assetLightbox !== null} onOpenChange={(open) => { if (!open) setAssetLightbox(null) }}>
         <DialogContent className="max-w-3xl overflow-hidden p-0">
-          {assetLightbox?.image_url ? (
-            <div className="flex min-h-[320px] items-center justify-center bg-stage p-4">
-              <img src={assetLightbox.image_url} alt={assetLightbox.name} className="max-h-[80vh] max-w-full object-contain" />
+          {assetLightbox?.url ? (
+            <div className="flex min-h-[320px] flex-col items-center justify-center gap-2 bg-stage p-4">
+              <img src={assetLightbox.url} alt={assetLightbox.name} className="max-h-[80vh] max-w-full object-contain" />
+              <div className="flex items-center gap-2">
+                <span className="text-ui-label font-medium text-foreground">{assetLightbox.name}</span>
+                {assetLightbox.subtitle ? <span className="rounded-md bg-secondary px-2 py-0.5 text-ui-micro text-body-ink">{assetLightbox.subtitle}</span> : null}
+              </div>
             </div>
           ) : null}
         </DialogContent>

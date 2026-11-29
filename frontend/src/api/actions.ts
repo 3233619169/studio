@@ -247,12 +247,15 @@ export interface AssetImageJobEnqueueResult {
 /**
  * 内容寻址媒体 URL：`assets/objects/<sha256>.<ext>` → `/assets/objects/<basename>`。
  * 其它相对路径原样挂到站点根；空串返回空串，绝不合成 legacy ref 路径。
+ * 传 `project` 时为 objects 路径追加 `?project=` 多项目作用域查询参数（C-MEDIA-OBJECT-URL@1）。
  */
-export function mediaObjectUrl(file: string): string {
+export function mediaObjectUrl(file: string, project?: string): string {
   const rel = (file || '').replace(/^\/+/, '')
   if (!rel) return ''
   const prefix = 'assets/objects/'
-  return rel.startsWith(prefix) ? `/assets/objects/${rel.slice(prefix.length)}` : `/${rel}`
+  const base = rel.startsWith(prefix) ? `/assets/objects/${rel.slice(prefix.length)}` : `/${rel}`
+  if (!project || !base.startsWith('/assets/objects/')) return base
+  return `${base}?project=${encodeURIComponent(project)}`
 }
 
 const ASSET_KIND_PURPOSE: Record<string, string> = {
@@ -334,7 +337,7 @@ function latestIso(...values: Array<string | null | undefined>): string {
  * 渲染，这里从 identities/looks/media_index 确定性派生兼容视图；
  * 媒体 URL 一律走 `mediaObjectUrl`，不拼 `/assets/ref/`。
  */
-export function deriveAssetItems(resp: AssetListV2Response): AssetListItem[] {
+export function deriveAssetItems(resp: AssetListV2Response, project?: string): AssetListItem[] {
   const identities = resp.identities ?? []
   const looks = resp.looks ?? []
   const mediaIndex = resp.media_index ?? {}
@@ -419,7 +422,7 @@ export function deriveAssetItems(resp: AssetListV2Response): AssetListItem[] {
       state: stateOf(hasImage, firstChapter),
       inherit_from_chapter: hasImage && requestChapter > firstChapter ? firstChapter : null,
       has_image: hasImage,
-      image_url: baseEntry ? mediaObjectUrl(baseEntry.file) : '',
+      image_url: baseEntry ? mediaObjectUrl(baseEntry.file, project) : '',
       video_ready: Boolean(baseEntry?.video_ready),
       has_video_ready: Boolean(baseEntry?.video_ready),
       master_prompt: masterPrompt,
@@ -495,7 +498,7 @@ export function deriveAssetItems(resp: AssetListV2Response): AssetListItem[] {
         state: stateOf(Boolean(lookEntry), lookChapter),
         inherit_from_chapter: lookEntry && requestChapter > lookChapter ? lookChapter : null,
         has_image: Boolean(lookEntry),
-        image_url: lookEntry ? mediaObjectUrl(lookEntry.file) : '',
+        image_url: lookEntry ? mediaObjectUrl(lookEntry.file, project) : '',
         video_ready: Boolean(lookEntry?.video_ready),
         has_video_ready: Boolean(lookEntry?.video_ready),
         master_prompt: derivedLookPrompt,
@@ -687,7 +690,7 @@ export const api = {
       }),
       '获取资产清单失败',
     )
-    return { ...resp, items: deriveAssetItems(resp) } as AssetListV2Response & {
+    return { ...resp, items: deriveAssetItems(resp, dramaPath) } as AssetListV2Response & {
       items: AssetListItem[]
     }
   },
@@ -767,32 +770,7 @@ export const api = {
     }
     return data as unknown as AssetMediaItemResponse
   },
-  reviewAssetMedia(
-    project: string,
-    input: {
-      lookUid: string
-      mediaId: string
-      decision: 'approve' | 'reject' | 'approved' | 'rejected'
-      role?: MediaRole
-      reason?: string
-      expectedSha256?: string
-      expectedMediaRevision?: number
-      expectedRegistryRevision?: number
-    },
-  ) {
-    return post<AssetMediaItemResponse>('/api/assets/review', {
-      project,
-      drama: project,
-      look_uid: input.lookUid,
-      media_id: input.mediaId,
-      role: input.role ?? null,
-      decision: input.decision,
-      reason: input.reason ?? '',
-      expected_sha256: input.expectedSha256 ?? null,
-      expected_media_revision: input.expectedMediaRevision ?? null,
-      expected_registry_revision: input.expectedRegistryRevision ?? null,
-    })
-  },
+
   setAssetHero(
     project: string,
     input: { lookUid: string; mediaId: string; expectedMediaRevision?: number },

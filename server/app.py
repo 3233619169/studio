@@ -7,8 +7,9 @@ import asyncio
 import contextlib
 import os
 import re
+from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -212,10 +213,14 @@ def create_app() -> FastAPI:
 
 
     @app.get("/assets/objects/{filename}", response_class=FileResponse)
-    async def serve_object_asset(filename: str):
+    async def serve_object_asset(
+        filename: str,
+        project: Optional[str] = Query(None),
+        drama: Optional[str] = Query(None),
+    ):
         if not _OBJECT_FILENAME_RE.fullmatch(filename):
             raise HTTPException(status_code=404, detail="对象文件不存在")
-        project_dir = get_active_project_dir()
+        project_dir = get_active_project_dir(project or drama)
         file_path = resolve_under(project_dir, "assets", "objects", filename)
         if not file_path.is_file():
             raise HTTPException(status_code=404, detail="对象文件不存在")

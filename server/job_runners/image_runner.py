@@ -203,6 +203,7 @@ async def run_asset_image(ctx: JobContext) -> Dict[str, Any]:
         prompt=prompt,
         provenance_request_id=ctx.job_id,
         actor="worker",
+        auto_approve=True,
     )
     entry = next(
         (

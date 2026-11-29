@@ -777,8 +777,13 @@ def ingest(
     prompt: str = "",
     actor: str = "api",
     registry: Any = None,
+    auto_approve: bool = False,
 ) -> Dict[str, Any]:
-    """唯一媒体入库入口：Pillow sniff → sha256 内容寻址 → objects → `needs_review` + provenance。"""
+    """唯一媒体入库入口：Pillow sniff → sha256 内容寻址 → objects → `needs_review` + provenance。
+
+    `auto_approve=True` 时条目直接 `approved`（C-INGEST-AUTO-APPROVE@1）：provenance
+    记 `accepted`，并按角色互斥规则自动抢 hero / 将旧条目置 `superseded`。
+    """
     if registry is None:
         _check_not_migrating_lazy(project)
         reg = _load_registry_lazy(project, strict=True)
@@ -857,16 +862,35 @@ def ingest(
             ref_id=str(ref_id or ""),
             slot_eligible=SLOT_ELIGIBLE_DEFAULT[role] if slot_eligible is None else bool(slot_eligible),
             aspect_ratio=final_ratio,
-            status="needs_review",
+            status="approved" if auto_approve else "needs_review",
             integrity="ok",
             supersedes=supersedes,
             frame_key=fk,
             created_at=now_s,
-            reviewed_at=None,
+            reviewed_at=now_s if auto_approve else None,
             provenance_request_id=req_id,
             provider_policy=policy,  # type: ignore[arg-type]
         )
         lm.roles.setdefault(role, []).append(entry)
+        if auto_approve:
+            # C-INGEST-AUTO-APPROVE@1 互斥替换分支（均不含新条目自身）：帧角色按同
+            # frame_key 置 superseded；hero 角色直接抢占主图、历史同 role 条目保留
+            # approved（仅不再是 hero，供「版本与引用」一键切回）；其余视角同 role
+            # 旧 approved 条目置 superseded。
+            if role in ("first_frame", "last_frame") and fk is not None:
+                for other in lm.roles.get(role) or []:
+                    if (
+                        other.media_id != media_id
+                        and other.status == "approved"
+                        and other.frame_key == fk
+                    ):
+                        other.status = "superseded"
+            elif role in HERO_ROLES:
+                lm.hero_media_id = media_id
+            else:
+                for other in lm.roles.get(role) or []:
+                    if other.media_id != media_id and other.status == "approved":
+                        other.status = "superseded"
         mf.media_revision = int(mf.media_revision or 0) + 1
         save_manifest_v2(project, mf)
 
@@ -881,7 +905,7 @@ def ingest(
             "object_id": entry.object_id,
             "asset_code": look.look_id,
             "view": role,
-            "status": "needs_review",
+            "status": "accepted" if auto_approve else "needs_review",
             "provider_policy": policy,
             "prompt": prompt,
             "created_at": now_s,
@@ -896,20 +920,23 @@ def ingest(
         }
         _record_ops_provenance(project, [prov_row])
         entry_dict = entry.model_dump(mode="json")
+        ingest_payload: Dict[str, Any] = {
+            "look_uid": look_uid,
+            "role": role,
+            "media_id": media_id,
+            "object_id": entry.object_id,
+            "sha256": sha,
+            "version": next_version,
+            "reused_object": reused,
+            "provider_policy": policy,
+            "media_revision": mf.media_revision,
+        }
+        if auto_approve:
+            ingest_payload["status"] = "approved"
         _append_media_event(
             project,
             "media.ingest",
-            {
-                "look_uid": look_uid,
-                "role": role,
-                "media_id": media_id,
-                "object_id": entry.object_id,
-                "sha256": sha,
-                "version": next_version,
-                "reused_object": reused,
-                "provider_policy": policy,
-                "media_revision": mf.media_revision,
-            },
+            ingest_payload,
             actor=actor,
         )
         return {

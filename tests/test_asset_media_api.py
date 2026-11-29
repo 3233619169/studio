@@ -116,14 +116,17 @@ def test_upload_replace_reuses_object_and_bumps_version(client, tmp_path):
     item = AssetMediaItemResponse.model_validate(r1.json())
     assert item.look_uid == chr_base
     assert item.role == "appearance"
-    assert item.status == "needs_review"
+    # C-INGEST-AUTO-APPROVE@1：上传即自动生效（approved + accepted），hero 角色直接成为主图
+    assert item.status == "approved"
+    assert item.reviewed_at
+    assert item.is_hero is True
     assert item.version == 1
     assert item.sha256 == hashlib.sha256(png).hexdigest()
     assert item.file.startswith("assets/objects/")
     assert os.path.isfile(os.path.join(proj, item.file.replace("/", os.sep)))
-    assert item.video_ready is False
+    assert item.video_ready is True
 
-    # 同字节：复用对象文件、media_id 新、version+1
+    # 同字节：复用对象文件、media_id 新、version+1；新版本抢占 hero，旧条目保留 approved
     r2 = _upload(client, proj, chr_base, data=png, path="/api/assets/upload")
     assert r2.status_code == 200, r2.text
     item2 = AssetMediaItemResponse.model_validate(r2.json())
@@ -131,6 +134,12 @@ def test_upload_replace_reuses_object_and_bumps_version(client, tmp_path):
     assert item2.version == 2
     assert item2.file == item.file
     assert item2.sha256 == item.sha256
+    assert item2.status == "approved"
+    assert item2.is_hero is True
+    assert item2.video_ready is True
+    entries = asset_media.index(proj)[chr_base]["appearance"]
+    assert [e["status"] for e in entries] == ["approved", "approved"]
+    assert [e["is_hero"] for e in entries] == [False, True]
 
     r_empty = _upload(client, proj, chr_base, data=b"")
     assert r_empty.status_code == 400
@@ -140,7 +149,10 @@ def test_upload_replace_reuses_object_and_bumps_version(client, tmp_path):
 def test_review_approve_idempotent_hero_and_guards(client, tmp_path):
     proj, chr_base, _scn_base = _setup_project(tmp_path)
     item = AssetMediaItemResponse.model_validate(_upload(client, proj, chr_base).json())
+    assert item.status == "approved"
+    assert item.is_hero is True
 
+    # 同 media_id + 同决策重复审图：hero 不重复交换，仍只有一条 approved
     body = {
         "project": proj,
         "look_uid": chr_base,
@@ -153,7 +165,6 @@ def test_review_approve_idempotent_hero_and_guards(client, tmp_path):
     assert reviewed.status == "approved"
     assert reviewed.video_ready is True
 
-    # 同 media_id + 同决策重复调用：hero 不重复交换，仍只有一条 approved
     r_again = client.post("/api/assets/review", json={**body, "decision": "approved"})
     assert r_again.status_code == 200, r_again.text
     entries = asset_media.index(proj)[chr_base]["appearance"]
@@ -167,10 +178,18 @@ def test_review_approve_idempotent_hero_and_guards(client, tmp_path):
     assert r_hero.status_code == 200, r_hero.text
     assert AssetMediaItemResponse.model_validate(r_hero.json()).video_ready is True
 
-    # 未 approved 条目不能设为 hero -> 422 原样透传 code
+    # 未 approved 条目不能设为 hero -> 422 原样透传 code：
+    # 上传即自动生效后，先 reject 制造非 approved 条目再验证 guard
     fresh = AssetMediaItemResponse.model_validate(
         _upload(client, proj, chr_base, data=_png_bytes(32, 18, (200, 120, 40))).json()
     )
+    r_fresh_reject = client.post(
+        "/api/assets/review",
+        json={"project": proj, "look_uid": chr_base, "media_id": fresh.media_id, "decision": "reject"},
+    )
+    assert r_fresh_reject.status_code == 200, r_fresh_reject.text
+    assert r_fresh_reject.json()["status"] == "rejected"
+
     r_guard = client.post(
         "/api/assets/set-hero",
         json={"project": proj, "look_uid": chr_base, "media_id": fresh.media_id},
@@ -326,7 +345,10 @@ def test_asset_image_worker_mocks_provider(tmp_path, monkeypatch):
     media = result["media"]
     assert media["look_uid"] == chr_base
     assert media["role"] == "appearance"
-    assert media["status"] == "needs_review"
+    # C-INGEST-AUTO-APPROVE@1：worker 生图入库即自动生效并抢占主图
+    assert media["status"] == "approved"
+    assert media["is_hero"] is True
+    assert media["video_ready"] is True
     assert media["sha256"] == hashlib.sha256(png).hexdigest()
     assert os.path.isfile(os.path.join(proj, media["file"].replace("/", os.sep)))
 
@@ -373,3 +395,28 @@ def test_assets_objects_route_auth_and_404(tmp_path, monkeypatch):
         assert auth_client.get(f"/assets/objects/{sha}.png").status_code == 401
     finally:
         settings.auth_enabled = old_auth
+
+def test_assets_objects_route_scopes_by_project(tmp_path, monkeypatch):
+    """C-OBJECTS-ROUTE@1：`project`/`drama` 查询参数切换剧目目录，缺省回退激活项目。"""
+    proj, _chr_base, _scn_base = _setup_project(tmp_path)
+    other = str(tmp_path / "media_api_other_proj")
+    os.makedirs(os.path.join(other, "assets", "objects"), exist_ok=True)
+    png = _png_bytes()
+    sha = hashlib.sha256(png).hexdigest()
+    with open(os.path.join(other, "assets", "objects", f"{sha}.png"), "wb") as f:
+        f.write(png)
+
+    # 模拟激活项目为 proj；显式传剧目名时应切换到对应剧目目录
+    monkeypatch.setattr(
+        "server.app.get_active_project_dir",
+        lambda name=None: other if name == other else proj,
+    )
+    client = TestClient(create_app())
+    # 不带参数：回退激活项目 proj，对象文件不在 proj 下 -> 404
+    assert client.get(f"/assets/objects/{sha}.png").status_code == 404
+    # 显式 project=other：命中 other 剧目目录下的对象文件
+    assert client.get(f"/assets/objects/{sha}.png", params={"project": other}).status_code == 200
+    # drama 别名等价
+    assert client.get(f"/assets/objects/{sha}.png", params={"drama": other}).status_code == 200
+    # 未知剧目名按激活项目解析 -> 404
+    assert client.get(f"/assets/objects/{sha}.png", params={"project": "unknown-drama"}).status_code == 404
