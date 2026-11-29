@@ -43,8 +43,7 @@ def test_studio_core_packaging_and_zero_legacy_wiring():
         "export_openapi.py",
         "set_auth_password.py",
         "studio_rules_lint.py",
-        "verify_all.py",
-    ], f"scripts/ 只允许保留 6 个运维与门禁脚本，实际={scripts_py}"
+    ], f"scripts/ 只允许保留 5 个运维与门禁脚本，实际={scripts_py}"
     assert not (ROOT / "scripts" / "rules").exists()
     assert not (ROOT / "studio_core" / "legacy_h3.py").exists()
 

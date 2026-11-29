@@ -12,18 +12,15 @@
 
 用法：
     Web 项目台的「台账/分集」、剧本页、资产页与交付页直接调用本模块的
-    verify_project 纯函数；本模块不再提供命令行入口，也不解析 argv。
+    load 等纯函数；本模块不提供命令行入口，也不解析 argv。
 """
 
-import contextlib
 import copy
 import glob
-import io
 import json
 import os
 import re
 import sys
-from types import SimpleNamespace
 
 # Windows GBK 控制台/管道没有 ✓✗⚠⛔，重定向输出会 UnicodeEncodeError——统一转 UTF-8（3.7+）
 if hasattr(sys.stdout, "reconfigure"):
@@ -36,7 +33,7 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.join(_REPO_ROOT, "scripts")
 
 
-_OPS_SCRIPTS = ("verify_all.py", "clean_workspace.py", "check_import_layers.py",
+_OPS_SCRIPTS = ("clean_workspace.py", "check_import_layers.py",
                 "export_openapi.py", "set_auth_password.py", "studio_rules_lint.py")
 
 # 领域模块 → Web 工作台对应操作。产品只通过 Web 使用，不存在命令行入口；
@@ -93,26 +90,6 @@ def _i(x):
     except (TypeError, ValueError):
         return 0
 
-
-def _ints(seq):
-    out = set()
-    for x in seq or []:
-        try:
-            out.add(int(x))
-        except (TypeError, ValueError):
-            pass
-    return out
-
-
-def _junk(seq):
-    """seq 里读不出整数的条目：脏值不能静默丢（丢了就是「第 12 章没写完」被当成写完），要报出来。"""
-    out = []
-    for x in seq or []:
-        try:
-            int(x)
-        except (TypeError, ValueError):
-            out.append(x)
-    return out
 
 
 def path_of(project):
@@ -598,56 +575,6 @@ PROPS_TMPL = """# 道具提示词（所有关键道具都写在这一个文件�
 ```
 """
 
-
-def cmd_verify(args):
-    try:
-        d = load(args.project)
-    except LedgerBroken as e:
-        print(f"✗ {e}", file=sys.stderr)
-        return 2
-    if not d:
-        no_ledger(args.project)
-        return 2
-
-    files = sorted(glob.glob(os.path.join(args.project, "scripts", "ch-*.md")))
-    written = set()
-    for fp in files:
-        with open(fp, encoding="utf-8", errors="replace") as f:
-            for m in re.finditer(r"^##\s*第\s*(\d{1,4})\s*章", f.read(), re.M):
-                written.add(int(m.group(1)))
-
-    claimed = _ints(d.get("chapters_done"))
-    junk_claimed = _junk(d.get("chapters_done"))
-    problems = []
-    missing = sorted(written - claimed)
-    ghost = sorted(claimed - written)
-    if junk_claimed:
-        problems.append(f"chapters_done 里有读不出章号的脏值：{junk_claimed[:6]}"
-                        f"——这些章等于没登记，章号要写成整数")
-    if missing:
-        problems.append(f"剧本里写了但台账没记：{missing}")
-    if ghost:
-        problems.append(f"台账记了但剧本文件里找不到：{ghost}")
-
-    nums = sorted(written)
-    holes = [n for n in range(1, (max(nums) + 1 if nums else 1)) if n not in written]
-    if holes:
-        problems.append(f"章号有缺：{holes[:10]}")
-
-    if problems:
-        for p in problems:
-            print(f"✗ {p}")
-        return 1
-    print(f"✓ 台账与剧本一致：{len(written)} 章，无缺号")
-    return 0
-
-
-def verify_project(project):
-    """门禁纯函数：返回 (退出码, 输出文本)，不解析 argv。"""
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
-        rc = cmd_verify(SimpleNamespace(project=project))
-    return rc, buf.getvalue().strip()
 
 
 # 手写放行的痕迹码：`waive --undo` 也认它，重编译后要能把这条收回来。

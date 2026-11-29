@@ -76,11 +76,3 @@ def test_gate_modules_have_no_cli_main():
     assert not offenders, offenders
 
 
-def test_verify_all_calls_gate_functions_directly():
-    """verify_all 不能再有模块 main 适配器 / 子进程 CLI 通路。"""
-    path = os.path.join(ROOT, "scripts", "verify_all.py")
-    with open(path, encoding="utf-8") as handle:
-        text = handle.read()
-    for marker in ("_run_module_main", "child_cmd", "run_inproc", "subprocess"):
-        assert marker not in text, f"verify_all 仍含 CLI 适配层：{marker}"
-

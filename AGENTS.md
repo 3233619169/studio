@@ -25,7 +25,7 @@ The project root must only contain the core folders:
    `package_skill.py`, `release.py`, `check_consistency.py`, `studio_server.py`,
    desktop restart hooks, or any file whose only purpose was Skill distribution.
    Historical copies live under `.tmp/legacy-archive/`. The production rulebook
-   is `docs/production-rules.md`; the CLI checker is `scripts/verify_all.py`.
+   is `docs/production-rules.md`.
 
 ## 2. Mandatory Self-Cleaning Step (任务收尾自洁)
 
@@ -82,7 +82,7 @@ novel 原著 → episode plan 分集 → script draft 正式剧本 → storyboar
   (SQLite `studio.db`, script drafts, locks, archives).
 - `studio_core/` is the packaged deterministic domain/compile/validation/export engine
   and shared Pydantic v2 contracts (`studio_core/contracts.py`); `scripts/` holds only
-  6 ops/gate runners (`verify_all.py`, `check_import_layers.py`, `clean_workspace.py`,
+  5 ops/gate runners (`check_import_layers.py`, `clean_workspace.py`,
   `export_openapi.py`, `set_auth_password.py`, `studio_rules_lint.py`) and PowerShell
   wrappers; `server/` is the FastAPI app + worker consuming `studio_core` directly
   without `sys.path` hacks or `scripts/` compatibility shims; `frontend/` is the React workbench.
@@ -130,8 +130,9 @@ every edit.
    gate is the block in `CLAUDE.md` 测试与门禁: `pytest -q`, `pnpm test`,
    `pnpm run build`. A red worktree may stay; a red commit may not. If a gate
    cannot run (paid calls, missing env), say so instead of claiming it passed.
-   `verify_all.py` is the domain deliverable gate (剧本/分镜/台账), not the
-   code gate — do not substitute one for the other.
+   The offline domain deliverable gate (`verify_all.py`, 剧本/分镜/台账) was
+   retired on 2026-11-30 (Web 工作台 is the only entry now); the code gate above
+   is unchanged — do not substitute one for the other.
 3. **One commit, one logical change.** Atomic means one purpose, green on its
    own, revertable alone, and describable without "and". Group by logical
    change — never by file count, by directory, or by how long you edited. A

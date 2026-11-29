@@ -68,7 +68,7 @@ server/    FastAPI + Pydantic v2
    ├── db/        SQLAlchemy 2 ORM
    └── worker.py  独立 worker（SQLite lease）
 studio_core/  唯一确定性领域核心：编译、门禁、导出、契约
-scripts/      6 个运维/门禁运行器（verify_all、clean_workspace 等）
+scripts/      5 个运维/门禁运行器（clean_workspace、check_import_layers 等）
 migrations/   Alembic
 projects/     剧目真源与产物（数据，不入库）
 ```
@@ -97,7 +97,7 @@ docker compose start api worker
 ## Web 工作台（唯一入口）
 
 产品入口只有 Web：项目台 → 分集/剧本 → 分镜工作台 → 资产 → 交付。
-没有面向用户的 `studio` 命令；`studio_core` 由 FastAPI 进程和 `scripts/verify_all.py` 运维编排调用，门禁模块不提供模块级 `main()`。
+没有面向用户的 `studio` 命令；`studio_core` 由 FastAPI 进程直接调用，门禁模块不提供模块级 `main()`。
 
 ```powershell
 .\scripts\start_web.ps1
@@ -122,10 +122,10 @@ pnpm --dir frontend run api:check
 pnpm --dir frontend exec playwright test
 
 .\scripts\python.ps1 -m alembic upgrade head
-.\scripts\python.ps1 scripts\verify_all.py --self-test
+
 .\scripts\python.ps1 scripts\clean_workspace.py
 ```
 
-`tests/fixtures/golden` 是历史 2.0 输入样本，只供单元测试取用，不再是当前 Web 契约的验收基线；`verify_all --self-test` 核的是编排与参数透传，不再要求旧夹具全绿。
+`tests/fixtures/golden` 是历史 2.0 输入样本，只供单元测试取用，不再是当前 Web 契约的验收基线；离线交付验收 runner（verify_all）已于 2026-11-30 退役，门禁全部经 Web 工作台执行。
 
 Playwright 使用本机 Chrome（`channel: "chrome"`），不下载浏览器；9 条用例覆盖登录、建项目/导入、分集/剧本、分镜/出片 fail-fast、门禁/导出、管理台、深链路由、切页状态与提示词。后端基线见 `docs/test-baseline.md`；技术栈与实施状态见 `docs/webapp-techstack-plan-2026-11-22.md`。

@@ -13,7 +13,7 @@ server/  FastAPI + Pydantic v2（直接 import studio_core）
         ├── db/             SQLAlchemy 2 ORM + engines
         └── worker.py       独立任务 worker（SQLite lease）
 studio_core/            成包领域/编译/校验/导出核心（contracts.py, compilers.py, storyboard_compiler.py 等）
-scripts/                运维与门禁脚本（verify_all / check_import_layers / clean_workspace / export_openapi / studio_rules_lint / set_auth_password）与启动脚本
+scripts/                运维与门禁脚本（check_import_layers / clean_workspace / export_openapi / studio_rules_lint / set_auth_password）与启动脚本
 migrations/             Alembic
 projects/               剧目真源与产物
 frontend/dist/          构建产物，由 FastAPI 挂载
