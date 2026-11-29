@@ -299,19 +299,29 @@ describe("页面源码结构：旧画风区块已删除（C-STYLE-BLOCK-REMOVAL@
 })
 
 describe("弹窗源码结构：未锁形态不渲染锁定文案（C-STYLE-DIALOG-LOCK-TEXT@1 / R4）", () => {
-  test("hasLock 条件包裹 DialogDescription，且说明句逐字保留", () => {
+  test("hasLock 条件控制 description prop，且说明句逐字保留", () => {
     expect(DIALOG_SOURCE).toContain('const hasLock = lockedCode.trim() !== ""')
-    expect(DIALOG_SOURCE).toContain("{hasLock ? (")
+    // FormDialog 改造后：说明句经 FormDialog 的 description prop 传入，
+    // hasLock 条件决定「传 span 内容」还是「传 undefined」（未锁时不渲染）
+    expect(DIALOG_SOURCE).toContain("description={")
+    expect(DIALOG_SOURCE).toContain("hasLock ? (")
+    expect(DIALOG_SOURCE).toContain(": undefined")
 
-    const hasLockIndex = DIALOG_SOURCE.indexOf("{hasLock ? (")
-    const descriptionIndex = DIALOG_SOURCE.indexOf("<DialogDescription>")
-    expect(hasLockIndex).toBeGreaterThan(-1)
+    const descriptionPropIndex = DIALOG_SOURCE.indexOf("description={")
+    const hasLockIndex = DIALOG_SOURCE.indexOf("hasLock ? (")
+    const fallbackIndex = DIALOG_SOURCE.indexOf(": undefined")
+    expect(descriptionPropIndex).toBeGreaterThan(-1)
+    expect(hasLockIndex).toBeGreaterThan(descriptionPropIndex)
+    expect(fallbackIndex).toBeGreaterThan(hasLockIndex)
+
     // 说明句必须挂在条件分支内，未锁时不会渲染
-    expect(descriptionIndex).toBeGreaterThan(hasLockIndex)
+    const lockedText =
+      "当前锁定「${lockedLabel}」。换卡要先确认，之后的每一章都会按新画风走，已写好的章不受影响。"
+    const lockedTextIndex = DIALOG_SOURCE.indexOf(lockedText)
+    expect(lockedTextIndex).toBeGreaterThan(hasLockIndex)
+    expect(lockedTextIndex).toBeLessThan(fallbackIndex)
 
     // 有锁时的说明句与改造前逐字一致（R4.2）
-    expect(DIALOG_SOURCE).toContain(
-      "当前锁定「${lockedLabel}」。换卡要先确认，之后的每一章都会按新画风走，已写好的章不受影响。",
-    )
+    expect(DIALOG_SOURCE).toContain(lockedText)
   })
 })
