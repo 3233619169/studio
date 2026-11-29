@@ -15,9 +15,7 @@ import { PromptSandboxPanel } from "./PromptSandboxPanel"
 import { PromptStudioTopbar } from "./PromptStudioTopbar"
 import { PromptStudioOverlays } from "./PromptStudioOverlays"
 import { estimateTokens, renderFullTemplate, renderTemplateSegments } from "./promptDiff"
-import { usePromptStudioData } from "./usePromptStudioData"
-import { usePromptStudioDrafts } from "./usePromptStudioDrafts"
-import { usePromptStudioActions } from "./usePromptStudioActions"
+import { usePromptStudioData, usePromptStudioDrafts, usePromptStudioActions } from "./usePromptStudioData"
 import type { DramaInfo } from "@/types"
 
 export interface PromptStudioPageProps {

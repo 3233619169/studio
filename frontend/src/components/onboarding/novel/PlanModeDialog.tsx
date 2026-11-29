@@ -1,14 +1,7 @@
 import * as React from "react"
 
+import { FormDialog } from "@/components/onboarding/novel/FormDialog"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 
 export interface PlanModeDialogProps {
   open: boolean
@@ -41,26 +34,30 @@ export function PlanModeDialog({
   onConfirm,
 }: PlanModeDialogProps) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
-        <DialogHeader className="pb-1">
-          <DialogTitle className="text-ui-title">{title}</DialogTitle>
-          <DialogDescription className="text-ui-label mt-1">
-            {description}
-          </DialogDescription>
-        </DialogHeader>
-        {notice ? (
-          <p className="text-ui-label min-w-0 text-muted-foreground">{notice}</p>
-        ) : null}
-        <DialogFooter className="-mx-6 -mb-6 mt-2 border-t border-border/60 bg-muted/20 px-6 py-3.5 rounded-b-2xl sm:justify-end items-center gap-2">
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      contentClassName="max-w-md"
+      headerClassName="pb-1"
+      title={title}
+      titleClassName="text-ui-title"
+      description={description}
+      descriptionClassName="text-ui-label mt-1"
+      footerClassName="-mx-6 -mb-6 mt-2 border-t border-border/60 bg-muted/20 px-6 py-3.5 rounded-b-2xl sm:justify-end items-center gap-2"
+      footer={
+        <>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             {cancelLabel}
           </Button>
           <Button onClick={onConfirm} disabled={confirmDisabled} className="shadow-xs">
             {confirmLabel}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      {notice ? (
+        <p className="text-ui-label min-w-0 text-muted-foreground">{notice}</p>
+      ) : null}
+    </FormDialog>
   )
 }

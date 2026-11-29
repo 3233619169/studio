@@ -1,15 +1,8 @@
 import * as React from "react"
 import { Eye, RefreshCw, Settings2 } from "lucide-react"
 
+import { FormDialog } from "@/components/onboarding/novel/FormDialog"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import {
   Select,
   SelectContent,
@@ -86,82 +79,23 @@ export function StoryboardConfigDialog({
   const paramsLocked = videoModelLocked || running
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Settings2 className="text-primary size-4" />
-            分镜参数与重规划
-          </DialogTitle>
-          <DialogDescription className="text-ui-label text-muted-foreground mt-2 leading-relaxed">
-            模型、画幅与分辨率决定提示词编译与出片参数；重新分镜会基于当前剧本正稿与资产库重拆中文分镜卡。
-          </DialogDescription>
-        </DialogHeader>
-        <div className="mt-3 flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-ui-label text-muted-foreground shrink-0">出片模型</span>
-            <Select
-              value={videoModel}
-              onValueChange={(val) => onVideoModelChange?.(val as VideoModel)}
-              disabled={paramsLocked}
-            >
-              <SelectTrigger size="sm" className="text-ui-micro h-7 w-44 font-medium">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {VIDEO_MODEL_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value} className="text-ui-micro">
-                    {opt.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-ui-label text-muted-foreground shrink-0">画幅</span>
-            <div className="flex items-center gap-2">
-              <Select
-                value={format.ratio}
-                onValueChange={(val) => onFormatChange(val, format.resolution)}
-                disabled={formatSaving || paramsLocked}
-              >
-                <SelectTrigger size="sm" className="text-ui-micro h-7 w-28 font-medium">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {RATIO_OPTIONS.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value} className="text-ui-micro">
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Select
-                value={format.resolution}
-                onValueChange={(val) => onFormatChange(format.ratio, val)}
-                disabled={formatSaving || paramsLocked}
-              >
-                <SelectTrigger size="sm" className="text-ui-micro h-7 w-[4.5rem] font-medium">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {RESOLUTION_OPTIONS.map((res) => (
-                    <SelectItem key={res} value={res} className="text-ui-micro">
-                      {res}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          {videoModelLocked && videoModelHint ? (
-            <p className="text-ui-micro text-muted-foreground leading-relaxed">{videoModelHint}</p>
-          ) : null}
-          <p className="text-ui-micro text-muted-foreground leading-relaxed">
-            切换画幅或分辨率会强制作废并重编译当前章提示词；模型被剧集参数锁定时不可修改。
-          </p>
-        </div>
-        <DialogFooter className="mt-4 flex-wrap gap-2">
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      contentClassName="max-w-md"
+      headerClassName=""
+      title={
+        <>
+          <Settings2 className="text-primary size-4" />
+          分镜参数与重规划
+        </>
+      }
+      titleClassName="flex items-center gap-2"
+      description="模型、画幅与分辨率决定提示词编译与出片参数；重新分镜会基于当前剧本正稿与资产库重拆中文分镜卡。"
+      descriptionClassName="text-ui-label text-muted-foreground mt-2 leading-relaxed"
+      footerClassName="mt-4 flex-wrap gap-2"
+      footer={
+        <>
           {hasStoryboard ? (
             <Button
               variant="outline"
@@ -188,8 +122,73 @@ export function StoryboardConfigDialog({
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             关闭
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      <div className="mt-3 flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-ui-label text-muted-foreground shrink-0">出片模型</span>
+          <Select
+            value={videoModel}
+            onValueChange={(val) => onVideoModelChange?.(val as VideoModel)}
+            disabled={paramsLocked}
+          >
+            <SelectTrigger size="sm" className="text-ui-micro h-7 w-44 font-medium">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {VIDEO_MODEL_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value} className="text-ui-micro">
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-ui-label text-muted-foreground shrink-0">画幅</span>
+          <div className="flex items-center gap-2">
+            <Select
+              value={format.ratio}
+              onValueChange={(val) => onFormatChange(val, format.resolution)}
+              disabled={formatSaving || paramsLocked}
+            >
+              <SelectTrigger size="sm" className="text-ui-micro h-7 w-28 font-medium">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {RATIO_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value} className="text-ui-micro">
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={format.resolution}
+              onValueChange={(val) => onFormatChange(format.ratio, val)}
+              disabled={formatSaving || paramsLocked}
+            >
+              <SelectTrigger size="sm" className="text-ui-micro h-7 w-[4.5rem] font-medium">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {RESOLUTION_OPTIONS.map((res) => (
+                  <SelectItem key={res} value={res} className="text-ui-micro">
+                    {res}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        {videoModelLocked && videoModelHint ? (
+          <p className="text-ui-micro text-muted-foreground leading-relaxed">{videoModelHint}</p>
+        ) : null}
+        <p className="text-ui-micro text-muted-foreground leading-relaxed">
+          切换画幅或分辨率会强制作废并重编译当前章提示词；模型被剧集参数锁定时不可修改。
+        </p>
+      </div>
+    </FormDialog>
   )
 }

@@ -4,14 +4,7 @@ import { AlertCircle, Film, ShieldCheck, Sparkles } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { FormDialog } from "@/components/onboarding/novel/FormDialog"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 
@@ -105,111 +98,23 @@ export function VideoBatchDialog({
   )
 
   return (
-    <Dialog open={open} onOpenChange={busy ? undefined : onOpenChange}>
-      <DialogContent className="max-w-2xl gap-0 p-0 sm:max-w-2xl">
-        <DialogHeader className="gap-1.5 border-b border-border/70 px-5 py-4">
-          <DialogTitle className="flex items-center gap-2 text-ui-title">
-            <ShieldCheck className="size-5 text-destructive-strong" />
-            批量出片 · 预检清单
-          </DialogTitle>
-          <DialogDescription className="text-ui-label leading-relaxed">
-            确认后才会按段号顺序逐段调用付费出片接口。提示词待重编（stale）的段不可勾选——先在段内保存分镜卡，重编通过后再出片。
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="flex items-center gap-2 border-b border-border/60 bg-muted/30 px-5 py-2">
-          <Checkbox
-            id="video-batch-all"
-            aria-label="全选可出片段"
-            checked={selectableCount > 0 && selectedIds.length === selectableCount}
-            onCheckedChange={(checked) => toggleAll(checked === true)}
-            disabled={busy || selectableCount === 0}
-          />
-          <label htmlFor="video-batch-all" className="text-ui-label cursor-pointer select-none">
-            全选可出片段
-          </label>
-          <span className="text-ui-micro text-muted-foreground">
-            {`可勾选 ${selectableCount} 段`}
-            {staleCount > 0 ? ` · ${staleCount} 段提示词待重编` : ""}
-          </span>
-        </div>
-
-        <ScrollArea className="max-h-[46vh] min-h-0">
-          <div className="flex flex-col gap-0.5 px-3 py-2">
-            {candidates.length === 0 ? (
-              <p className="text-ui-label px-2 py-6 text-center text-muted-foreground">
-                本章没有可出片的分段。
-              </p>
-            ) : (
-              candidates.map((item) => {
-                const stale = isStale(item)
-                const checked = selected.includes(item.segmentId)
-                return (
-                  <div
-                    key={item.segmentId}
-                    className={cn(
-                      "flex items-center gap-2.5 rounded-md px-2 py-2 transition-colors",
-                      stale ? "opacity-60" : "hover:bg-accent/60",
-                    )}
-                  >
-                    <Checkbox
-                      id={`video-batch-${item.segmentId}`}
-                      aria-label={`段 ${item.segmentId}`}
-                      checked={checked}
-                      disabled={busy || stale}
-                      onCheckedChange={(value) => toggle(item.segmentId, value === true)}
-                    />
-                    <label
-                      htmlFor={`video-batch-${item.segmentId}`}
-                      className={cn(
-                        "flex min-w-0 flex-1 items-center gap-2",
-                        stale ? "cursor-not-allowed" : "cursor-pointer",
-                      )}
-                    >
-                      <Film className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="text-ui-label shrink-0 font-medium">{`段 ${item.segmentId}`}</span>
-                      <span className="text-ui-micro shrink-0 font-mono text-muted-foreground">
-                        {item.durationLabel}
-                      </span>
-                      <span className="text-ui-micro min-w-0 truncate text-muted-foreground">
-                        {item.modelLabel}
-                      </span>
-                      {stale ? (
-                        <span className="text-ui-micro min-w-0 truncate text-destructive-strong">
-                          {item.staleReason || "提示词待重编"}
-                        </span>
-                      ) : null}
-                    </label>
-                    {item.hasVideo ? (
-                      <Badge variant="secondary" size="sm" className="shrink-0">
-                        已有成片 · 重出
-                      </Badge>
-                    ) : null}
-                    {stale ? (
-                      <Badge variant="destructive" size="sm" className="shrink-0 gap-1">
-                        <AlertCircle className="size-2.5" />
-                        需重编
-                      </Badge>
-                    ) : (
-                      <Badge variant="success" size="sm" className="shrink-0">
-                        提示词就绪
-                      </Badge>
-                    )}
-                  </div>
-                )
-              })
-            )}
-          </div>
-        </ScrollArea>
-
-        <div className="flex items-start gap-2 border-t border-border/60 px-5 py-3">
-          <span className="text-ui-micro leading-relaxed text-muted-foreground">
-            本清单只确认段数与范围：出片单价未接入投影，此处不显示金额。确认后按段号顺序逐段提交，
-            单段失败单独提示、不整批回滚；执行期间可在任务中心中止。
-          </span>
-        </div>
-
-        <DialogFooter className="border-t border-border/70 px-5 py-3 sm:justify-between">
+    <FormDialog
+      open={open}
+      onOpenChange={busy ? undefined : onOpenChange}
+      contentClassName="max-w-2xl gap-0 p-0 sm:max-w-2xl"
+      headerClassName="gap-1.5 border-b border-border/70 px-5 py-4"
+      title={
+        <>
+          <ShieldCheck className="size-5 text-destructive-strong" />
+          批量出片 · 预检清单
+        </>
+      }
+      titleClassName="flex items-center gap-2 text-ui-title"
+      description="确认后才会按段号顺序逐段调用付费出片接口。提示词待重编（stale）的段不可勾选——先在段内保存分镜卡，重编通过后再出片。"
+      descriptionClassName="text-ui-label leading-relaxed"
+      footerClassName="border-t border-border/70 px-5 py-3 sm:justify-between"
+      footer={
+        <>
           <span className="text-ui-label text-muted-foreground">
             {`已选 ${selectedIds.length} 段`}
             {firstCount > 0 ? ` · 首出 ${firstCount}` : ""}
@@ -229,8 +134,100 @@ export function VideoBatchDialog({
               {busy ? "正在执行…" : `确认出片 (${selectedIds.length})`}
             </Button>
           </div>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      <div className="flex items-center gap-2 border-b border-border/60 bg-muted/30 px-5 py-2">
+        <Checkbox
+          id="video-batch-all"
+          aria-label="全选可出片段"
+          checked={selectableCount > 0 && selectedIds.length === selectableCount}
+          onCheckedChange={(checked) => toggleAll(checked === true)}
+          disabled={busy || selectableCount === 0}
+        />
+        <label htmlFor="video-batch-all" className="text-ui-label cursor-pointer select-none">
+          全选可出片段
+        </label>
+        <span className="text-ui-micro text-muted-foreground">
+          {`可勾选 ${selectableCount} 段`}
+          {staleCount > 0 ? ` · ${staleCount} 段提示词待重编` : ""}
+        </span>
+      </div>
+
+      <ScrollArea className="max-h-[46vh] min-h-0">
+        <div className="flex flex-col gap-0.5 px-3 py-2">
+          {candidates.length === 0 ? (
+            <p className="text-ui-label px-2 py-6 text-center text-muted-foreground">
+              本章没有可出片的分段。
+            </p>
+          ) : (
+            candidates.map((item) => {
+              const stale = isStale(item)
+              const checked = selected.includes(item.segmentId)
+              return (
+                <div
+                  key={item.segmentId}
+                  className={cn(
+                    "flex items-center gap-2.5 rounded-md px-2 py-2 transition-colors",
+                    stale ? "opacity-60" : "hover:bg-accent/60",
+                  )}
+                >
+                  <Checkbox
+                    id={`video-batch-${item.segmentId}`}
+                    aria-label={`段 ${item.segmentId}`}
+                    checked={checked}
+                    disabled={busy || stale}
+                    onCheckedChange={(value) => toggle(item.segmentId, value === true)}
+                  />
+                  <label
+                    htmlFor={`video-batch-${item.segmentId}`}
+                    className={cn(
+                      "flex min-w-0 flex-1 items-center gap-2",
+                      stale ? "cursor-not-allowed" : "cursor-pointer",
+                    )}
+                  >
+                    <Film className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="text-ui-label shrink-0 font-medium">{`段 ${item.segmentId}`}</span>
+                    <span className="text-ui-micro shrink-0 font-mono text-muted-foreground">
+                      {item.durationLabel}
+                    </span>
+                    <span className="text-ui-micro min-w-0 truncate text-muted-foreground">
+                      {item.modelLabel}
+                    </span>
+                    {stale ? (
+                      <span className="text-ui-micro min-w-0 truncate text-destructive-strong">
+                        {item.staleReason || "提示词待重编"}
+                      </span>
+                    ) : null}
+                  </label>
+                  {item.hasVideo ? (
+                    <Badge variant="secondary" size="sm" className="shrink-0">
+                      已有成片 · 重出
+                    </Badge>
+                  ) : null}
+                  {stale ? (
+                    <Badge variant="destructive" size="sm" className="shrink-0 gap-1">
+                      <AlertCircle className="size-2.5" />
+                      需重编
+                    </Badge>
+                  ) : (
+                    <Badge variant="success" size="sm" className="shrink-0">
+                      提示词就绪
+                    </Badge>
+                  )}
+                </div>
+              )
+            })
+          )}
+        </div>
+      </ScrollArea>
+
+      <div className="flex items-start gap-2 border-t border-border/60 px-5 py-3">
+        <span className="text-ui-micro leading-relaxed text-muted-foreground">
+          本清单只确认段数与范围：出片单价未接入投影，此处不显示金额。确认后按段号顺序逐段提交，
+          单段失败单独提示、不整批回滚；执行期间可在任务中心中止。
+        </span>
+      </div>
+    </FormDialog>
   )
 }

@@ -1,14 +1,7 @@
 import * as React from "react"
 
+import { FormDialog } from "@/components/onboarding/novel/FormDialog"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 
 export interface ConfirmDialogProps {
   open: boolean
@@ -39,28 +32,32 @@ export function ConfirmDialog({
   onConfirm,
 }: ConfirmDialogProps) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
-        <DialogHeader className="pb-1">
-          <DialogTitle className="text-ui-title">{title}</DialogTitle>
-          <DialogDescription className="text-ui-label mt-1">
-            {description}
-          </DialogDescription>
-        </DialogHeader>
-        {body ? (
-          <div className="rounded-xl border border-border/60 bg-muted/20 p-4 text-ui-body min-w-0 break-words shadow-2xs">
-            {body}
-          </div>
-        ) : null}
-        <DialogFooter className="-mx-6 -mb-6 mt-2 border-t border-border/60 bg-muted/20 px-6 py-3.5 rounded-b-2xl sm:justify-end items-center gap-2">
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      contentClassName="max-w-md"
+      headerClassName="pb-1"
+      title={title}
+      titleClassName="text-ui-title"
+      description={description}
+      descriptionClassName="text-ui-label mt-1"
+      footerClassName="-mx-6 -mb-6 mt-2 border-t border-border/60 bg-muted/20 px-6 py-3.5 rounded-b-2xl sm:justify-end items-center gap-2"
+      footer={
+        <>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             {cancelLabel}
           </Button>
           <Button onClick={onConfirm} disabled={confirmDisabled} className="shadow-xs">
             {confirmLabel}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      {body ? (
+        <div className="rounded-xl border border-border/60 bg-muted/20 p-4 text-ui-body min-w-0 break-words shadow-2xs">
+          {body}
+        </div>
+      ) : null}
+    </FormDialog>
   )
 }
