@@ -242,6 +242,7 @@ def test_business_gate_rejects_unbound_dialogue_speaker():
     dialogue = data["segments"][0]["shots"][1]["dialogue"][0]
     dialogue["speaker"] = "未登记角色"
     dialogue["speaker_code"] = None
+    dialogue["mode"] = "on_screen"
     errors = storyboard_business_issues(data)
     assert any("说话人未解析到资产代码" in issue for issue in errors)
 

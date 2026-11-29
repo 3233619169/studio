@@ -538,6 +538,180 @@ def _asset_kind(code: str, entry: Optional[Dict[str, Any]]) -> str:
     return "character"
 
 
+_SPEAKER_MODIFIER_RE = re.compile(
+    r"\s*[（(【\[]\s*(?:画外音|旁白|内心(?:独白)?|心声|电话音|OS|O\.S\.|"
+    r"OFF[\s-]?SCREEN|V\.O\.|VOICE[\s-]?OVER)\s*[）)】\]]\s*$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_speaker_name(raw: str) -> str:
+    text = str(raw or "").strip()
+    while True:
+        stripped = _SPEAKER_MODIFIER_RE.sub("", text).strip()
+        if stripped == text:
+            return text
+        text = stripped
+
+
+def _speaker_aliases(item: Dict[str, Any]) -> List[str]:
+    aliases: List[Any] = []
+    raw_aliases = item.get("aliases")
+    if isinstance(raw_aliases, str):
+        aliases.append(raw_aliases)
+    elif isinstance(raw_aliases, (list, tuple)):
+        aliases.extend(raw_aliases)
+    raw_names = item.get("names")
+    if isinstance(raw_names, (list, tuple)):
+        aliases.extend(raw_names)
+    out: List[str] = []
+    for alias in aliases:
+        if isinstance(alias, dict):
+            alias = alias.get("text") or alias.get("name") or alias.get("alias")
+        text = str(alias or "").strip()
+        if text:
+            out.append(text)
+    return out
+
+
+def _speaker_code_candidates(raw: Any) -> List[str]:
+    text = str(raw or "").strip().upper()
+    if not text:
+        return []
+    candidates = [text]
+    if text.startswith("@"):
+        candidates.append(text[1:])
+    return list(dict.fromkeys(candidates))
+
+
+def _find_speaker_code(
+    raw: Any,
+    subjects: List[Dict[str, Any]],
+    asset_map: Dict[str, Any],
+) -> str:
+    for candidate in _speaker_code_candidates(raw):
+        for subject in subjects:
+            if not isinstance(subject, dict):
+                continue
+            code = _subject_code(subject)
+            if code and code == candidate:
+                return code
+        for key, entry in asset_map.items():
+            if not isinstance(entry, dict):
+                continue
+            entry_codes = {
+                str(entry.get(field) or "").strip().upper()
+                for field in ("code", "look_id", "base_code")
+            }
+            if candidate in entry_codes or candidate == str(key).strip().upper():
+                return _subject_code({
+                    "look_id": entry.get("look_id") or entry.get("code") or key,
+                }) or str(key).strip().upper()
+    return ""
+
+
+def _speaker_name_matches(item: Dict[str, Any], normalized_name: str) -> bool:
+    names = [str(item.get("name") or ""), *_speaker_aliases(item)]
+    return any(_normalize_speaker_name(name) == normalized_name for name in names if name)
+
+
+def resolve_dialogue_speaker(
+    dialogue: Dict[str, Any],
+    subjects: List[Dict[str, Any]],
+    asset_map: Dict[str, Any],
+) -> Tuple[str, Optional[str]]:
+    raw_code = dialogue.get("speaker_code")
+    code = _find_speaker_code(raw_code, subjects, asset_map)
+    if code:
+        return code, None
+
+    speaker_name = _normalize_speaker_name(dialogue.get("speaker") or "")
+    if speaker_name:
+        for subject in subjects:
+            if isinstance(subject, dict) and _speaker_name_matches(subject, speaker_name):
+                code = _subject_code(subject)
+                if code:
+                    return code, None
+        entries = sorted(
+            asset_map.items(),
+            key=lambda item: 0 if _asset_kind(str(item[0]), item[1]) == "character" else 1,
+        )
+        for key, entry in entries:
+            if not isinstance(entry, dict) or not _speaker_name_matches(entry, speaker_name):
+                continue
+            code = _subject_code({
+                "look_id": entry.get("look_id") or entry.get("code") or key,
+            }) or str(key).strip().upper()
+            return code, None
+    return "", "unparsed"
+
+
+def _ensure_speaker_subject(
+    subjects: List[Dict[str, Any]],
+    code: str,
+    display_name: str,
+    asset_map: Dict[str, Any],
+    registry: Any = None,
+) -> None:
+    for subject in subjects:
+        if not isinstance(subject, dict):
+            continue
+        subject_code = _subject_code(subject)
+        if not subject_code:
+            continue
+        if subject_code == code:
+            return
+        try:
+            _, subject_base, _, _ = asset_codes.normalize(subject_code)
+            _, speaker_base, _, _ = asset_codes.normalize(code)
+            if subject_base == speaker_base:
+                return
+        except ValueError:
+            pass
+
+    _matched_key, entry = _lookup_asset_entry(asset_map, {"look_id": code})
+    if _asset_kind(code, entry) != "character":
+        return
+    used_slots = {
+        subject.get("slot") for subject in subjects
+        if isinstance(subject.get("slot"), int) and not isinstance(subject.get("slot"), bool)
+    }
+    slot = next((candidate for candidate in range(1, IMAGES_LIMIT + 1) if candidate not in used_slots), None)
+    if slot is None:
+        return
+    binding = _resolve_subject_binding(code, display_name, registry, source="speaker_auto")
+    if entry:
+        binding["entity_id"] = entry.get("entity_id") or binding["entity_id"]
+        binding["name"] = entry.get("name") or display_name or code
+        if registry is None or code == str(entry.get("code") or "").upper():
+            binding["look_uid"] = entry.get("look_uid")
+    subjects.append({"slot": slot, **binding})
+
+
+def normalize_storyboard_speakers(
+    seg: Dict[str, Any],
+    asset_map: Dict[str, Any],
+    registry: Any = None,
+) -> None:
+    raw_subjects = seg.get("subjects")
+    subjects = raw_subjects if isinstance(raw_subjects, list) else []
+    seg["subjects"] = subjects
+    for shot in seg.get("shots") or []:
+        if not isinstance(shot, dict):
+            continue
+        for dialogue in shot.get("dialogue") or []:
+            if not isinstance(dialogue, dict):
+                continue
+            code, _status = resolve_dialogue_speaker(dialogue, subjects, asset_map)
+            dialogue["speaker_code"] = code
+            if code:
+                _ensure_speaker_subject(
+                    subjects, code,
+                    _normalize_speaker_name(dialogue.get("speaker") or ""),
+                    asset_map, registry,
+                )
+
+
 _INTERNAL_CODE_RE = re.compile(r"(?:CHR|SCN|PRP|PROP|GRP|LOC|VOICE)-\d{2,4}(?:-[OSDF]\d{1,2})?", re.IGNORECASE)
 _PLACEHOLDER_RE = re.compile(r"\{\{[^{}]+\}\}|<TODO\b[^>]*>|\bTODO\b", re.IGNORECASE)
 _CONTROL_MARKER_RE = re.compile(r"\[EN\]|\[(?:subject_definitions|summary|retention_analysis|detailed_description|overall_soundscape|non_diegetic_music)\]|\[Shot\s+\d+\]", re.IGNORECASE)
@@ -602,6 +776,7 @@ def storyboard_business_issues(data: Dict[str, Any], project_dir: Optional[str] 
         seg_id = seg.get("segment_id")
         location = f"段 {seg_id}"
         is_final = seg_index == len(segments)
+        normalize_storyboard_speakers(seg, asset_map)
         for field in ("summary_cn", "summary_en", "soundscape_cn", "soundscape_en", "music_cn", "music_en"):
             issues.extend(_text_hygiene_issues(
                 seg.get(field), f"{location} {field}", english=field.endswith("_en"),
@@ -709,10 +884,8 @@ def storyboard_business_issues(data: Dict[str, Any], project_dir: Optional[str] 
                 if mode == "media":
                     issues.extend(_text_hygiene_issues(dialogue.get("media"), f"{d_location} media"))
                 speaker_code = str(dialogue.get("speaker_code") or "").strip().upper()
-                if not speaker_code:
-                    speaker_name = str(dialogue.get("speaker") or "").strip()
-                    speaker_code = next((_subject_code(s)
-                                         for s in subjects if s.get("name") == speaker_name), "")
+                if mode != "on_screen":
+                    continue
                 if not speaker_code:
                     issues.append(f"ERROR: {d_location} 说话人未解析到资产代码，无法绑定口型")
                 elif speaker_code not in subject_bases:
@@ -998,81 +1171,12 @@ def parse_storyboard_card(raw: str, chapter: int, name_by_code: Dict[str, str],
 
 
 def resolve_speaker_codes(data: Dict[str, Any], project_dir: str) -> None:
-    """把台词 speaker 名字归到段内主体（先段内名，再全资产名），就地写 speaker_code。
-
-    说话人不在段内主体但能在资产库按名找到角色时，自动补进该段主体（新槽位）——
-    兜底拆解的剧本台词常有段外语（如张超在段 2 开口但主体槽只建了主角+场景），
-    不补槽就得把台词挂到错误主体上发声。"""
+    """就地回填台词资产代码，并把段外说话角色补入主体。"""
     entry_map = asset_entry_map(project_dir)
     reg = asset_store.load_registry(project_dir) if project_dir else None
-    name_map: Dict[str, str] = {}
-    for code, a in entry_map.items():
-        nm = str(a.get("name") or "")
-        if not nm:
-            continue
-        if nm not in name_map or ("-" in name_map[nm] and "-" not in code):
-            name_map[nm] = code
-    if reg is not None and getattr(reg, "identities", None):
-        for ident in reg.identities.values():
-            if ident.status != "active" or ident.merged_into:
-                continue
-            base = next(
-                (
-                    lk
-                    for lk in reg.looks.values()
-                    if lk.entity_id == ident.entity_id
-                    and lk.variant_type == "base"
-                    and lk.status != "retired"
-                ),
-                None,
-            ) or next((lk for lk in reg.looks.values() if lk.entity_id == ident.entity_id), None)
-            if base is None:
-                continue
-            for alias in [ident.canonical_name, *(n.text for n in (ident.names or []) if n.confirmed)]:
-                if alias and alias not in name_map:
-                    name_map[alias] = base.look_id
-
     for seg in data.get("segments", []):
-        subjects = seg.setdefault("subjects", [])
-        subject_codes = {_subject_code(s) for s in subjects if _subject_code(s)}
-        subject_eids = {str(s.get("entity_id") or "") for s in subjects if s.get("entity_id")}
-        subject_names: Dict[str, str] = {}
-        for s in subjects:
-            sc = _subject_code(s)
-            if not sc:
-                continue
-            if s.get("name"):
-                subject_names.setdefault(str(s["name"]), sc)
-            _k, entry = _lookup_asset_entry(entry_map, s)
-            if entry and entry.get("name"):
-                subject_names.setdefault(str(entry["name"]), sc)
-
-        for sh in seg.get("shots", []):
-            for d in sh.get("dialogue", []):
-                speaker = d.get("speaker", "")
-                code = subject_names.get(speaker) or name_map.get(speaker)
-                if code:
-                    binding = _resolve_subject_binding(code, speaker, reg, source="speaker_auto")
-                    resolved_code = binding["look_id"]
-                    resolved_eid = binding["entity_id"]
-                    if resolved_code not in subject_codes and resolved_eid not in subject_eids:
-                        _k, entry = _lookup_asset_entry(entry_map, binding)
-                        kind = _asset_kind(resolved_code, entry)
-                        if kind == "character":
-                            subjects.append({
-                                "slot": len(subjects) + 1,
-                                **binding,
-                            })
-                            subject_codes.add(resolved_code)
-                            if resolved_eid:
-                                subject_eids.add(resolved_eid)
-                            subject_names[speaker] = resolved_code
-                            code = resolved_code
-                    elif resolved_eid in subject_eids:
-                        existing = next((s for s in subjects if s.get("entity_id") == resolved_eid), None)
-                        if existing is not None:
-                            code = _subject_code(existing) or resolved_code
-                d["speaker_code"] = code
+        if isinstance(seg, dict):
+            normalize_storyboard_speakers(seg, entry_map, reg)
 
 
 # ---------------------------------------------------------------- H3 英文六段编译

@@ -54,6 +54,7 @@ from contextlib import asynccontextmanager, contextmanager
 from typing import Any, AsyncGenerator, Callable, Dict, List, Optional, Tuple
 
 from studio_core import chapter_budget, llm_trace  # 留痕内核与章切分真源
+from studio_core.asset_manager import list_assets
 from pydantic import BaseModel
 from pydantic_ai import Agent, ModelRetry, UnexpectedModelBehavior
 from pydantic_ai.messages import (
@@ -349,12 +350,7 @@ def build_text_agent(
     是设小）；>0 = 显式传值（既有行为，保留给需要硬上限的场合）。不设限模式下
     溢出护栏无参数可提档（分模式语义见模块 docstring）。
     """
-    active_ctx = current_job_context()
-    if active_ctx is not None and active_ctx.fenced:
-        # A durable dispatch reserves one provider operation.  PydanticAI's
-        # internal ModelRetry loop would otherwise issue untracked paid repeats
-        # inside that single reservation.
-        retries = 0
+    output_retries = max(2, retries)
     _, err = _validate_gateway_config(cfg, model_name)
     if err:
         raise RuntimeError(err)
@@ -395,7 +391,12 @@ def build_text_agent(
                 "output_schema 仅 openai_responses 通道支持，当前 protocol=%r 忽略 schema 按纯文本输出",
                 raw_protocol,
             )
-    agent = Agent(model, output_type=effective_output_type, retries=retries, model_settings=model_settings)
+    agent = Agent(
+        model,
+        output_type=effective_output_type,
+        retries={"tools": retries, "output": output_retries},
+        model_settings=model_settings,
+    )
 
     agent._text_validate_fn = validate_fn
     agent._last_errors: List[str] = []
@@ -886,6 +887,37 @@ async def run_agent_stream(
             )
 
 
+def _storyboard_character_asset_context(project_dir: Optional[str]) -> str:
+    if not project_dir or not os.path.isdir(project_dir):
+        return ""
+    rows: List[str] = []
+    for asset in list_assets(project_dir):
+        if asset.get("kind") != "character":
+            continue
+        code = str(asset.get("code") or asset.get("look_id") or "").strip()
+        name = str(asset.get("name") or "").strip()
+        if not code or not name:
+            continue
+        aliases: List[str] = []
+        for item in asset.get("names") or []:
+            if isinstance(item, dict):
+                alias = str(item.get("text") or item.get("name") or "").strip()
+            else:
+                alias = str(item or "").strip()
+            if alias and alias != name and alias not in aliases:
+                aliases.append(alias)
+        suffix = f" | 别名：{'、'.join(aliases)}" if aliases else ""
+        rows.append(f"- {code} | {name}{suffix}")
+    if not rows:
+        return ""
+    return (
+        "【可用角色资产对照表】\n"
+        + "\n".join(rows)
+        + "\n生成 dialogue[].speaker_code 时必须直接填写对应资产代码，"
+        "dialogue[].speaker 填写规范角色名；未知角色不得编造资产代码。"
+    )
+
+
 async def run_storyboard_batches(
     batches: List[str],
     sys_prompt: str,
@@ -923,11 +955,18 @@ async def run_storyboard_batches(
         raise
     stage = getattr(agent, "_trace_stage", "") or "storyboard_batch"
     model_name = getattr(agent.model, "model_name", "") or ""
+    asset_context = _storyboard_character_asset_context(project_dir)
 
     for i, batch_text in enumerate(batches, 1):
         validate_fn.batch_is_final = (i == total)
         yield ("batch", {"index": i, "total": total, "message": f"第 {i}/{total} 批分镜生成中"})
-        prompt = f"{base_prompt}\n\n【本批剧本（共 {total} 批之第 {i} 批）】\n{batch_text}"
+        prompt = "\n\n".join(
+            part for part in (
+                asset_context,
+                base_prompt,
+                f"【本批剧本（共 {total} 批之第 {i} 批）】\n{batch_text}",
+            ) if part
+        )
         batch_data: Optional[Dict[str, Any]] = None
         attempt = 0
         raw_parts: List[str] = []
@@ -973,7 +1012,7 @@ async def run_storyboard_batches(
                 yield ("result", {"data": None, "issues": issues + [f"ERROR: 网关通道异常: {summary[:300]}"]})
                 return
             # 校验失败已由 durable dispatch 明确记账；这里只做本地兜底，不再发起请求。
-            retries_total = int(getattr(agent, "retries", 0) or 0) + 1
+            retries_total = int(getattr(agent, "_max_output_retries", getattr(agent, "retries", 2)) or 0) + 1
             if fallback_fn is not None:
                 yield ("notice", f"第 {i}/{total} 批 {retries_total} 次输出均未达标，已使用兜底拆解")
                 batch_data_list.append(fallback_fn(batch_text))
