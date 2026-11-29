@@ -36,7 +36,10 @@ LangChain / Vercel AI SDK 对长文本创作默认不传——计费按实际生
 截断事故源恰恰是设小）。不设限模式护栏无参数可提档：正文空形态不提档（空串正常
 返回，调用方兜底显式失败）；length 异常直接走既有失败路径且错误文案追加设置建议
 （_UNLIMITED_MODE_HINT）。>0 显式设值时上述护栏全部保留（正文空提档 + length
-异常提档，cap 封顶）。
+异常提档，cap 封顶）。内建各阶段（分镜批量、章节要素提取）与资产提取/提示词
+补全/沙箱/单段重出调用点同口径不设限（C-BUDGET@4 扫清残留小上限）：计费按实际
+生成量，小上限不省成本、只制造截断失败；硬上限仅留给 script_max_tokens>0 的
+显式配置场合。
 """
 
 from __future__ import annotations
@@ -72,9 +75,6 @@ from studio_core.storyboard_compiler import ChineseStreamFilter, merge_batch_car
 from server.state import get_workspace_root
 
 logger = logging.getLogger(__name__)
-
-# 分镜批次生成的输出 token 预算（router 侧保留的同名 STORYBOARD_MAX_TOKENS 与此同值）
-STORYBOARD_MAX_TOKENS = 16000
 
 # 流式死流检测空闲上限（C-IDLE-TIMEOUT@1）：run_agent_stream 的 chunk 迭代以
 # asyncio.wait_for 按该秒数包裹——超过该秒数没有任何新 chunk 判定网关断流，
@@ -846,7 +846,8 @@ async def run_storyboard_batches(
     cfg = _load_gateway_config(project_dir)
     target_model_name = getattr(getattr(cfg, "models", None), "text", None) or getattr(cfg, "model", "spark-x2.6")
     try:
-        agent = build_text_agent(cfg, max_tokens=STORYBOARD_MAX_TOKENS, validate_fn=validate_fn)
+        # 输出不设限（C-BUDGET@4）：不传 max_tokens，模型自然写完，避免小上限截断整批分镜卡
+        agent = build_text_agent(cfg, validate_fn=validate_fn)
     except Exception as exc:
         err_msg = str(exc) or "网关配置异常"
         llm_trace.record_preflight_error("storyboard_batch", target_model_name, err_msg)
@@ -966,10 +967,6 @@ CHAPTER_EXTRACTION_SYSTEM_PROMPT = (
     "state_changes 按本章剧情推进顺序列出主要状态变化（通常 1~4 条）；没有依据的字段留空，state_changes 可为空数组。"
 )
 
-# 要素提取单章输出预算：单章要素 JSON 体量远小于分镜卡，8000 与工厂默认同口径。
-CHAPTER_EXTRACTION_MAX_TOKENS = 8000
-
-
 def _strip_json_payload(raw: str) -> str:
     """剥掉模型输出外层的代码围栏与说明文字，取首个 { 到末个 } 之间的 JSON 文本。"""
     text = (raw or "").strip()
@@ -1083,7 +1080,6 @@ async def run_chapter_extraction(
         sys_prompt = _chapter_extraction_system_prompt(project_dir)
         agent = build_text_agent(
             cfg,
-            max_tokens=CHAPTER_EXTRACTION_MAX_TOKENS,
             validate_fn=_make_extraction_validator(),
             trace_stage="planner_plan",
             trace_gate_name="chapter_extraction",
@@ -1115,7 +1111,6 @@ async def run_chapter_extraction(
         # 每章独立 agent：validator 产物（parsed）按章隔离，避免跨章串写
         chapter_agent = build_text_agent(
             cfg,
-            max_tokens=CHAPTER_EXTRACTION_MAX_TOKENS,
             validate_fn=validator,
             trace_stage=stage,
             trace_gate_name="chapter_extraction",

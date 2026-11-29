@@ -183,7 +183,6 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
 
                 agent = build_text_agent(
                     router_inst.cfg,
-                    max_tokens=8000,
                     validate_fn=_validate_extract_json,
                     output_schema=asset_extract.ExtractedAssetBatchSchema,
                     trace_stage="asset_extract",

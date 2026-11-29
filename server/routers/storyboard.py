@@ -63,12 +63,6 @@ logger = logging.getLogger("storyboard")
 
 router = contract_router(tags=["Storyboard"])
 
-# 全章分镜卡输出预算口径锚点（C-TOKENS@1 / C-AGENT-GEN@1）：整章一张卡的体量 4000 装不下
-# （截断根因），批通道输出预算 16000 与 structured_llm 侧 STORYBOARD_MAX_TOKENS 同值；
-# 16000 低于 structured_llm 溢出护栏预算上限 100000，安全。
-# 其余文本场景（含单段重出，C-SEG-MIGRATE@1）统一 8000 口径（build_text_agent 工厂默认值）。
-STORYBOARD_MAX_TOKENS = 16000
-
 
 def _require_script_ready(project_dir: str, chapter: int) -> None:
     """进分镜前检查剧本状态；block 模式下未 ready 抛 409。"""
@@ -1714,7 +1708,7 @@ async def regenerate_segment(req: RegenerateSegmentRequest):
                            _signals_for(target_dir, req.chapter), job_id=task_ctx.job_id)
         await task_ctx.report_progress(0.2, "大模型正在构思分镜镜头与运镜...")
         try:
-            agent = build_text_agent(cfg, max_tokens=8000, validate_fn=validate_fn,
+            agent = build_text_agent(cfg, validate_fn=validate_fn,
                                      trace_stage="segment_refine")
             new_seg_content = (await run_agent_text(agent, sys_p, user_p)).strip()
         except LLMValidationError as e:

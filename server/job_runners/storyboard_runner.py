@@ -303,7 +303,7 @@ async def run_storyboard_segment(ctx: JobContext) -> Dict[str, Any]:
                        _signals_for(target_dir, chapter), job_id=ctx.job_id)
 
     try:
-        agent = build_text_agent(cfg, max_tokens=8000, validate_fn=validate_fn,
+        agent = build_text_agent(cfg, validate_fn=validate_fn,
                                  trace_stage="segment_refine")
         async for kind, chunk in run_agent_stream(agent, sys_p, user_p):
             if ctx.cancelled:

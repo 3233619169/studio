@@ -2,6 +2,17 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。本项目当前没有正式版本号发布节奏：2026-11 的增量按日期倒序归组为日期锚点节，同日多个批次以小节标题区分；此前的正式发布见文末 4.x 节。
 
+## [2026-11-29]
+
+### 输出 token 预算扫尾：全通道不设限（C-BUDGET@4）
+
+**根因**：C-BUDGET@3 已把剧本主通道改为 `script_max_tokens=None`（不传 `max_tokens`），但分镜批量、章节要素提取、资产提取/提示词补全/提示词沙箱、单段重出仍残留 8000/12000/16000 的显式小上限——同一缺陷类未扫清。小上限不省成本（计费按实际生成量），只把成功调用变成截断失败、再触发重试重复付费；深度推理模型思考与正文共享输出额度，小上限正是「只有思维链没有正文」与 `finish_reason=length` 的事故源。行业对标：[OpenAI 控制响应长度](https://help.openai.com/en/articles/5072518-controlling-the-length-of-openai-model-responses)（`max_output_tokens`/`max_completion_tokens` 可选，长度靠 prompt/verbosity、思考量靠 `reasoning.effort`，推理 token 计入输出用量）、[Anthropic Messages](https://docs.claude.com/en/api/messages)（`max_tokens` 必传，正确形态是设到模型硬上限而非小值）、[LangChain `max_tokens` 默认 None](https://reference.langchain.com/v0.3/python/google_vertexai/chat_models/langchain_google_vertexai.chat_models.ChatVertexAI.html)、[Vercel AI SDK `maxOutputTokens` 可选](https://ai-sdk.dev/v5/docs/reference/ai-sdk-core/generate-text)。
+
+- 删除 `STORYBOARD_MAX_TOKENS`（structured_llm 与 router 两处同名常量，router 侧已是死代码）与 `CHAPTER_EXTRACTION_MAX_TOKENS`；6 类调用点统一不传 `max_tokens`（工厂 None/0/负 = 不传参数语义不变，模型自然写完）。
+- 显式设值模式（`script_max_tokens>0`）与溢出提档护栏（C-OVERFLOW-GUARD@1 / C-OVERFLOW-LENGTH@1）原样保留，留给需要硬上限的场合；不设限路径无参数可提档属预期语义，length 异常仍走既有失败路径并追加设置建议。
+- `tests/test_asset_extract_route.py` 提示词补全预算断言改为「不传」；`references/script-format.md`、`references/troubleshooting.md` 的 16000 预算口径同步改为不设限，并重编译 `references/_studio_rules.generated.json`（源文档 sha 新鲜度门禁，生成物随因同提交）。
+- 验证：后端 **837 passed / 1 skipped**、前端 **779 passed / 51 files**、`pnpm build`、`check_import_layers`（88 模块）、`studio_rules_lint`（规则 12 · 片段 12 · blocker 7）全绿。
+
 ## [2026-11-28]
 
 ### 全局任务流三项回归根治：project 单口径 + 观察者自愈 + 规划流统一（C-GLOBAL-STREAM-FIX@1）

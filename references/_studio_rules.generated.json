@@ -1,5 +1,5 @@
 {
-  "catalog_sha": "sha256:0f51c306f97d8e7c4e429a82185d69b111470884f15d0a362706da1da7f82b85",
+  "catalog_sha": "sha256:e7e5c550b3364378e704ce811166fda3df18c9fa05d13405fb280dc9fa472a8e",
   "fragments": {
     "action.beat": {
       "doc": "references/action-craft.md",
@@ -96,7 +96,7 @@
       "id": "script.format",
       "priority": "P0",
       "section": "镜数 / 时长 / 字数 / 台词占比",
-      "source_sha": "sha256:8e89404e4d4369f06783280919d9238040ef3ccc0cefb8d89179fa34e6be6947",
+      "source_sha": "sha256:fa539af19504a357885142eb8a9882e84f5d6e82de0c368f431c989dee30f1f2",
       "target": "script_draft",
       "text": "镜数按 {{shot_total_range}}，单镜时长与字数按结构区间；整章台词容量按 {{speech_rate}} 字/秒折算，\n单镜念得完的上限按 {{chars_max}} 字/秒。不要写具体秒数。",
       "trigger": "always"

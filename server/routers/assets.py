@@ -557,7 +557,7 @@ def _fill_prompts_sync(project_dir: str, chapter: int, data: Dict[str, Any],
 
 
     router_inst = ProviderRouter(project_dir=project_dir)
-    agent = build_text_agent(router_inst.cfg, max_tokens=8000, trace_stage="asset_extract")
+    agent = build_text_agent(router_inst.cfg, trace_stage="asset_extract")
 
     def call_model(_info: Dict[str, Any], messages: List[Dict[str, str]]) -> str:
         system_prompt = next((m.get("content", "") for m in messages
@@ -706,7 +706,6 @@ async def _fill_prompts(
         )
         agent = build_text_agent(
             router_inst.cfg,
-            max_tokens=12000,
             retries=2,
             validate_fn=_validate_batch_jsonl,
             output_schema=output_schema,
@@ -1287,7 +1286,7 @@ async def generate_asset_prompt(req: GenerateAssetPromptRequest):
                 return True, []
             _validate_asset_prompt_text.validation = None
 
-            agent = build_text_agent(router_inst.cfg, max_tokens=8000,
+            agent = build_text_agent(router_inst.cfg,
                                      validate_fn=_validate_asset_prompt_text,
                                      trace_stage="asset_prompt")
             await run_agent_text(agent, sys_prompt, user_prompt)

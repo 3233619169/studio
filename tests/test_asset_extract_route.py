@@ -446,7 +446,8 @@ def test_fill_prompts_uses_larger_budget_and_preserves_accepted_rows_after_final
         project_dir, 1, data, force=True,
     ))
 
-    assert captured["max_tokens"] == 12000
+    assert captured.get("max_tokens") is None, \
+        "提示词补全不设限（C-BUDGET@4：不传 max_tokens，模型自然写完，避免小上限截断整批 JSONL）"
     assert captured["retries"] == 2
     assert counts == {"ok": 1, "failed": 1}, notes
     reg = asset_store.load_registry(project_dir, strict=True)

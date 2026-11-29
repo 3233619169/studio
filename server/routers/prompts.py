@@ -227,7 +227,7 @@ async def test_run_prompt(req: TestRunPromptRequest):
 
     t0 = time.time()
     try:
-        agent = build_text_agent(cfg, max_tokens=8000, temperature=req.temperature or 0.7,
+        agent = build_text_agent(cfg, temperature=req.temperature or 0.7,
                                  trace_stage="prompt_render")
         output = await run_agent_text(agent, rendered_sys, rendered_user)
         duration_ms = int((time.time() - t0) * 1000)
