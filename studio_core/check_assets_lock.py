@@ -88,6 +88,7 @@ GROUP_NO_FACE = re.compile(r"不[刻画绘][^。\n]{0,16}?(?:五官|脸)|无个�
 GROUP_RATIO = re.compile(r"16\s*[:：x×]\s*9")
 GROUP_PLATE_HEAD = re.compile(r"(?m)^###\s*群像板")
 BASELINE_MARK = "BASELINE-PLACEHOLDER"
+NEUTRAL_MASTER_FORBIDDEN_RE = re.compile(r"杀意|赤红|红光|猩红|血瞳|红眼|泛红|赤瞳|发狠|冷笑|狞笑|咆哮|暴怒|持剑劈|剑芒|满脸鲜血|吐血")
 
 NAME_H2 = ASSET_BLOCK_RE   # 标题词单源（角色/群像/场景/道具），本文件不再另拼一份
 H3_HEAD = re.compile(r"(?m)^###\s*(.+?)\s*$")
@@ -187,6 +188,11 @@ def check_block(kind, name, block):
         return _check_group(name, block)
 
     if kind == "角色":
+        hit = NEUTRAL_MASTER_FORBIDDEN_RE.search(section(block, "母图"))
+        if hit:
+            issues.append(("A10", "FAIL", "%s 的角色母图提示词含瞬时情绪/战斗动作或血污词汇（%s），必须从中性母图剥离至状态图或分镜" % (name, hit.group(0))))
+        if re.search(r"（(?:玄幻|古风|现代|按块|按锚)[^）\n]*$", block, re.M):
+            issues.append(("A10", "WARN", "%s 的发型锚含未闭合规则括号残片" % name))
         face = _items(section(block, "外观"))
         wear = _items(section(block, "服装"))
         # A1

@@ -2,7 +2,7 @@ import * as React from "react"
 import { Box, Mountain, UserRound } from "lucide-react"
 
 import { cn } from "@/lib/utils"
-import { absoluteTimeLabel, relativeTimeLabel } from "@/lib/relativeTime"
+import { absoluteTimeLabel } from "@/lib/relativeTime"
 import type { AssetListItem, RegistryIdentity } from "@/types"
 
 const KIND_META = {
@@ -36,11 +36,11 @@ export function AssetShowcaseCard({
   const Icon = meta.Icon
   const traits = item.traits ?? identity?.traits ?? []
   const updated = item.updated_at || item.prompt_updated_at || item.media_updated_at || ""
-  const updatedLabel = relativeTimeLabel(updated)
 
   return (
     <button
       type="button"
+      title={updated ? absoluteTimeLabel(updated) : undefined}
       aria-label={`查看资产 ${item.name}`}
       data-asset-code={item.code || undefined}
       onClick={() => onSelect?.(item)}
@@ -80,7 +80,7 @@ export function AssetShowcaseCard({
         ) : null}
       </div>
 
-      <div className="flex flex-col gap-1 px-3.5 py-3">
+      <div className="flex flex-col gap-1 px-3 py-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-ui-title min-w-0 truncate font-semibold text-foreground">{item.name}</span>
           <span className="text-ui-micro text-muted-foreground">{meta.label}</span>
@@ -92,21 +92,16 @@ export function AssetShowcaseCard({
           <span className={item.has_prompt ? "text-success-strong" : "text-muted-foreground"}>
             {item.has_prompt ? "提示词就绪" : "待填提示词"}
           </span>
-          {traits.slice(0, 2).map((trait, index) => (
+          {traits.slice(0, 1).map((trait, index) => (
             <span key={`${trait.trait_id}-${index}`} className="rounded bg-info/10 px-1.5 py-0.5 text-info-strong">
               {trait.label_cn}
             </span>
           ))}
-          {traits.length > 2 ? <span className="text-muted-foreground">+{traits.length - 2}</span> : null}
+          {traits.length > 1 ? <span className="text-muted-foreground">+{traits.length - 1}</span> : null}
           {traits.some((trait) => trait.requires_full_body) ? (
             <span className="rounded bg-primary/10 px-1.5 py-0.5 text-primary">R2全身</span>
           ) : null}
         </span>
-        {updated && updatedLabel ? (
-          <span title={absoluteTimeLabel(updated)} className="text-ui-micro text-muted-foreground">
-            {`上次更新：${updatedLabel}`}
-          </span>
-        ) : null}
       </div>
     </button>
   )

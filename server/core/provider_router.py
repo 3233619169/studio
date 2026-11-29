@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import base64
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Sequence
 import httpx
 
 from server.config import StudioConfig, load_config
@@ -61,22 +61,48 @@ class ProviderRouter:
         prompt: str,
         size: str = "1024x1024",
         model: Optional[str] = None,
+        reference_images: Optional[Sequence[str]] = None,
     ) -> bytes:
         """调用生图模型（如 FLUX.1、SD3.5），返回生成的图像二进制字节。"""
+        if not str(prompt or "").strip():
+            raise ValueError("生图提示词为空")
         base = (self.cfg.image_api_base or self.cfg.api_base).rstrip("/")
         key = self.cfg.image_api_key or self.cfg.api_key
         target_model = model or self.cfg.models.image or "black-forest-labs/FLUX.1-dev"
+        target_size = size or self.cfg.image_size
+        refs = [str(r).strip() for r in (reference_images or ()) if str(r).strip()]
 
-        url = f"{base}/images/generations"
-        payload = {
-            "model": target_model,
-            "prompt": prompt,
-            "size": size or self.cfg.image_size,
-        }
+        if refs:
+            url = f"{base}/images/edits"
+            payload: Dict[str, Any] = {
+                "model": target_model,
+                "prompt": prompt,
+                "images": [{"image_url": uri} for uri in refs],
+                "size": target_size,
+            }
+        else:
+            url = f"{base}/images/generations"
+            payload = {
+                "model": target_model,
+                "prompt": prompt,
+                "size": target_size,
+            }
+
+        quality = str(getattr(self.cfg, "image_quality", "") or "").strip().lower()
+        if quality in {"low", "medium", "high"}:
+            payload["quality"] = quality
+        if refs and "gpt-image-" in target_model.lower():
+            payload["input_fidelity"] = "high"
 
         async with httpx.AsyncClient(timeout=180.0) as client:
             resp = await client.post(url, headers=self._headers(key), json=payload)
             if resp.status_code != 200:
+                if refs:
+                    raise RuntimeError(
+                        f"参考图生图失败 ({url}, HTTP {resp.status_code}): {resp.text[:300]}；"
+                        "已禁止自动回退无参考文生图，请核对图像配置对 /images/edits "
+                        "(images[].image_url) 的支持情况，或下载母图与视角提示词在外部手动图生图后上传至该视角槽位。"
+                    )
                 raise RuntimeError(f"生图 API 错误 ({resp.status_code}): {resp.text[:300]}")
             data = resp.json()
             items = data.get("data") or []

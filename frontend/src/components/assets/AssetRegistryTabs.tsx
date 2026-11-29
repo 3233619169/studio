@@ -1,6 +1,8 @@
 import * as React from "react"
-import { ChevronDown, ChevronUp, Film, Layers, Pencil, Plus, Sparkles, User } from "lucide-react"
+import { Building2, ChevronDown, ChevronUp, Film, Layers, Pencil, Plus, Sparkles, User } from "lucide-react"
+import { toast } from "sonner"
 
+import { api } from "@/api/actions"
 import { IdentityEditorDialog } from "@/components/assets/IdentityEditorDialog"
 import { LookEditorDialog } from "@/components/assets/LookEditorDialog"
 import { MediaGrid } from "@/components/assets/MediaGrid"
@@ -9,11 +11,17 @@ import { RefPlanPreview } from "@/components/assets/RefPlanPreview"
 import { traitLifecycleText, TRAIT_CATEGORY_LABEL } from "@/components/assets/traitLabels"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type {
   AssetMediaIndex,
   RegistryIdentity,
   RegistryLook,
+  RegistryOrganization,
+  RegistryOrganizationRankUniform,
   RegistryProposal,
 } from "@/types"
 
@@ -26,6 +34,7 @@ export interface AssetRegistryTabsProps {
   looks: RegistryLook[]
   mediaIndex: AssetMediaIndex
   proposals: RegistryProposal[]
+  organizations?: Record<string, RegistryOrganization>
 
   activeTab: AssetWorkbenchTab
   onTabChange: (tab: AssetWorkbenchTab) => void
@@ -43,6 +52,45 @@ export interface AssetRegistryTabsProps {
   collapseLabel?: string
 }
 
+interface OrganizationFormState {
+  orgId: string
+  name: string
+  category: NonNullable<RegistryOrganization["category"]>
+  visualPalette: string
+  insignia: string
+  outsiderContrastRule: string
+  rankUniformsText: string
+}
+
+const EMPTY_ORGANIZATION_FORM: OrganizationFormState = {
+  orgId: "",
+  name: "",
+  category: "sect",
+  visualPalette: "",
+  insignia: "",
+  outsiderContrastRule: "",
+  rankUniformsText: "",
+}
+
+function rankUniformLine(uniform: RegistryOrganizationRankUniform): string {
+  return [
+    uniform.rank,
+    uniform.palette ?? "",
+    uniform.fabric ?? "",
+    uniform.silhouette ?? "",
+    uniform.accessories ?? "",
+    uniform.evidence ?? "",
+  ].join(" | ").replace(/(?:\s*\|\s*){5}$/, "")
+}
+
+function parseRankUniforms(text: string): RegistryOrganizationRankUniform[] {
+  return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+    const [rank, palette = "", fabric = "", silhouette = "", accessories = "", evidence = ""] =
+      line.split("|").map((part) => part.trim())
+    return { rank, palette, fabric, silhouette, accessories, evidence }
+  }).filter((uniform) => uniform.rank)
+}
+
 /**
  * 资产页四 tab 工作台：身份 / 造型 / 媒体 / 提案。
  * 身份详情展示 names / marks / looks；造型编辑通过 LookEditorDialog 直走 `/api/assets/mutate`。
@@ -54,6 +102,7 @@ export function AssetRegistryTabs({
   looks,
   mediaIndex,
   proposals,
+  organizations = {},
 
   activeTab,
   onTabChange,
@@ -87,6 +136,9 @@ export function AssetRegistryTabs({
   const [identityEditor, setIdentityEditor] = React.useState<{
     identity: RegistryIdentity | null
   } | null>(null)
+  const [organizationEditorOpen, setOrganizationEditorOpen] = React.useState(false)
+  const [organizationForm, setOrganizationForm] = React.useState<OrganizationFormState>(EMPTY_ORGANIZATION_FORM)
+  const [organizationBusy, setOrganizationBusy] = React.useState(false)
 
   const selectedIdentity = React.useMemo(
     () =>
@@ -106,6 +158,68 @@ export function AssetRegistryTabs({
 
   const selectedLooks = selectedIdentity ? looksByEntity.get(selectedIdentity.entity_id) || [] : []
   const pendingProposalsCount = proposals.filter((p) => p.status === "proposed").length
+
+  const openNewOrganization = () => {
+    const maxNo = Object.keys(organizations).reduce((max, orgId) => {
+      const matched = /^ORG-(\d+)$/.exec(orgId)
+      return matched ? Math.max(max, Number(matched[1])) : max
+    }, 0)
+    setOrganizationForm({ ...EMPTY_ORGANIZATION_FORM, orgId: `ORG-${String(maxNo + 1).padStart(3, "0")}` })
+    setOrganizationEditorOpen(true)
+  }
+
+  const openEditOrganization = (organization: RegistryOrganization) => {
+    setOrganizationForm({
+      orgId: organization.org_id,
+      name: organization.name,
+      category: organization.category ?? "sect",
+      visualPalette: organization.visual_palette ?? "",
+      insignia: organization.insignia ?? "",
+      outsiderContrastRule: organization.outsider_contrast_rule ?? "",
+      rankUniformsText: (organization.rank_uniforms ?? []).map(rankUniformLine).join("\n"),
+    })
+    setOrganizationEditorOpen(true)
+  }
+
+  const saveOrganization = async () => {
+    const name = organizationForm.name.trim()
+    if (!name) {
+      toast.error("请填写组织名称")
+      return
+    }
+    const rankUniforms = parseRankUniforms(organizationForm.rankUniformsText)
+    if (rankUniforms.length === 0) {
+      toast.error("请至少填写一个阶层制式")
+      return
+    }
+    const existing = organizations[organizationForm.orgId]
+    const organization: RegistryOrganization = {
+      ...(existing ?? {}),
+      org_id: organizationForm.orgId,
+      name,
+      category: organizationForm.category,
+      chapter: existing?.chapter ?? 1,
+      aliases: existing?.aliases ?? [],
+      visual_palette: organizationForm.visualPalette.trim(),
+      insignia: organizationForm.insignia.trim(),
+      outsider_contrast_rule: organizationForm.outsiderContrastRule.trim(),
+      rank_uniforms: rankUniforms,
+    }
+    setOrganizationBusy(true)
+    try {
+      await api.mutateAssets(project, {
+        expected_revision: revision,
+        ops: [{ op: "upsert_organization", organization }],
+      })
+      toast.success(`已保存组织「${name}」`)
+      setOrganizationEditorOpen(false)
+      await onRefresh?.()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "保存组织失败")
+    } finally {
+      setOrganizationBusy(false)
+    }
+  }
 
   return (
     <Tabs
@@ -200,6 +314,100 @@ export function AssetRegistryTabs({
             </Button>
           </div>
         ) : null}
+        {expanded && activeTab === "identities" ? (
+          <section className="mx-4 mt-3 rounded-lg border border-border/60 bg-muted/10 p-3 text-ui-micro space-y-2 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                <Building2 className="size-3.5 text-muted-foreground" />
+                宗门 / 家族制式档案
+                <Badge variant="secondary" size="sm">{Object.keys(organizations).length}</Badge>
+              </div>
+              <Button size="xs" variant="outline" onClick={openNewOrganization} className="h-6 gap-1 cursor-pointer">
+                <Plus className="size-3" />新增组织
+              </Button>
+            </div>
+            {Object.keys(organizations).length === 0 ? (
+              <p className="text-muted-foreground">暂无组织制式；提取资产后可在这里补充同宗同阶制服与外来者排异规则。</p>
+            ) : (
+              <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+                {Object.entries(organizations).map(([orgId, organization]) => (
+                  <div key={orgId} className="rounded border border-border/50 bg-background/70 p-2 space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium text-foreground">{organization.name}</span>
+                        <Badge variant="outline" size="sm">{organization.category ?? "sect"}</Badge>
+                        <span className="font-mono text-muted-foreground">{orgId}</span>
+                      </div>
+                      <Button size="xs" variant="ghost" onClick={() => openEditOrganization(organization)} className="h-6 cursor-pointer">
+                        <Pencil className="size-3" />编辑
+                      </Button>
+                    </div>
+                    <div className="text-muted-foreground">主色：{organization.visual_palette || "—"}</div>
+                    <div className="text-muted-foreground">徽记：{organization.insignia || "—"}</div>
+                    <div className="text-muted-foreground">外来者排异：{organization.outsider_contrast_rule || "—"}</div>
+                    <div className="space-y-1">
+                      {(organization.rank_uniforms ?? []).map((uniform) => (
+                        <div key={uniform.rank} className="rounded border border-border/40 bg-muted/20 px-1.5 py-1">
+                          <span className="font-medium text-foreground">{uniform.rank}</span>
+                          <span className="text-muted-foreground">
+                            {` · ${uniform.palette || "—"} · ${uniform.fabric || "—"} · ${uniform.silhouette || "—"}`}
+                          </span>
+                          {uniform.accessories ? <span className="text-muted-foreground">{` · 配饰 ${uniform.accessories}`}</span> : null}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {organizationEditorOpen ? (
+              <div className="space-y-2 rounded border border-primary/40 bg-background p-2.5">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_140px]">
+                  <div className="space-y-1">
+                    <Label htmlFor="organization-name" className="text-ui-micro">组织名称</Label>
+                    <Input id="organization-name" value={organizationForm.name} onChange={(event) => setOrganizationForm((current) => ({ ...current, name: event.target.value }))} placeholder="如：玄天宗" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-ui-micro">类别</Label>
+                    <Select value={organizationForm.category} onValueChange={(value) => setOrganizationForm((current) => ({ ...current, category: value as OrganizationFormState["category"] }))}>
+                      <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="sect">宗门</SelectItem>
+                        <SelectItem value="clan">家族</SelectItem>
+                        <SelectItem value="institution">机构</SelectItem>
+                        <SelectItem value="faction">势力</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="organization-palette" className="text-ui-micro">视觉主色</Label>
+                    <Input id="organization-palette" value={organizationForm.visualPalette} onChange={(event) => setOrganizationForm((current) => ({ ...current, visualPalette: event.target.value }))} placeholder="如：粗布灰、墨绿" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="organization-insignia" className="text-ui-micro">宗门徽记</Label>
+                    <Input id="organization-insignia" value={organizationForm.insignia} onChange={(event) => setOrganizationForm((current) => ({ ...current, insignia: event.target.value }))} placeholder="如：灰莲纹袖标" />
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="organization-outsider-rule" className="text-ui-micro">外来者视觉排异规则</Label>
+                  <Input id="organization-outsider-rule" value={organizationForm.outsiderContrastRule} onChange={(event) => setOrganizationForm((current) => ({ ...current, outsiderContrastRule: event.target.value }))} placeholder="如：访客使用暖褐色，不得佩戴灰莲徽记" />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="organization-ranks" className="text-ui-micro">阶层制式（每行：阶层 | 主色 | 面料 | 版型 | 配饰 | 依据）</Label>
+                  <textarea id="organization-ranks" value={organizationForm.rankUniformsText} onChange={(event) => setOrganizationForm((current) => ({ ...current, rankUniformsText: event.target.value }))} placeholder={"杂役弟子 | 灰色 | 粗布 | 短打窄袖 | 无 | 原著"} className="min-h-[72px] w-full resize-y rounded-lg border border-border bg-background px-2.5 py-2 text-ui-micro leading-relaxed outline-none focus:border-primary" />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button size="xs" variant="outline" onClick={() => setOrganizationEditorOpen(false)} disabled={organizationBusy} className="h-7 cursor-pointer">取消</Button>
+                  <Button size="xs" onClick={() => void saveOrganization()} disabled={organizationBusy} className="h-7 gap-1 cursor-pointer">
+                    {organizationBusy ? <Spinner className="size-3" /> : null}保存组织
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
         {expanded && identities.length > 0 && selectedIdentity ? (
           <div className="px-4 py-3 border-b border-border/50 bg-muted/10 grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-3 shrink-0">
             <div className="flex flex-wrap lg:flex-col gap-1.5 max-h-40 overflow-y-auto pr-1">
@@ -235,6 +443,11 @@ export function AssetRegistryTabs({
                   <Badge variant="secondary" size="sm">
                     {selectedIdentity.kind}
                   </Badge>
+                  {selectedIdentity.affiliation ? (
+                    <Badge variant="info" size="sm">
+                      {`${selectedIdentity.affiliation.org_name || "未知组织"} · ${selectedIdentity.affiliation.rank || "阶层未定"} · ${selectedIdentity.affiliation.membership_status || "unknown"}`}
+                    </Badge>
+                  ) : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Button
@@ -448,6 +661,7 @@ export function AssetRegistryTabs({
         revision={revision}
         identity={identityEditor?.identity ?? null}
         identities={identities}
+        organizations={organizations}
         onOpenChange={(isOpen) => {
           if (!isOpen) setIdentityEditor(null)
         }}

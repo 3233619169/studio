@@ -288,6 +288,32 @@ function plainPromptText(value: unknown): string {
     .trim()
 }
 
+function assetHeroRole(kind: AssetListItem['kind']): MediaRole {
+  if (kind === 'scene') return 'location'
+  if (kind === 'prop') return 'prop_form'
+  if (kind === 'group') return 'crowd_uniform'
+  return 'appearance'
+}
+
+function cleanViewPrompts(
+  value: unknown,
+  heroPrompt: string,
+  masterSheetPrompt: string,
+  heroRole: MediaRole,
+): Record<string, string> {
+  const source = value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {}
+  const prompts: Record<string, string> = {}
+  for (const [role, prompt] of Object.entries(source)) {
+    const clean = plainPromptText(prompt)
+    if (clean) prompts[role] = clean
+  }
+  if (!prompts[heroRole] && heroPrompt) prompts[heroRole] = heroPrompt
+  if (!prompts.master_sheet && masterSheetPrompt) prompts.master_sheet = masterSheetPrompt
+  return prompts
+}
+
 function latestIso(...values: Array<string | null | undefined>): string {
   let latest = ''
   let latestTime = Number.NEGATIVE_INFINITY
@@ -341,7 +367,13 @@ export function deriveAssetItems(resp: AssetListV2Response): AssetListItem[] {
       .filter((n) => n.kind !== 'canonical' && n.text && n.text !== ident.canonical_name)
       .map((n) => n.text)
     const kind = ident.kind as AssetListItemKind
-    const baseEntry = pickMediaEntry(mediaIndex, base?.uid, 'appearance')
+    const affiliation = ident.affiliation ?? null
+    const organization = affiliation
+      ? resp.organizations?.[affiliation.org_id ?? '']
+        ?? Object.values(resp.organizations ?? {}).find((item) => item.name === affiliation.org_name)
+      : undefined
+    const heroRole = assetHeroRole(kind)
+    const baseEntry = pickMediaEntry(mediaIndex, base?.uid, heroRole)
     const desc = (base?.design_text || '') || (ident.prompt_locks?.silhouette ?? '')
     const hasImage = Boolean(baseEntry)
     const firstChapter = chapterList[0]
@@ -349,8 +381,15 @@ export function deriveAssetItems(resp: AssetListV2Response): AssetListItem[] {
     // 会让「档案」永远显示“未生成独立母图提示词”。
     const rawMasterPrompt = plainPromptText(ident.prompt_locks?.master_prompt ?? '')
     const fallbackForm = plainPromptText(ident.prompt_locks?.outfit_form ?? '')
-    const masterPrompt = rawMasterPrompt || fallbackForm
-    const fourPanelPrompt = plainPromptText(ident.prompt_locks?.four_panel_prompt ?? '')
+    const storedViewPrompts = cleanViewPrompts(
+      ident.prompt_locks?.view_prompts,
+      rawMasterPrompt || fallbackForm,
+      plainPromptText(ident.prompt_locks?.four_panel_prompt),
+      heroRole,
+    )
+    const masterPrompt = rawMasterPrompt || storedViewPrompts[heroRole] || fallbackForm
+    const fourPanelPrompt = plainPromptText(ident.prompt_locks?.four_panel_prompt ?? '') || storedViewPrompts.master_sheet || ''
+    const viewPrompts = cleanViewPrompts(storedViewPrompts, masterPrompt, fourPanelPrompt, heroRole)
     const costumeText = ident.kind === 'character' ? plainPromptText(ident.prompt_locks?.outfit_form ?? '') : ''
     const appearanceText = String(ident.prompt_locks?.face ?? '').trim()
     const appearanceLock = String(ident.prompt_locks?.outfit_detail ?? '').trim()
@@ -385,6 +424,9 @@ export function deriveAssetItems(resp: AssetListV2Response): AssetListItem[] {
       has_video_ready: Boolean(baseEntry?.video_ready),
       master_prompt: masterPrompt,
       four_panel_prompt: fourPanelPrompt,
+      view_prompts: viewPrompts,
+      affiliation,
+      organization,
       costume_text: costumeText,
       appearance_text: appearanceText,
       appearance_lock: appearanceLock,
@@ -406,8 +448,16 @@ export function deriveAssetItems(resp: AssetListV2Response): AssetListItem[] {
       if (lk.variant_type === 'base') continue
       const lookChapter = Math.max(1, Number(lk.from?.chapter ?? 1))
       const lookKind = ident.kind as AssetListItemKind
-      const lookEntry = pickMediaEntry(mediaIndex, lk.uid, 'appearance')
-      const explicitLookPrompt = plainPromptText(lk.master_prompt ?? '')
+      const lookEntry = pickMediaEntry(mediaIndex, lk.uid, assetHeroRole(lookKind))
+      const ownViewPrompts = cleanViewPrompts(lk.view_prompts, '', '', assetHeroRole(lookKind))
+      const parentLook = lk.parent_uid ? entLooks.find((candidate) => candidate.uid === lk.parent_uid) : base
+      const inheritedViewPrompts = cleanViewPrompts(
+        { ...viewPrompts, ...(parentLook?.view_prompts ?? {}) },
+        parentLook?.master_prompt || base?.master_prompt || masterPrompt,
+        fourPanelPrompt,
+        assetHeroRole(lookKind),
+      )
+      const explicitLookPrompt = plainPromptText(lk.master_prompt ?? '') || ownViewPrompts[assetHeroRole(lookKind)] || ''
       const lookDetail = (lk.variation_text || lk.design_text || '').trim()
       const lookLabel = (lk.label || lk.look_id || '').trim()
       const lookClause =
@@ -423,6 +473,13 @@ export function deriveAssetItems(resp: AssetListV2Response): AssetListItem[] {
             ? `${masterPrompt.replace(/[；;。.]+$/, '')}；${lookClause}。`
             : masterPrompt
           : '')
+      const lookViewPrompts = cleanViewPrompts(
+        { ...inheritedViewPrompts, ...ownViewPrompts },
+        derivedLookPrompt,
+        ownViewPrompts.master_sheet || inheritedViewPrompts.master_sheet || fourPanelPrompt,
+        assetHeroRole(lookKind),
+      )
+      if (derivedLookPrompt) lookViewPrompts[assetHeroRole(lookKind)] = derivedLookPrompt
       const lookHasPrompt = Boolean(derivedLookPrompt)
       const lookPromptUpdatedAt = lk.master_prompt ? String(lk.updated_at ?? '').trim() : promptUpdatedAt
       items.push({
@@ -443,6 +500,9 @@ export function deriveAssetItems(resp: AssetListV2Response): AssetListItem[] {
         has_video_ready: Boolean(lookEntry?.video_ready),
         master_prompt: derivedLookPrompt,
         four_panel_prompt: fourPanelPrompt,
+        view_prompts: lookViewPrompts,
+        affiliation,
+        organization,
         costume_text: costumeText,
         appearance_text: appearanceText,
         appearance_lock: appearanceLock,
@@ -780,6 +840,8 @@ export const api = {
     four_panel_prompt?: string
     character_spec_prompt?: string
     prompt?: string
+    role?: MediaRole
+    look_uid?: string
   }) {
     return post<AssetPromptUpdateResponse>('/api/assets/update_prompt', {
       ...body,

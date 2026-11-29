@@ -37,6 +37,8 @@ export interface PaidBatchCandidate {
   hasImage: boolean
   /** 提示词是否可用（有母图提示词且非基线占位）；false 时禁止勾选 */
   promptReady: boolean
+  /** 当前批量目标视角的中文名，用于确认清单明确范围 */
+  roleLabel?: string
 }
 
 export interface PaidBatchDialogProps {
@@ -167,6 +169,7 @@ export function PaidBatchDialog({
                       <span className="text-ui-label min-w-0 truncate font-medium">{item.name}</span>
                       <span className="text-ui-micro font-mono text-muted-foreground">{item.code}</span>
                       <span className="text-ui-micro text-muted-foreground">{KIND_LABEL[item.kind] ?? item.kind}</span>
+                      {item.roleLabel ? <Badge variant="outline" size="sm" className="shrink-0">{item.roleLabel}</Badge> : null}
                     </label>
                     {item.hasImage ? (
                       <Badge variant="secondary" size="sm" className="shrink-0">

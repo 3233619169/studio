@@ -1,5 +1,5 @@
 import * as React from "react"
-import { Crown, Film, ImagePlus, Star, Upload } from "lucide-react"
+import { Crown, Film, ImagePlus, Sparkles, Star, Upload } from "lucide-react"
 import { toast } from "sonner"
 
 import { api, mediaObjectUrl, type MediaRole } from "@/api/actions"
@@ -7,6 +7,7 @@ import { MediaReviewDialog } from "@/components/assets/MediaReviewDialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { assetViewRolesForKind } from "@/lib/novelFlow"
 import { absoluteTimeLabel, relativeTimeLabel } from "@/lib/relativeTime"
 import type {
   AssetMediaIndex,
@@ -20,10 +21,10 @@ const ROLE_LABEL: Record<MediaRole, string> = {
   state_view: "状态视图",
   location: "场景",
   location_reverse: "反向场景",
-  full_body_proportion: "全身比例",
+  full_body_proportion: "全身正面",
   three_quarter: "四分之三侧",
-  back: "背面",
-  side: "侧面",
+  back: "全身背面",
+  side: "特征侧颜 (按需)",
   prop_form: "道具形态",
   crowd_uniform: "群像制式",
   first_frame: "首帧",
@@ -50,6 +51,14 @@ const ROLE_GROUPS: RoleGroup[] = [
   { key: "scene_prop", label: "场景与道具", roles: ["location", "prop_form", "crowd_uniform"] },
 ]
 
+/** 每个固定分组逐视角操作的顺序；首尾帧仍只保留既有媒体卡片，不新增生成入口。 */
+const VIEW_ROLES_BY_GROUP_ORDER: Record<string, readonly MediaRole[]> = {
+  body: ["appearance", "state_view"],
+  refs: ["full_body_proportion", "three_quarter", "side", "back", "location_reverse"],
+  sheet: ["master_sheet"],
+  scene_prop: ["location", "prop_form", "crowd_uniform"],
+}
+
 const STATUS_VARIANT: Record<
   AssetMediaItemResponse["status"],
   "success" | "destructive" | "secondary" | "info"
@@ -73,6 +82,9 @@ export interface MediaGridProps {
   renderPreview?: (look: RegistryLook) => React.ReactNode
   compact?: boolean
   initialLookUid?: string
+  /** 按精确视角触发付费生成；未传时不渲染 AI 生成入口。 */
+  onGenerateRole?: (look: RegistryLook, role: MediaRole) => Promise<void> | void
+  generatingKey?: string | null
 }
 
 /**
@@ -88,6 +100,8 @@ export function MediaGrid({
   renderPreview,
   compact = false,
   initialLookUid,
+  onGenerateRole,
+  generatingKey = null,
 }: MediaGridProps) {
   const [selectedUid, setSelectedUid] = React.useState<string>(initialLookUid ?? "")
   const [reviewTarget, setReviewTarget] = React.useState<{
@@ -228,6 +242,11 @@ export function MediaGrid({
                   (roleMap[role] || []).map((entry) => ({ role, entry })),
                 )
                 const kind = identityOf(selectedLook)?.kind
+                const groupRoleOrder = VIEW_ROLES_BY_GROUP_ORDER[group.key] ?? group.roles
+                const allowedRoles = kind && kind !== "voice"
+                  ? assetViewRolesForKind(kind).filter((role) => groupRoleOrder.includes(role))
+                  : []
+                // 新视角真源只收口可操作空槽；下方 rows 仍读取历史分组，旧视角有媒体时照常展示与审图。
                 const primaryRole: MediaRole =
                   group.key === "scene_prop"
                     ? kind === "scene"
@@ -238,8 +257,9 @@ export function MediaGrid({
                     : group.roles[0]
                 const uploadKey = `upload:${selectedLook.uid}:${primaryRole}`
                 return (
-                  <div
+                  <section
                     key={group.key}
+                    aria-label={group.label}
                     className="rounded-lg border border-border/60 bg-muted/10 p-2 space-y-1.5"
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -258,6 +278,55 @@ export function MediaGrid({
                         <span>{`上传 ${ROLE_LABEL[primaryRole]}`}</span>
                       </Button>
                     </div>
+
+                    {group.key !== "frames" && allowedRoles.length > 0 ? (
+                      <div className="space-y-1">
+                        {allowedRoles.map((role) => {
+                          const entries = roleMap[role] || []
+                          const latest = entries[entries.length - 1]
+                          const roleUploadKey = `upload:${selectedLook.uid}:${role}`
+                          const roleGenerateKey = `generate:${selectedLook.uid}:${role}`
+                          return (
+                            <div
+                              key={role}
+                              className="flex flex-wrap items-center gap-1.5 rounded border border-border/50 bg-background/70 px-2 py-1 text-ui-micro"
+                            >
+                              <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                                {`视角 · ${ROLE_LABEL[role]}`}
+                              </span>
+                              {role === "master_sheet" ? (
+                                <Badge variant="outline" size="sm">slot_eligible=false · 只做审校不投视频</Badge>
+                              ) : null}
+                              <Badge variant={latest ? STATUS_VARIANT[latest.status] : "secondary"} size="sm">
+                                {latest?.status ?? "未上传"}
+                              </Badge>
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                disabled={busyKey === roleUploadKey}
+                                onClick={() => beginUpload(selectedLook.uid, role)}
+                                className="h-6 cursor-pointer"
+                              >
+                                上传
+                              </Button>
+                              {onGenerateRole ? (
+                                <Button
+                                  size="xs"
+                                  variant="ghost"
+                                  disabled={generatingKey === roleGenerateKey}
+                                  onClick={() => void onGenerateRole(selectedLook, role)}
+                                  className="h-6 gap-1 cursor-pointer"
+                                  aria-label={`AI 生成 ${ROLE_LABEL[role]}`}
+                                >
+                                  <Sparkles className="size-3" />
+                                  AI 生成
+                                </Button>
+                              ) : null}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    ) : null}
 
                     {rows.length === 0 ? (
                       <div className="rounded border border-dashed border-border/50 px-2 py-2 text-ui-micro text-muted-foreground flex items-center gap-1.5">
@@ -358,7 +427,7 @@ export function MediaGrid({
                         })}
                       </div>
                     )}
-                  </div>
+                  </section>
                 )
               })}
             </div>

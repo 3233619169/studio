@@ -31,6 +31,8 @@ import sys
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Literal, Optional, Sequence
 
+from pydantic import BaseModel, ConfigDict, Field
+
 _HERE = __import__("os").path.dirname(__import__("os").path.abspath(__file__))
 
 from studio_core import asset_codes, asset_names, asset_store, check_script  # noqa: E402
@@ -141,29 +143,170 @@ _CHARACTER_MARK_ITEM_SPEC: Dict[str, Any] = {
     "additionalProperties": False,
 }
 
-ASSET_EXTRACT_V2_SCHEMA: Dict[str, Any] = {
+_AFFILIATION_SPEC: Dict[str, Any] = {
     "type": "object",
     "properties": {
-        "characters": {"type": "array", "items": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "minLength": 1},
-                "role_tag": {"type": "string"},
-                "cast": {"type": "string"},
-                "aliases": {"type": "array", "items": {"type": "string"}},
-                "voice": {"type": "string"},
-                "traits": {"type": "array", "items": _CHARACTER_TRAIT_ITEM_SPEC},
-                "marks": {"type": "array", "items": _CHARACTER_MARK_ITEM_SPEC},
-            },
-            "required": ["name", "role_tag", "cast", "aliases", "voice", "traits", "marks"],
-            "additionalProperties": False,
-        }},
-        "scenes": ASSET_EXTRACT_SCHEMA["properties"]["scenes"],
-        "props": ASSET_EXTRACT_SCHEMA["properties"]["props"],
+        "org_name": {"type": "string"},
+        "rank": {"type": "string"},
+        "membership_status": {
+            "type": "string",
+            "enum": ["member", "outsider", "disguised", "former", "unknown"],
+        },
+        "evidence": {"type": "string"},
     },
-    "required": ["characters", "scenes", "props"],
+    "required": ["org_name", "rank", "membership_status", "evidence"],
     "additionalProperties": False,
 }
+
+_ORGANIZATION_RANK_SPEC: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "rank": {"type": "string", "minLength": 1},
+        "palette": {"type": "string"},
+        "fabric": {"type": "string"},
+        "silhouette": {"type": "string"},
+        "accessories": {"type": "string"},
+        "evidence": {"type": "string"},
+    },
+    "required": ["rank", "palette", "fabric", "silhouette", "accessories", "evidence"],
+    "additionalProperties": False,
+}
+
+_ORGANIZATION_ITEM_SPEC: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "aliases": {"type": "array", "items": {"type": "string"}},
+        "category": {"type": "string", "enum": ["sect", "clan", "institution", "faction"]},
+        "visual_palette": {"type": "string"},
+        "insignia": {"type": "string"},
+        "outsider_contrast_rule": {"type": "string"},
+        "rank_uniforms": {"type": "array", "items": _ORGANIZATION_RANK_SPEC},
+    },
+    "required": [
+        "name", "aliases", "category", "visual_palette",
+        "insignia", "outsider_contrast_rule", "rank_uniforms",
+    ],
+    "additionalProperties": False,
+}
+
+class ExtractedTraitSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: Literal[
+        "gait_disability", "posture_body", "micro_habit",
+        "vocal_speech", "prop_dependency", "sensory_limit",
+    ]
+    label_cn: str = Field(min_length=1)
+    visual_cue_cn: str = ""
+    kinematic_en: str = ""
+    triggers: List[Literal[
+        "locomotion", "standing", "hand_action",
+        "speaking", "listening", "closeup_face", "always",
+    ]] = Field(default_factory=list)
+    requires_full_body: bool = False
+    evidence: str = ""
+
+
+class ExtractedMarkSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    state_op: Literal["add", "clear"]
+    target: Literal["body", "outfit"]
+    zone: str
+    kind: str = ""
+    label: str
+    severity: Literal["light", "medium", "heavy"] = "medium"
+    evidence: str = ""
+
+
+class ExtractedAffiliationSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    org_name: str = ""
+    rank: str = ""
+    membership_status: Literal["member", "outsider", "disguised", "former", "unknown"] = "unknown"
+    evidence: str = ""
+
+
+class ExtractedOrganizationRankSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rank: str = Field(min_length=1)
+    palette: str = ""
+    fabric: str = ""
+    silhouette: str = ""
+    accessories: str = ""
+    evidence: str = ""
+
+
+class ExtractedOrganizationSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+    aliases: List[str] = Field(default_factory=list)
+    category: Literal["sect", "clan", "institution", "faction"] = "sect"
+    visual_palette: str = ""
+    insignia: str = ""
+    outsider_contrast_rule: str = ""
+    rank_uniforms: List[ExtractedOrganizationRankSchema] = Field(default_factory=list)
+
+
+class ExtractedCharacterSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+    role_tag: str = ""
+    age_hint: str = ""
+    gender: str = ""
+    height_hint: str = ""
+    hair_canonical: str = ""
+    appearance_canonical: str = ""
+    costume_canonical: str = ""
+    transient_states: List[str] = Field(default_factory=list)
+    cast: str = ""
+    aliases: List[str]
+    voice: str
+    affiliation: Optional[ExtractedAffiliationSchema]
+    traits: List[ExtractedTraitSchema]
+    marks: List[ExtractedMarkSchema]
+
+
+class ExtractedSceneSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+    canonical_location: str = ""
+    sub_zone: str = ""
+    time_of_day: str = ""
+    lighting: str
+    spatial_layout: str = ""
+    fixed_objects_hint: List[str] = Field(default_factory=list)
+    mood: str
+
+
+class ExtractedPropSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+    prop_type: Literal["physical_object", "vfx_energy_sigil", "worn_accessory"] = "physical_object"
+    material: str
+    craftsmanship_and_shape: str = ""
+    scale_cm: str = ""
+    unique_mark: str = ""
+
+
+class ExtractedAssetBatchSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    characters: List[ExtractedCharacterSchema]
+    scenes: List[ExtractedSceneSchema]
+    props: List[ExtractedPropSchema]
+    organizations: List[ExtractedOrganizationSchema]
+
+
+ASSET_EXTRACT_V2_SCHEMA: Dict[str, Any] = ExtractedAssetBatchSchema.model_json_schema()
+
 
 # 整章显性生理/行为/助行线索关键字（高召回，交给提取 Prompt 做归属与结构化）
 _TRAIT_HINT_RE = re.compile(
@@ -244,6 +387,83 @@ def _append_clauses(target_value: str, source_value: str) -> str:
     return base
 
 
+_TRANSIENT_CANONICAL_RE = re.compile(
+    r"红光|猩红|赤红|血瞳|鲜血|血污|血渍|泥污|伤口|崩裂|扭曲|狰狞|发狠|冷笑|狞笑|"
+    r"杀意|凶相|狂戾|暴怒|吐血|濒死|踉跄|虚弱|充血|红眼|怒容|战斗时|打斗时|泥血"
+)
+_SCENE_PLACEHOLDERS = {"不明", "未知", "待定", "内景", "外景", "内", "外", "日", "夜", "晨", "昏", "未知异空间"}
+
+
+def _strip_transient_from_canonical(text: str) -> str:
+    """只保留平静常态可复用语义；章内战损、情绪与血污不得进入母图基线。"""
+    clauses = [part.strip(" ，,；;。") for part in re.split(r"[，,；;。\n]+", str(text or ""))]
+    kept = [part for part in clauses if part and not _TRANSIENT_CANONICAL_RE.search(part)]
+    return "，".join(dict.fromkeys(kept))
+
+
+def _canonical_character_description(candidate: Dict[str, Any]) -> str:
+    canonical = [str(candidate.get(key) or "").strip() for key in (
+        "hair_canonical", "appearance_canonical", "costume_canonical",
+    )]
+    canonical = [_strip_transient_from_canonical(part) for part in canonical]
+    description = "；".join(part for part in canonical if part)
+    if not description:
+        description = _strip_transient_from_canonical(
+            str(candidate.get("cast") or candidate.get("appearance") or "")
+        )
+    return description
+
+
+def _canonical_scene_parts(name: str, sub_zone: str = "") -> tuple[str, str]:
+    raw = str(name or "").strip()
+    tokens = [part.strip(" ，,。;；") for part in re.split(r"[·｜|,，/—–]+", raw)]
+    meaningful = [part for part in tokens if part and part not in _SCENE_PLACEHOLDERS]
+    canonical = meaningful[0] if meaningful else norm_name(raw)
+    zone = str(sub_zone or "").strip()
+    if zone in _SCENE_PLACEHOLDERS:
+        zone = ""
+    if not zone and len(meaningful) > 1:
+        zone = "·".join(meaningful[1:])
+    return canonical, zone
+
+
+def _mark_canonical_stem(zone: str, label: str) -> tuple[str, str]:
+    zone_norm = norm_name(zone)
+    if "手" in zone_norm and any(word in zone_norm for word in ("双", "两", "握剑")):
+        zone_norm = "双手"
+    label_norm = norm_name(label)
+    for zone_word in ("双手握剑处", "双手握剑", "双手", "两手掌", "掌心", "手部"):
+        label_norm = label_norm.replace(zone_word, "")
+    label_norm = re.sub(r"多处|握剑处|处|上|的|伤|伤痕|伤口|痕迹", "", label_norm)
+    if any(word in label_norm for word in ("崩裂", "裂开", "撕裂")):
+        label_norm = "崩裂伤"
+    return zone_norm, label_norm
+
+
+def _merge_organizations_into(target: List[Dict[str, Any]], source: Any) -> None:
+    for org in _clean_org_items(source):
+        key = norm_name(org["name"])
+        current = next((item for item in target if norm_name(item.get("name")) == key), None)
+        if current is None:
+            target.append(org)
+            continue
+        current["aliases"] = list(dict.fromkeys(current.get("aliases", []) + org.get("aliases", [])))
+        ranks = {norm_name(rank["rank"]): rank for rank in current.get("rank_uniforms", [])}
+        for rank in org.get("rank_uniforms", []):
+            rank_key = norm_name(rank["rank"])
+            if rank_key not in ranks:
+                current.setdefault("rank_uniforms", []).append(rank)
+                ranks[rank_key] = rank
+            else:
+                for field, value in rank.items():
+                    if not ranks[rank_key].get(field) and value:
+                        ranks[rank_key][field] = value
+        for field in ("visual_palette", "insignia", "outsider_contrast_rule"):
+            if not current.get(field) and org.get(field):
+                current[field] = org[field]
+
+
+
 def _merge_traits_into(target: Dict[str, Any], source: Dict[str, Any]) -> None:
     """traits 按 (category, 规范化 label_cn) 去重合并；重复项合并 triggers 并补空字段。"""
     traits = target.setdefault("traits", [])
@@ -270,26 +490,27 @@ def _merge_traits_into(target: Dict[str, Any], source: Dict[str, Any]) -> None:
 
 
 def _merge_marks_into(target: Dict[str, Any], source: Dict[str, Any]) -> None:
-    """marks 按 (state_op, zone, 规范化 label) 去重合并。"""
+    """marks 按操作、同部位与同动作词干去重合并。"""
     marks = target.setdefault("marks", [])
     for mk in _clean_mark_items(source.get("marks")):
         if not norm_name(mk["label"]):
             continue
-        key = (mk["state_op"], mk["zone"], norm_name(mk["label"]))
-        if any((x.get("state_op"), x.get("zone"), norm_name(x.get("label") or "")) == key for x in marks):
+        key = (mk["state_op"], *_mark_canonical_stem(mk["zone"], mk["label"]))
+        if any((x.get("state_op"), *_mark_canonical_stem(x.get("zone", ""), x.get("label", ""))) == key for x in marks):
             continue
         marks.append(mk)
 
 
 def merge_chunk_extractions(chunk_results: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """多块提取结果归并：角色按规范名+别名去重，cast/voice/traits/marks 合并补充。"""
-    merged: Dict[str, Any] = {"characters": [], "scenes": [], "props": []}
+    """多块提取结果归并：实体去重，静态造型、瞬时状态、组织与空间字段全部保留。"""
+    merged: Dict[str, Any] = {"characters": [], "scenes": [], "props": [], "organizations": []}
     char_index: Dict[str, Dict[str, Any]] = {}
     scene_index: Dict[str, Dict[str, Any]] = {}
     prop_index: Dict[str, Dict[str, Any]] = {}
     for res in chunk_results or []:
         if not isinstance(res, dict):
             continue
+        _merge_organizations_into(merged["organizations"], res.get("organizations"))
         for item in _clean_candidates(res.get("characters"), "character"):
             key = norm_name(item["name"])
             if not key:
@@ -304,14 +525,20 @@ def merge_chunk_extractions(chunk_results: List[Dict[str, Any]]) -> Dict[str, An
             if hit is None:
                 hit = item
                 char_index[key] = hit
-                for a in aliases:
-                    alias_norm = norm_name(a)
+                for alias in aliases:
+                    alias_norm = norm_name(alias)
                     if alias_norm:
                         char_index.setdefault(alias_norm, hit)
                 merged["characters"].append(hit)
                 continue
-            hit["cast"] = _append_clauses(hit.get("cast"), item.get("cast"))
-            _fill_empty(hit, item, ("role_tag", "aliases", "voice"))
+            for field in ("hair_canonical", "appearance_canonical", "costume_canonical", "cast"):
+                hit[field] = _append_clauses(hit.get(field), item.get(field))
+            _fill_empty(hit, item, (
+                "role_tag", "aliases", "voice", "age_hint", "gender", "height_hint", "affiliation",
+            ))
+            hit["transient_states"] = list(dict.fromkeys(
+                list(hit.get("transient_states") or []) + list(item.get("transient_states") or [])
+            ))
             _merge_traits_into(hit, item)
             _merge_marks_into(hit, item)
         for res_key, kind, index in (("scenes", "scene", scene_index), ("props", "prop", prop_index)):
@@ -323,8 +550,20 @@ def merge_chunk_extractions(chunk_results: List[Dict[str, Any]]) -> Dict[str, An
                 if target is None:
                     index[core] = item
                     merged[res_key].append(item)
+                    continue
+                if kind == "scene":
+                    _fill_empty(target, item, (
+                        "sub_zone", "time_of_day", "lighting", "mood", "spatial_layout",
+                    ))
+                    target["fixed_objects_hint"] = list(dict.fromkeys(
+                        list(target.get("fixed_objects_hint") or []) + list(item.get("fixed_objects_hint") or [])
+                    ))
                 else:
-                    _fill_empty(target, item, ("lighting", "mood") if kind == "scene" else ("material",))
+                    _fill_empty(target, item, (
+                        "prop_type", "material", "craftsmanship_and_shape", "scale_cm", "unique_mark",
+                    ))
+    for character in merged["characters"]:
+        character["cast"] = _canonical_character_description(character)
     return merged
 
 
@@ -336,6 +575,8 @@ def _append_unique(bucket: List[Dict[str, Any]], seen: set, kind: str,
                    name: str, **extra: Any) -> None:
     """按实体核心名去重：同一实体只留最早出现的一条。"""
     text = str(name or "").strip()
+    if kind == "scene":
+        text, _sub_zone = _canonical_scene_parts(text)
     core = entity_core(text)
     if not core or core in seen:
         return
@@ -608,7 +849,7 @@ def _scan_candidates(script_text: str, chapter: int, known: Any) -> Dict[str, An
             places = place_candidates(_scene_text(line))
             if not places:
                 continue
-            place = places[0]
+            place = _canonical_scene_parts(places[0])[0]
             entry = groups["scene"].get(entity_core(place))
             if entry:
                 add_hit("scene", entry, index)
@@ -729,8 +970,73 @@ def _clean_mark_items(raw: Any) -> List[Dict[str, Any]]:
     return out
 
 
+def _normalize_affiliation(raw: Any) -> Optional[Dict[str, str]]:
+    if not isinstance(raw, dict):
+        return None
+    org_name = str(raw.get("org_name") or "").strip()
+    rank = str(raw.get("rank") or "").strip()
+    status = str(raw.get("membership_status") or "unknown").strip()
+    if status not in ("member", "outsider", "disguised", "former", "unknown"):
+        status = "unknown"
+    if not org_name and not rank and status != "outsider":
+        return None
+    return {
+        "org_name": org_name,
+        "rank": rank,
+        "membership_status": status,
+        "evidence": str(raw.get("evidence") or "").strip(),
+    }
+
+
+def _clean_org_items(raw: Any) -> List[Dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    out: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name") or "").strip()
+        key = norm_name(name)
+        category = str(entry.get("category") or "sect")
+        if not key or key in seen or category not in ("sect", "clan", "institution", "faction"):
+            continue
+        ranks: List[Dict[str, str]] = []
+        rank_keys: set[str] = set()
+        raw_ranks = entry.get("rank_uniforms")
+        if isinstance(raw_ranks, list):
+            for rank in raw_ranks:
+                if not isinstance(rank, dict):
+                    continue
+                rank_name = str(rank.get("rank") or "").strip()
+                rank_key = norm_name(rank_name)
+                if not rank_key or rank_key in rank_keys:
+                    continue
+                rank_keys.add(rank_key)
+                ranks.append({
+                    "rank": rank_name,
+                    "palette": str(rank.get("palette") or "").strip(),
+                    "fabric": str(rank.get("fabric") or "").strip(),
+                    "silhouette": str(rank.get("silhouette") or "").strip(),
+                    "accessories": str(rank.get("accessories") or "").strip(),
+                    "evidence": str(rank.get("evidence") or "").strip(),
+                })
+        seen.add(key)
+        out.append({
+            "name": name,
+            "aliases": [str(a).strip() for a in (entry.get("aliases") or [])
+                        if isinstance(a, str) and a.strip()],
+            "category": category,
+            "visual_palette": str(entry.get("visual_palette") or "").strip(),
+            "insignia": str(entry.get("insignia") or "").strip(),
+            "outsider_contrast_rule": str(entry.get("outsider_contrast_rule") or "").strip(),
+            "rank_uniforms": ranks,
+        })
+    return out
+
+
 def _clean_candidates(raw: Any, kind: str) -> List[Dict[str, Any]]:
-    """模型输出的一段清单 → 合法候选（形状不对按空处理，不抛错）。"""
+    """模型输出的一段清单 → 合法候选；静态造型与瞬时状态在此分流。"""
     out: List[Dict[str, Any]] = []
     if not isinstance(raw, list):
         return out
@@ -740,28 +1046,50 @@ def _clean_candidates(raw: Any, kind: str) -> List[Dict[str, Any]]:
         name = str(entry.get("name") or "").strip()
         if not name:
             continue
+        aliases_value = entry.get("aliases")
+        aliases = [str(x).strip() for x in aliases_value if str(x).strip()] if isinstance(aliases_value, list) else []
         if kind == "character":
-            raw_cast = entry.get("cast") if entry.get("cast") is not None else entry.get("appearance")
-            out.append({
+            canonical = {
                 "name": name,
                 "role_tag": str(entry.get("role_tag") or ""),
-                "cast": str(raw_cast or ""),
-                "aliases": [str(x) for x in (entry.get("aliases") or [])
-                            if isinstance(x, (str, int, float)) and str(x).strip()],
+                "age_hint": str(entry.get("age_hint") or ""),
+                "gender": str(entry.get("gender") or ""),
+                "height_hint": str(entry.get("height_hint") or ""),
+                "hair_canonical": str(entry.get("hair_canonical") or ""),
+                "appearance_canonical": str(entry.get("appearance_canonical") or ""),
+                "costume_canonical": str(entry.get("costume_canonical") or ""),
+                "transient_states": [str(x).strip() for x in (entry.get("transient_states") or [])
+                                     if str(x).strip()],
+                "aliases": aliases,
                 "voice": str(entry.get("voice") or "").strip(),
                 "traits": _clean_trait_items(entry.get("traits")),
                 "marks": _clean_mark_items(entry.get("marks")),
-            })
+                "affiliation": _normalize_affiliation(entry.get("affiliation")),
+            }
+            canonical["cast"] = _canonical_character_description({**entry, **canonical})
+            out.append(canonical)
         elif kind == "scene":
+            canonical, sub_zone = _canonical_scene_parts(name, str(entry.get("sub_zone") or ""))
+            fixed = entry.get("fixed_objects_hint")
             out.append({
-                "name": name,
+                "name": canonical,
+                "canonical_location": str(entry.get("canonical_location") or canonical),
+                "sub_zone": sub_zone,
+                "time_of_day": str(entry.get("time_of_day") or ""),
                 "lighting": str(entry.get("lighting") or ""),
+                "spatial_layout": str(entry.get("spatial_layout") or ""),
+                "fixed_objects_hint": [str(x).strip() for x in fixed if str(x).strip()] if isinstance(fixed, list) else [],
                 "mood": str(entry.get("mood") or ""),
             })
         else:
+            prop_type = str(entry.get("prop_type") or "physical_object")
             out.append({
                 "name": name,
+                "prop_type": prop_type if prop_type in ("physical_object", "vfx_energy_sigil", "worn_accessory") else "physical_object",
                 "material": str(entry.get("material") or ""),
+                "craftsmanship_and_shape": str(entry.get("craftsmanship_and_shape") or ""),
+                "scale_cm": str(entry.get("scale_cm") or ""),
+                "unique_mark": str(entry.get("unique_mark") or ""),
             })
     return out
 
@@ -823,9 +1151,12 @@ def merge_candidates(rule: Dict[str, Any], model: Dict[str, Any]) -> Dict[str, A
             index[core] = item
             ordered.append(item)
         fill_keys = {
-            "character": ("role_tag", "cast", "aliases", "voice"),
-            "scene": ("lighting", "mood"),
-            "prop": ("material",),
+            "character": (
+                "role_tag", "cast", "aliases", "voice", "age_hint", "gender", "height_hint",
+                "hair_canonical", "appearance_canonical", "costume_canonical",
+            ),
+            "scene": ("canonical_location", "sub_zone", "time_of_day", "lighting", "mood", "spatial_layout"),
+            "prop": ("prop_type", "material", "craftsmanship_and_shape", "scale_cm", "unique_mark"),
         }[kind]
         appended_cores = set()
         for item in model_items:
@@ -835,8 +1166,18 @@ def merge_candidates(rule: Dict[str, Any], model: Dict[str, Any]) -> Dict[str, A
             if core in index:
                 _fill_empty(index[core], item, fill_keys)
                 if kind == "character":
+                    if not index[core].get("affiliation") and item.get("affiliation"):
+                        index[core]["affiliation"] = item["affiliation"]
+                    index[core]["transient_states"] = list(dict.fromkeys(
+                        list(index[core].get("transient_states") or []) + list(item.get("transient_states") or [])
+                    ))
+                    index[core]["cast"] = _canonical_character_description(index[core])
                     _merge_traits_into(index[core], item)
                     _merge_marks_into(index[core], item)
+                elif kind == "scene":
+                    index[core]["fixed_objects_hint"] = list(dict.fromkeys(
+                        list(index[core].get("fixed_objects_hint") or []) + list(item.get("fixed_objects_hint") or [])
+                    ))
                 continue
             if core in appended_cores:
                 continue
@@ -848,6 +1189,30 @@ def merge_candidates(rule: Dict[str, Any], model: Dict[str, Any]) -> Dict[str, A
         if kind == "prop":
             ordered = _prune_props(ordered)
         merged[key] = ordered
+    orgs: Dict[str, Dict[str, Any]] = {}
+    for raw_org in list(base.get("organizations") or []) + list(extra.get("organizations") or []):
+        for org in _clean_org_items([raw_org]):
+            key = norm_name(org["name"])
+            if key not in orgs:
+                orgs[key] = org
+                continue
+            current = orgs[key]
+            current["aliases"] = list(dict.fromkeys(current["aliases"] + org["aliases"]))
+            rank_index = {norm_name(rank["rank"]): rank for rank in current["rank_uniforms"]}
+            for rank in org["rank_uniforms"]:
+                rank_key = norm_name(rank["rank"])
+                if rank_key not in rank_index:
+                    current["rank_uniforms"].append(rank)
+                    rank_index[rank_key] = rank
+                else:
+                    for field, value in rank.items():
+                        if not rank_index[rank_key].get(field) and value:
+                            rank_index[rank_key][field] = value
+            for field in ("visual_palette", "insignia", "outsider_contrast_rule"):
+                if not current.get(field) and org.get(field):
+                    current[field] = org[field]
+    if orgs:
+        merged["organizations"] = list(orgs.values())
     return merged
 
 
@@ -885,8 +1250,8 @@ def _missing_appearance_clauses(design_text: str, description: str) -> List[str]
 
 
 def _scene_family_base(name: str) -> str:
-    """`古神塔前/古神塔内` → `古神塔`；没有方位后缀返回自身归一形式。"""
-    normalized = norm_name(name)
+    """占位修饰与方位后缀归一到核心空间名。"""
+    normalized = norm_name(_canonical_scene_parts(name)[0])
     for suffix in _SCENE_LOCATIVE_SUFFIXES:
         if len(normalized) > len(suffix) + 1 and normalized.endswith(suffix):
             return normalized[: -len(suffix)]
@@ -895,13 +1260,41 @@ def _scene_family_base(name: str) -> str:
 
 def _candidate_description(kind: str, candidate: Dict[str, Any]) -> str:
     if kind == "character":
-        raw = candidate.get("cast") if candidate.get("cast") is not None else candidate.get("appearance")
-        return str(raw or "").strip()
+        return _canonical_character_description(candidate)
     if kind == "scene":
-        parts = [str(candidate.get("lighting") or "").strip(),
-                 str(candidate.get("mood") or "").strip()]
+        parts = [
+            str(candidate.get("spatial_layout") or "").strip(),
+            str(candidate.get("lighting") or "").strip(),
+            "、".join(str(x).strip() for x in (candidate.get("fixed_objects_hint") or []) if str(x).strip()),
+            str(candidate.get("mood") or "").strip(),
+        ]
         return "；".join(part for part in parts if part)
-    return str(candidate.get("material") or "").strip()
+    parts = [str(candidate.get(key) or "").strip() for key in (
+        "material", "craftsmanship_and_shape", "scale_cm", "unique_mark",
+    )]
+    return "；".join(part for part in parts if part)
+
+
+def _rank_uniform_description(candidate: Dict[str, Any], organizations: Any) -> str:
+    affiliation = candidate.get("affiliation") or {}
+    if affiliation.get("membership_status") == "outsider":
+        return ""
+    org_name = norm_name(affiliation.get("org_name"))
+    rank_name = norm_name(affiliation.get("rank"))
+    if not org_name or not rank_name:
+        return ""
+    for org in _clean_org_items(organizations):
+        names = {norm_name(org["name"]), *(norm_name(alias) for alias in org.get("aliases", []))}
+        if org_name not in names:
+            continue
+        uniform = next((item for item in org.get("rank_uniforms", [])
+                        if norm_name(item.get("rank")) == rank_name), None)
+        if uniform:
+            return "；".join(str(uniform.get(key) or "").strip() for key in (
+                "palette", "fabric", "silhouette", "accessories",
+            ) if str(uniform.get(key) or "").strip())
+    return ""
+
 
 
 def _name_index(reg: AssetRegistry) -> tuple[Dict[tuple[str, str], str], Dict[str, set[str]]]:
@@ -1023,6 +1416,53 @@ def apply_extracted_assets(
             }
         return look_labels[entity_id]
 
+    org_id_by_name: Dict[str, str] = {}
+    for org_id, org in reg.organizations.items():
+        for org_name in [org.name, *org.aliases]:
+            key = norm_name(org_name)
+            if key:
+                org_id_by_name[key] = org_id
+    max_org_no = 0
+    for org_id in reg.organizations:
+        match = re.fullmatch(r"ORG-(\d+)", org_id)
+        if match:
+            max_org_no = max(max_org_no, int(match.group(1)))
+    pending_orgs: Dict[str, Dict[str, Any]] = {}
+    for raw_org in _clean_org_items((extracted or {}).get("organizations")):
+        org_name = raw_org["name"]
+        org_id = next((org_id_by_name[norm_name(alias)] for alias in [org_name, *raw_org["aliases"]]
+                       if norm_name(alias) in org_id_by_name), "")
+        if not org_id:
+            max_org_no += 1
+            org_id = f"ORG-{max_org_no:03d}"
+            pending_orgs[org_id] = {"org_id": org_id, "chapter": target_chapter, **raw_org}
+        else:
+            current = pending_orgs.get(org_id)
+            if current is None:
+                stored = reg.organizations[org_id]
+                current = stored.model_dump()
+                pending_orgs[org_id] = current
+            current["aliases"] = list(dict.fromkeys(current.get("aliases", []) + raw_org["aliases"]))
+            for field in ("visual_palette", "insignia", "outsider_contrast_rule"):
+                if not current.get(field) and raw_org.get(field):
+                    current[field] = raw_org[field]
+            rank_index = {norm_name(rank["rank"]): rank for rank in current.get("rank_uniforms", [])}
+            for rank in raw_org["rank_uniforms"]:
+                rank_key = norm_name(rank["rank"])
+                if rank_key not in rank_index:
+                    current.setdefault("rank_uniforms", []).append(rank)
+                    rank_index[rank_key] = rank
+                else:
+                    for field, value in rank.items():
+                        if not rank_index[rank_key].get(field) and value:
+                            rank_index[rank_key][field] = value
+        for alias in [org_name, *raw_org["aliases"]]:
+            key = norm_name(alias)
+            if key:
+                org_id_by_name[key] = org_id
+        ops.append({"op": "upsert_organization", "organization": pending_orgs[org_id]})
+        notes.append("更新势力制式：%s（%s）" % (org_name, org_id))
+
     scene_variant_seq: Dict[str, int] = {}
 
     def _next_scene_segment(entity_id: str) -> int:
@@ -1090,6 +1530,28 @@ def apply_extracted_assets(
         })
         notes.append("补写音色特征：%s" % voice[:40])
 
+    def _emit_prompt_lock_fields(eid: str, fields: Dict[str, str]) -> None:
+        if not fields:
+            return
+        ident0 = reg.identities.get(eid)
+        pl = ident0.prompt_locks if ident0 else None
+        if pl is not None and pl.fact_status == "confirmed":
+            return
+        patch = {**(pl.model_dump() if pl else {})}
+        changed = False
+        for key, value in fields.items():
+            if not value:
+                continue
+            if key == "state_cues":
+                existing = [x.strip() for x in str(patch.get(key) or "").split("；") if x.strip()]
+                value = "；".join(dict.fromkeys(existing + [x.strip() for x in value.split("；") if x.strip()]))
+            if str(patch.get(key) or "").strip() != value.strip():
+                patch[key] = value
+                changed = True
+        if changed:
+            ops.append({"op": "update_identity", "entity_id": eid, "patch": {"prompt_locks": patch}})
+
+
     def _emit_trait_ops(eid: str, traits: List[Dict[str, Any]], chapter_no: int) -> None:
         labels = batch_trait_labels.setdefault(eid, set())
         ident0 = reg.identities.get(eid)
@@ -1131,8 +1593,8 @@ def apply_extracted_assets(
         ]
         for mk in marks:
             if mk["state_op"] == "add":
-                sig = (mk["zone"], norm_name(mk["label"]))
-                if sig in sigs or any((m.zone, norm_name(m.label)) == sig for m in active_marks):
+                sig = _mark_canonical_stem(mk["zone"], mk["label"])
+                if sig in sigs or any(_mark_canonical_stem(m.zone, m.label) == sig for m in active_marks):
                     continue
                 sigs.add(sig)
                 num = _next_mark_no(eid)
@@ -1190,6 +1652,9 @@ def apply_extracted_assets(
 
     candidates: List[Dict[str, Any]] = []
     batch_kinds: Dict[str, set[str]] = {}
+    all_organizations = [org.model_dump() for org in reg.organizations.values()] + list(
+        (extracted or {}).get("organizations") or []
+    )
     for kind, key in _GROUPS:
         raw_items = extracted.get(key) if isinstance(extracted, dict) else None
         if not isinstance(raw_items, list):
@@ -1204,11 +1669,23 @@ def apply_extracted_assets(
             if not normalized or (kind, normalized) in processed:
                 continue
             processed.add((kind, normalized))
-            aliases = [str(a).strip() for a in (item.get("aliases") or []) if str(a).strip()]
+            source = str(item.get("source") or "rule").strip().lower() or "rule"
+            cleaned_items = _clean_candidates([item], kind)
+            if not cleaned_items:
+                continue
+            item = cleaned_items[0]
+            name = item["name"]
+            normalized = asset_names.normalize_name(name)
+            aliases = list(item.get("aliases") or [])
             target_eid, reason = _find_extract_target(
                 reg, name, kind, exact, cross, aliases=aliases)
             if target_eid:
                 matched_eids.add(target_eid)
+            description_item = dict(item)
+            if kind == "character":
+                uniform = _rank_uniform_description(item, all_organizations)
+                if uniform:
+                    description_item["costume_canonical"] = uniform
             candidates.append({
                 "kind": kind,
                 "name": name,
@@ -1216,20 +1693,24 @@ def apply_extracted_assets(
                 "target_eid": target_eid,
                 "reason": reason,
                 "aliases": aliases,
-                "description": _candidate_description(kind, item),
-                "source": str(item.get("source") or "rule").strip().lower() or "rule",
+                "description": _candidate_description(kind, description_item),
+                "state_cues": "；".join(item.get("transient_states") or []) if kind == "character" else "",
+                "prop_kind": item.get("prop_type", "") if kind == "prop" else "",
+                "source": source,
                 "voice": str(item.get("voice") or "").strip() if kind == "character" else "",
                 "traits": _clean_trait_items(item.get("traits")) if kind == "character" else [],
                 "marks": _clean_mark_items(item.get("marks")) if kind == "character" else [],
+                "affiliation": _normalize_affiliation(item.get("affiliation")) if kind == "character" else None,
             })
             batch_kinds.setdefault(normalized, set()).add(kind)
 
     # 场景方位后缀的父名也要参与同批跨类别判重：模型可能把「古神塔」
     # 报成人物、把「古神塔前」报成场景，两者 normalized 不同但同属一个场景族。
     batch_scene_families = {
-        _scene_family_base(candidate["name"])
+        family
         for candidate in candidates
         if candidate["kind"] == "scene"
+        for family in (_scene_family_base(candidate["name"]), candidate["normalized"])
     }
 
     # force：先退休「仅本章出现、且本次未再命中」的旧身份。
@@ -1349,12 +1830,15 @@ def apply_extracted_assets(
                 _look_label_set(target_eid).add(
                     asset_names.normalize_name("常服" if kind == "character"
                                                else ("主景" if kind == "scene" else "默认")))
-            elif not str(base_look.design_text or "").strip() and candidate["description"]:
+            elif candidate["description"] and (
+                force or not str(base_look.design_text or "").strip()
+            ) and base_look.fact_status != "confirmed":
                 ops.append({
                     "op": "update_look",
                     "look_uid": base_look.uid,
                     "patch": {"design_text": candidate["description"]},
                 })
+                notes.append("刷新静态造型 %s：%s" % (target_eid, candidate["description"][:60]))
             elif (
                 kind == "character"
                 and base_look is not None
@@ -1367,15 +1851,27 @@ def apply_extracted_assets(
                         "op": "update_look",
                         "look_uid": base_look.uid,
                         "patch": {
-                            "design_text": str(base_look.design_text or "").rstrip() + "；" + "；".join(extra_clauses)
+                            "design_text": _strip_transient_from_canonical(
+                                str(base_look.design_text or "").rstrip() + "；" + "；".join(extra_clauses)
+                            )
                         },
                     })
                     notes.append("补写外观部位描写 %s：%s" % (target_eid, "；".join(extra_clauses)[:60]))
 
             if kind == "character":
+                affiliation = candidate.get("affiliation")
+                if affiliation:
+                    affiliation = dict(affiliation)
+                    affiliation["org_id"] = org_id_by_name.get(norm_name(affiliation.get("org_name", "")))
+                    if ident.affiliation is None or ident.prompt_locks is None or ident.prompt_locks.fact_status != "confirmed":
+                        ops.append({"op": "update_identity", "entity_id": target_eid,
+                                    "patch": {"affiliation": affiliation}})
                 _emit_voice_op(target_eid, candidate["voice"])
+                _emit_prompt_lock_fields(target_eid, {"state_cues": candidate.get("state_cues", "")})
                 _emit_trait_ops(target_eid, candidate["traits"], target_chapter)
                 _emit_mark_ops(target_eid, candidate["marks"], target_chapter)
+            elif kind == "prop":
+                _emit_prompt_lock_fields(target_eid, {"prop_kind": candidate.get("prop_kind", "")})
 
             # 场景子空间：父场景下生成 look，不再新发 SCN 号。
             if kind == "scene" and normalized != canonical_norm:
@@ -1440,8 +1936,17 @@ def apply_extracted_assets(
             "canonical_name": canonical_name,
             "names": names,
         }
-        if kind == "character" and candidate["voice"]:
-            add_identity_payload["prompt_locks"] = {"voice": candidate["voice"]}
+        if kind == "character" and candidate.get("affiliation"):
+            affiliation = dict(candidate["affiliation"])
+            affiliation["org_id"] = org_id_by_name.get(norm_name(affiliation.get("org_name", "")))
+            add_identity_payload["affiliation"] = affiliation
+        if kind == "character" and (candidate["voice"] or candidate.get("state_cues")):
+            add_identity_payload["prompt_locks"] = {
+                "voice": candidate["voice"],
+                "state_cues": candidate.get("state_cues", ""),
+            }
+        elif kind == "prop" and candidate.get("prop_kind"):
+            add_identity_payload["prompt_locks"] = {"prop_kind": candidate["prop_kind"]}
         ops.append(add_identity_payload)
         ops.append({
             "op": "add_look",

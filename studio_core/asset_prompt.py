@@ -27,10 +27,13 @@ import json
 import os
 import re
 import sys
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, Sequence, Tuple, Union
+
+from pydantic import BaseModel, Field, RootModel
 
 
 # A1-A6 判定与块切分（唯一一把尺）
+from studio_core import asset_prompt_templates # noqa: E402
 from studio_core import check_assets_lock # noqa: E402
 from studio_core import fsio # noqa: E402  文件读写唯一实现（叶子模块）
 from studio_core.drama_format import (  # noqa: E402
@@ -43,7 +46,7 @@ from studio_core.drama_format import (  # noqa: E402
 PROMPT_PHASE = "prompt"
 PROMPT_BATCH_CHARACTER = "character"
 PROMPT_BATCH_SCENE_PROP = "scene_prop"
-PROMPT_BATCH_CHUNK_SIZE = 4
+PROMPT_BATCH_CHUNK_SIZE = 2
 
 GROUP_KIND = "group"
 GROUP_CN = "群像"
@@ -76,6 +79,72 @@ GROUP_SINGLE_PLATE = (
 CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
 PENDING_SUFFIX_RE = re.compile(r"[（(]\s*待填\s*[)）]\s*$")
 TODO_MARK = "{{TODO_"
+_TEMPLATE_META_LEAK_RE = re.compile(
+    r"按锚定三件套|按发型锚|按块内内容|勿在本块复制长文|只在分镜中体现|不在基础外观中呈现|"
+    r"按人物年龄段|\{\{TODO_|参考上述|如前所述|按模板"
+)
+_NEGATIVE_SOUP_RE = re.compile(
+    r"\blow quality\b|\bblurry\b|\boverexposure\b|\blow depth of field\b|\bextra objects\b|"
+    r"\bmasterpiece\b|\b8k\b|\bue5\b|\bbad anatomy\b|\bwatermark\b",
+    re.I,
+)
+_REQUIRED_VIEW_ROLES = {
+    "character": ("appearance", "full_body_proportion", "three_quarter", "side", "back", "state_view", "master_sheet"),
+    "scene": ("location", "location_reverse", "master_sheet"),
+    "prop": ("prop_form", "master_sheet"),
+    "group": ("crowd_uniform", "state_view", "master_sheet"),
+}
+
+
+def validate_view_prompt_quality(kind: str, role: str, text: str) -> Tuple[bool, str]:
+    """单视角富度、元指令、负向词与机位语义的确定性质量门。"""
+    value = str(text or "").strip()
+    if not value:
+        return False, "提示词为空"
+    if _TEMPLATE_META_LEAK_RE.search(value):
+        return False, "命中模板指导语或占位符"
+    if _NEGATIVE_SOUP_RE.search(value):
+        return False, "命中负向词汤或超分平台词"
+    minimum = 100 if kind == "prop" and role in ("prop_form", "master_sheet") else 110
+    compact_len = len(re.sub(r"\s+", "", value))
+    if compact_len < minimum:
+        return False, f"提示词仅 {compact_len} 字符，低于 {minimum}"
+    semantic = re.sub(r"\s+", "", value)
+    if kind == "character" and role != "state_view" and _TRANSIENT_EMOTION_COMBAT_RE.search(value):
+        return False, "中性视角混入瞬时情绪、战斗或血污"
+    checks = {
+        "appearance": (("半身", "胸像", "平视"), ("纯白",), ("深景深",)),
+        "full_body_proportion": (("全身",), ("头顶到鞋", "从头到脚"), ("纯白",)),
+        "three_quarter": (("四分之三", "45度", "45°", "侧半身", "3/4"), ("纯白",)),
+        "side": (("90度", "90°", "正侧", "侧面"), ("纯白",)),
+        "back": (("背面", "背影"), ("发", "肩", "腰", "摆"), ("纯白",)),
+        "location": (("16:9",), ("深景深",), ("无人",)),
+        "location_reverse": (("16:9",), ("深景深",), ("无人",), ("反打", "180度", "180°", "高角", "俯瞰", "对面视角")),
+        "prop_form": (("1:1",),),
+    }
+    if role in checks:
+        for alternatives in checks[role]:
+            if not any(token in semantic for token in alternatives):
+                return False, "缺少视角方向或画幅/景深语义：" + "/".join(alternatives)
+    if role == "prop_form":
+        if any(token in semantic for token in ("暗底", "玄黑", "虚空", "自发光", "#0E1116", "符印", "符文")):
+            if not any(token in semantic for token in ("暗", "玄黑", "虚空", "自发光")):
+                return False, "能量道具缺少暗底测光与自发光"
+        elif not all(token in semantic for token in ("纯白", "接触影", "台面", "居中")):
+            return False, "实体道具缺少白底台面、接触影与居中构图"
+    if role == "state_view":
+        if "静态展示状态" in value or not any(token in value for token in ("服饰", "服装", "衣摆", "发型", "底版")):
+            return False, "状态图缺少实质状态或服饰底座"
+        if kind == "character" and not re.search(r"神情|眼神|动作|姿态|战损|气劲|伤痕|泛红|红光|暗血|泥污|崩裂|杀意|冷笑", value):
+            return False, "状态图没有可视化剧情状态"
+    if role == "master_sheet" and kind in ("scene", "prop") and "asset_only" not in value:
+        return False, "设定板缺少 asset_only 标记"
+    return True, ""
+
+
+def _prompt_needs_rebuild(kind: str, role: str, value: Any) -> bool:
+    text = str(value or "").strip()
+    return not validate_view_prompt_quality(kind, role, text)[0]
 
 # 画风锁 / 原著的位置约定（与 studio、build_assets 同一口径）。
 STYLE_BLOCK_FILE = "03-画风锁.md"
@@ -98,6 +167,377 @@ GENRE_MODERN_RE = re.compile(r"都市|现代|校园|科幻|未来|末日|赛博|
 # 提示词生成记录（Part D）：fill_prompts 成功写回后刷新 recorded_at，
 # 失败路径不动，避免伪造「已更新」假象。
 PROVENANCE_FILE = "asset_provenance.json"
+
+_ROLE_SIZE_BY_KIND: Dict[Tuple[str, str], str] = {
+    ("character", "appearance"): "1536x2048",
+    ("character", "full_body_proportion"): "1536x2048",
+    ("character", "three_quarter"): "1536x2048",
+    ("character", "side"): "1536x2048",
+    ("character", "back"): "1536x2048",
+    ("character", "state_view"): "1536x2048",
+    ("character", "master_sheet"): "2048x2048",
+    ("scene", "location"): "2048x1152",
+    ("scene", "location_reverse"): "2048x1152",
+    ("scene", "master_sheet"): "2048x1152",
+    ("prop", "prop_form"): "1024x1024",
+    ("prop", "master_sheet"): "1024x1024",
+    ("group", "crowd_uniform"): "2048x1152",
+    ("group", "state_view"): "2048x1152",
+    ("group", "master_sheet"): "2048x1152",
+}
+
+_TRANSIENT_EMOTION_COMBAT_RE = re.compile(
+    r"杀意|赤红|红光|猩红|血瞳|红眼|泛红|赤瞳|发狠|冷笑|狞笑|阴鸷怒极|咬牙|怒目|凶光|暴怒|绝望嚎哭|泪流满面|"
+    r"暗血|鲜血|血污|滴血|吐血|血渍|泥污|伤口|崩裂|扭曲|狰狞|凶相|狂戾|濒死|踉跄|虚弱|充血|怒容|"
+    r"剑芒|灵力暴涨|真气爆发|手持长剑|拔剑|挥砍|劈砍|无鞘旧剑"
+)
+_NEUTRAL_MASTER_TAIL = (
+    "3:4 正面半身定妆照，胸腰以上居中站姿，脸部占画面上三分之一，头顶留白；"
+    "神情中性闭合、眼神平视平静，不持武器道具，双手不遮挡面容与衣领，柔和正面主光，"
+    "光比 1:2，85mm 中长焦，深景深，纯白背景（#FFFFFF），背景无渐变、无投影、无多余人物、"
+    "无道具、无文字、无水印。"
+)
+
+
+def hero_role_for_kind(kind: str) -> str:
+    return {
+        "character": "appearance", "scene": "location",
+        "prop": "prop_form", "group": "crowd_uniform",
+    }.get(str(kind or "").lower(), "appearance")
+
+
+def target_image_size_for_role(kind: str, role: str) -> str:
+    key = (str(kind or "").lower(), str(role or "").lower())
+    if key in _ROLE_SIZE_BY_KIND:
+        return _ROLE_SIZE_BY_KIND[key]
+    kind_key = key[0]
+    return "2048x1152" if kind_key in ("scene", "group") else ("1024x1024" if kind_key == "prop" else "1536x2048")
+
+
+def aspect_ratio_for_size(size: str) -> str:
+    return {"1536x2048": "3:4", "2048x1152": "16:9", "2048x2048": "1:1", "1024x1024": "1:1"}.get(
+        str(size or "").strip(), ""
+    )
+
+
+def strip_rule_annotations(text: str) -> str:
+    """只剥离内部审计括号注；画风、白底、景深与光比是合规正文，必须保留。"""
+    value = str(text or "")
+    value = re.sub(r"[（(](?:玄幻默认|古风默认|现代默认|按块|按锚|原著无|未配置|同组织)[^）)\n]*[）)]", "", value)
+    return value.strip(" ；;，,")
+
+
+def _extract_transient_state_phrases(text: str) -> Tuple[str, List[str]]:
+    raw = str(text or "")
+    if not _TRANSIENT_EMOTION_COMBAT_RE.search(raw):
+        return raw, []
+    label_prefix = ""
+    body = raw
+    label_match = re.match(r"^([①②③④⑤⑥⑦⑧⑨⑩]\s*[^：:\n]+[：:])\s*(.*)$", raw)
+    if label_match:
+        label_prefix = label_match.group(1)
+        body = label_match.group(2)
+    kept: List[str] = []
+    cues: List[str] = []
+    for clause in re.split(r"[，,；;。\n]+", body):
+        clause = clause.strip()
+        if not clause:
+            continue
+        if _TRANSIENT_EMOTION_COMBAT_RE.search(clause):
+            if clause not in cues:
+                cues.append(clause)
+            continue
+        if clause not in kept:
+            kept.append(clause)
+    cleaned = "，".join(kept)
+    if label_prefix and not cleaned:
+        if re.search(r"瞳|眼", label_prefix):
+            cleaned = "深褐色瞳仁，清亮平和"
+        elif "磨损" in label_prefix:
+            cleaned = "日常轻度穿着痕迹，整洁如新"
+        elif re.search(r"面部肌肉|肤色", label_prefix):
+            cleaned = "神态松弛平稳，肤色均匀"
+        else:
+            cleaned = "常态中性"
+    if not cleaned and re.search(r"瞳|眼", raw):
+        cleaned = "深黑瞳仁，清亮平和"
+    return (label_prefix + cleaned if label_prefix else cleaned), cues
+
+
+def _clean_prompt_value(text: Any) -> str:
+    return _strip_rules_preserving_canonical_layout(_extract_transient_state_phrases(str(text or ""))[0])
+
+
+def _strip_rules_preserving_canonical_layout(text: Any) -> str:
+    preserved = {
+        "__CANONICAL_DEPTH_LAYOUT__": "深景深，边缘到边缘清晰，明亮均匀曝光",
+        "__CANONICAL_WHITE_BACKGROUND__": "纯白背景（#FFFFFF）",
+        "__CANONICAL_LIGHT_RATIO__": "光比 1:2",
+        "__CANONICAL_SEAMLESS_WHITE__": "纯白无缝背景（#FFFFFF）",
+        "__CANONICAL_LIGHT_RATIO_25__": "光比 1:2.5",
+        "__CANONICAL_SOFT_KEY__": "柔和正面主光与弱补光",
+    }
+    value = str(text or "")
+    for marker, canonical in preserved.items():
+        value = value.replace(canonical, marker)
+    value = strip_rule_annotations(value)
+    for marker, canonical in preserved.items():
+        value = value.replace(marker, canonical)
+    return value
+
+
+def _clean_neutral_prompt(text: Any) -> str:
+    cleaned, _cues = _extract_transient_state_phrases(str(text or ""))
+    return _strip_rules_preserving_canonical_layout(cleaned)
+
+
+def _clean_stored_view_prompt(role: str, text: Any) -> str:
+    value = strip_leading_english_style(str(text or ""))
+    if role == "state_view":
+        return _strip_rules_preserving_canonical_layout(value)
+    return _clean_neutral_prompt(value)
+
+
+def _costume_primary_color(costume_lines: Any) -> str:
+    lines = str(costume_lines or "").splitlines() if isinstance(costume_lines, str) else list(costume_lines or [])
+    for line in lines:
+        match = re.match(r"^\s*[①1]\s*主色\s*[：:]\s*(.+?)\s*$", str(line or ""))
+        if match:
+            return match.group(1).strip(" ；;，,。")
+    return ""
+
+
+def _costume_color_precedence_rule(costume_lines: Any) -> str:
+    primary = _costume_primary_color(costume_lines)
+    if primary:
+        return (
+            f"服装主色以「{primary}」为唯一准绳；画风整体底色仅作用于环境、光影与整体色调，"
+            "不得覆盖或改写服装主色，不另出与服装主色冲突的蓝衣"
+        )
+    return "服装主色以 costume ① 为唯一准绳；画风整体底色仅作用于环境、光影与整体色调，不得覆盖服装主色"
+
+
+def _ensure_costume_color_rule(prompt: str, costume_lines: Any) -> str:
+    value = str(prompt or "").strip()
+    primary = _costume_primary_color(costume_lines)
+    if not value or not primary or "服装主色以" in value:
+        return value
+    rule = _costume_color_precedence_rule(costume_lines)
+    return f"{value.rstrip('。')}；{rule}。"
+
+
+def _clean_explicit_view_prompt(value: Any) -> str:
+    return _strip_rules_preserving_canonical_layout(plain_prompt_text(value))
+
+
+def _clean_multiline_neutral(text: Any) -> Tuple[str, List[str]]:
+    lines = str(text or "").splitlines() if isinstance(text, str) else [str(item or "") for item in (text or [])]
+    cleaned: List[str] = []
+    cues: List[str] = []
+    for line in lines:
+        value, found = _extract_transient_state_phrases(line)
+        if value.strip():
+            cleaned.append(value.strip())
+        cues.extend(found)
+    return "\n".join(cleaned), list(dict.fromkeys(cues))
+
+
+def build_view_prompts_for_character(
+    project: str, code: str, name: str, age: int, gender: str,
+    body_sentence: str, hair: str, appearance_lines_or_text: Any,
+    costume_lines: Any, static_traits: Optional[Sequence[str]] = None,
+    *, row: Optional[Dict[str, Any]] = None, four_panel_raw: str = "",
+) -> Dict[str, str]:
+    row = row or {}
+    appearance, appearance_cues = _clean_multiline_neutral(appearance_lines_or_text)
+    costume, costume_cues = _clean_multiline_neutral(costume_lines)
+    hair, hair_cues = _extract_transient_state_phrases(str(hair or ""))
+    cues = list(dict.fromkeys(
+        appearance_cues + costume_cues + hair_cues + list(row.get("_extracted_state_cues") or [])
+    ))
+    master = _compose_character_master_prompt(
+        project, code, name, age, gender, body_sentence, hair,
+        appearance, costume, static_traits,
+    )
+    style = _compact_style_prefix(project)
+    lead = "，".join(
+        part for part in (_clean_prompt_value(name), f"{age}岁", _clean_prompt_value(gender),
+                          _clean_prompt_value(body_sentence), _clean_prompt_value(hair)) if part
+    )
+    color_rule = _costume_color_precedence_rule(costume)
+    if color_rule:
+        lead = f"{lead}；{color_rule}"
+    prefix = f"{style}；" if style else ""
+    costume_clean = "；".join(
+        dict.fromkeys(_clean_prompt_value(line) for line in str(costume or "").splitlines() if _clean_prompt_value(line))
+    )
+    trait_clean = "；".join(_clean_prompt_value(item) for item in static_traits or [] if _clean_prompt_value(item))
+    full_body = f"{prefix}{lead}；{costume_clean}。3:4 正面全身立姿定妆单图（1536×2048），头顶到鞋底完整入画不裁切，双手自然垂落或按体征持助行器，严格对齐主母图脸型五官、发型与服饰；柔和正面平光，深景深，纯白背景（#FFFFFF），零文字零水印。"
+    if trait_clean:
+        full_body = full_body.replace("。3:4", f"；{trait_clean}。3:4", 1)
+    views = {
+        "appearance": master,
+        "full_body_proportion": full_body,
+        "three_quarter": f"{prefix}{lead}；3:4 四分之三侧面半身单图（1536×2048），展现鼻梁颧骨轮廓、侧面发髻层次与领口交叠，严格延续主母图五官发型与同套服饰；柔和侧顺光，深景深，纯白背景（#FFFFFF），零文字零水印。",
+        "side": f"{prefix}{lead}；3:4 正 90 度侧身全身立姿单图（1536×2048），清晰呈现侧颜轮廓、后束发厚度与衣襟侧影垂坠感，严格对齐主母图发型服饰配色；柔和均匀平光，深景深，纯白背景（#FFFFFF），零文字零水印。",
+        "back": f"{prefix}{lead}；{costume_clean}。3:4 背面全身立姿单图（1536×2048），严格串联参照正面半身母图与正面全身图：完整衔接后脑发束、肩背剪裁、腰带/腰封后结、衣摆长度与鞋履配色；严禁自由换装或出现无光黑剪影/五官，深景深，纯白背景（#FFFFFF），零文字零水印。",
+        "state_view": f"{prefix}{lead}；3:4 状态变体单图（1536×2048），严格继承主母图角色五官、发型与服饰底版，仅叠加当前剧情状态：{'、'.join(cues) or '神情冷峻警戒、衣角微扬'}；纯白背景（#FFFFFF），深景深，零文字零水印。",
+        "master_sheet": (
+            f"{prefix}{lead}；1:1 四格纯图板设定（2048×2048 · asset_only：只做资产审校不投视频）："
+            "左上正面半身、右上正面全身、左下正侧全身、右下背面全身；同一角色同一发型同套服饰，"
+            "纯白背景（#FFFFFF），不画格线、零文字、零水印。"
+        ),
+    }
+    for role, key in (
+        ("full_body_proportion", "full_body_prompt"), ("three_quarter", "three_quarter_prompt"),
+        ("side", "side_prompt"), ("back", "back_prompt"), ("state_view", "state_prompt"),
+    ):
+        explicit = _clean_explicit_view_prompt(row.get(key))
+        if validate_view_prompt_quality("character", role, explicit)[0]:
+            finalized = _ensure_costume_color_rule(explicit, costume)
+            if "深景深" not in finalized:
+                finalized += "；深景深，边缘到边缘清晰"
+            if "纯白" not in finalized:
+                finalized += "；纯白背景（#FFFFFF）"
+            if "零文字" not in finalized:
+                finalized += "；零文字零水印"
+            views[role] = finalized
+    explicit_sheet = _clean_explicit_view_prompt(row.get("master_sheet_prompt") or four_panel_raw)
+    if validate_view_prompt_quality("character", "master_sheet", explicit_sheet)[0]:
+        views["master_sheet"] = _ensure_costume_color_rule(explicit_sheet, costume)
+    return views
+
+
+def _sanitize_scene_text_contradictions(text: Any) -> str:
+    value = str(text or "")
+    value = re.sub(
+        r"悬浮(?:古神塔)?三字|悬浮[^，。；]{0,16}(?:文字|汉字)|古神塔三字",
+        "流转抽象古老金色符纹光晕（无任何可读汉字或字母文字）",
+        value,
+    )
+    value = re.sub(
+        r"(?:悬挂|立有|刻有)[^，。；]{0,16}(?:牌匾|汉字招牌)",
+        "古拙纹章浮雕（无可读文字）",
+        value,
+    )
+    return value
+
+
+def build_view_prompts_for_scene(
+    project: str, code: str, name: str, master_clean: str,
+    coord: str, ground: str, fixed_obj: str, space_en: str,
+    row: Optional[Dict[str, Any]] = None,
+) -> Dict[str, str]:
+    row = row or {}
+    style = _compact_style_prefix(project)
+    prefix = style + "；" if style else ""
+    master_clean = _sanitize_scene_text_contradictions(master_clean)
+    coord = _sanitize_scene_text_contradictions(coord) or "以场景主入口为纵轴，左侧与右侧固定物对称分布"
+    ground = _sanitize_scene_text_contradictions(ground) or "石材地面与浅浮雕纹样构成连续材质"
+    fixed_obj = _sanitize_scene_text_contradictions(fixed_obj) or "左前石柱、中央主台、右后门楼三处固定物"
+    deterministic_location = (
+        f"{prefix}{name}，16:9 正面主视角全景母版；空间按前景、中景、远景三层展开，"
+        f"前景材质与入口边界清晰，中景主地标位于画面中心轴附近，远景建筑轮廓与顶梁逐级抬升；"
+        f"轴线与地势：{coord}；地面：{ground}；至少三处相对坐标固定物件：{fixed_obj}；"
+        "柔和侧顺主光与弱补光塑造体积，空气介质只表现轻微光尘，不遮挡结构；"
+        "深景深，边缘到边缘清晰，明亮均匀曝光；画面绝对无人，不出现任何角色或人体；零文字、零符号、零标签、零水印。"
+    )
+    location = _clean_explicit_view_prompt(master_clean)
+    if not validate_view_prompt_quality("scene", "location", location)[0]:
+        location = deterministic_location
+    else:
+        additions = []
+        if "16:9" not in location:
+            additions.append("16:9")
+        if "深景深" not in location:
+            additions.append("深景深，边缘到边缘清晰，明亮均匀曝光")
+        if "无人" not in location:
+            additions.append("画面绝对无人")
+        if "零文字" not in location:
+            additions.append("零文字零符号")
+        if additions:
+            location = location.rstrip("；。") + "；" + "；".join(additions)
+    deterministic_reverse = (
+        f"{prefix}{name}，16:9 场景 180 度反打机位/高位全景机位生成提示词，不是负向词；"
+        "从原主视角对面观察，空间轴线与远景入口做对称倒置，原东侧固定物转至西侧、原前景入口转为反打背景；"
+        f"地面材质保持{ground}，固定物件相对关系保持{fixed_obj}；前景、中景、远景层次完整，"
+        "柔和轮廓边光分离建筑体块，深景深，边缘到边缘清晰，明亮均匀曝光；画面绝对无人，零文字零符号。"
+    )
+    reverse = _clean_explicit_view_prompt(row.get("location_reverse_prompt") or row.get("reverse_prompt"))
+    if not validate_view_prompt_quality("scene", "location_reverse", reverse)[0]:
+        reverse = deterministic_reverse
+    deterministic_sheet = (
+        f"{prefix}{name}，16:9 五宫格空间设定板（asset_only：只做资产审校不投视频）；"
+        "左侧占画幅三分之二放置无剖面高角全景，右侧占三分之一纵向排布东南西北四向机位预览；"
+        f"所有格子共享同一轴线、地面材质与固定物件坐标：{coord}；{fixed_obj}；"
+        "各视角只切换观察方向，不增删建筑结构；深景深，边缘到边缘清晰，明亮均匀曝光；"
+        "画面绝对无人，不画矮墙剖面，不画格线，零文字零标注。"
+    )
+    sheet = _clean_explicit_view_prompt(row.get("scene_sheet_prompt"))
+    if not validate_view_prompt_quality("scene", "master_sheet", sheet)[0]:
+        sheet = deterministic_sheet
+    return {"location": location, "location_reverse": reverse, "master_sheet": sheet}
+
+
+def build_view_prompts_for_prop(
+    master_prompt: str,
+    material: str,
+    size_ref: str,
+    unique: str,
+    *,
+    prop_kind: str = "physical_object",
+    row: Optional[Dict[str, Any]] = None,
+) -> Dict[str, str]:
+    row = row or {}
+    kind = str(prop_kind or row.get("prop_kind") or "physical_object")
+    if kind not in ("physical_object", "vfx_energy_sigil", "worn_accessory"):
+        kind = "physical_object"
+    energy = kind == "vfx_energy_sigil"
+    background = "#0E1116 纯黑哑光虚空测光暗底" if energy else "无缝纯白产品台面背景 #FFFFFF"
+    lighting = (
+        "独立体积自发光、密度光核与锐利边光形成明暗对比，透明与黑光轮廓清晰可读"
+        if energy else
+        "三点柔光箱布光、柔和物理接触影、轮廓边光与 PBR 微距材质"
+    )
+    anchor = "、".join(part for part in (str(material or ""), str(size_ref or ""), str(unique or "")) if part.strip())
+    deterministic = (
+        f"1:1 单件道具主图，{kind}；{anchor or '结构完整、表面材质与唯一识别点清晰'}；"
+        f"主体居中占画幅 65–75%，3/4 轻俯拍展示完整轮廓，{background}；{lighting}；"
+        "深景深，边缘到边缘清晰，明亮均匀曝光；画面只保留这一件资产，无人无手，零文字零水印。"
+    )
+    candidate = _clean_explicit_view_prompt(row.get("prompt") or master_prompt)
+    if not validate_view_prompt_quality("prop", "prop_form", candidate)[0]:
+        candidate = deterministic
+    deterministic_sheet = (
+        f"1:1 道具三视角结构设定板（1024×1024 · asset_only：只做资产审校不投视频）；"
+        f"正视全貌、90 度侧剖轮廓与唯一识别点微距局部放大三个区域共享同一实例；{anchor or '材质与结构细节'}；"
+        f"{background}；{lighting}；深景深，边缘到边缘清晰；无人无手，零文字零标注。"
+    )
+    sheet = _clean_explicit_view_prompt(row.get("master_sheet_prompt"))
+    if not validate_view_prompt_quality("prop", "master_sheet", sheet)[0]:
+        sheet = deterministic_sheet
+    return {"prop_form": candidate, "master_sheet": sheet}
+
+
+def build_view_prompts_for_group(plate: str, single: str, uniform: str) -> Dict[str, str]:
+    clean_single = _clean_prompt_value(single)
+    if not validate_view_prompt_quality("group", "crowd_uniform", clean_single)[0]:
+        clean_single = (
+            f"16:9 群像单幅母图，{uniform or '统一制式、统一配色与统一体态'}；3~5 人按前中后景分层，"
+            "群体只保留统一服装结构与体态，不刻画个体五官；50mm 无畸变，深景深，边缘到边缘清晰，"
+            "明亮均匀曝光，纯白背景（#FFFFFF），零文字零水印。"
+        )
+    clean_plate = _clean_prompt_value(plate)
+    if not validate_view_prompt_quality("group", "master_sheet", clean_plate)[0]:
+        clean_plate = (
+            f"16:9 群像资产设定板（asset_only），{uniform or '统一制式'}；左格制式细节、中格合影、右格远景群像，"
+            "三格共享同一配色、版型与配饰，不刻画个体五官；深景深，边缘到边缘清晰，纯白背景（#FFFFFF），零文字零格标。"
+        )
+    return {
+        "crowd_uniform": clean_single,
+        "state_view": f"{clean_single.rstrip('。')}；阵列集结警戒态，统一目光方向、步调与制式保持一致。",
+        "master_sheet": clean_plate,
+    }
 
 
 def is_account_balance_error(exc: BaseException) -> bool:
@@ -166,76 +606,96 @@ def _genre_constraint_line(genre: str) -> str:
     return line + "；" + CONDITION_PRINCIPLE
 
 
-def _extract_locks_from_row_and_block(kind: str, rendered_block: str, row: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def _extract_locks_from_row_and_block(
+    kind: str, rendered_block: str, row: Optional[Dict[str, Any]] = None,
+    *, project: str = "", static_traits: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
     """从渲染后的内存块与模型行提取 `PromptLocks` 字段（只写 registry，不写 MD）。"""
     row = row or {}
     if kind == "character":
-        face_sec = check_assets_lock.section(rendered_block, "外观")
-        costume_sec = check_assets_lock.section(rendered_block, "服装")
-        lock_sec = check_assets_lock.section(rendered_block, "英文外观锁")
-        short_sec = check_assets_lock.section(rendered_block, "短锁")
-        voice_sec = check_assets_lock.section(rendered_block, "音色句")
-        master_sec = plain_prompt_text(check_assets_lock.section(rendered_block, "母图"))
-        four_panel_sec = plain_prompt_text(check_assets_lock.section(rendered_block, "四格板"))
+        face_sec = _clean_multiline_neutral(check_assets_lock.section(rendered_block, "外观"))[0]
+        costume_sec = _clean_multiline_neutral(check_assets_lock.section(rendered_block, "服装"))[0]
         anchor_sec = check_assets_lock.section(rendered_block, "锚定三件套")
         age_line = _anchor_value(anchor_sec, "年龄锚")
         body_line = _anchor_value(anchor_sec, "体型锚")
         hair_line = _anchor_value(anchor_sec, "发型锚")
-        hair_combined = "\n".join(x for x in (
-            f"年龄锚：{age_line}" if age_line else "",
-            f"体型锚：{body_line}" if body_line else "",
-            f"发型锚：{hair_line}" if hair_line else "",
-        ) if x)
+        age = _parse_positive_int_like(age_line) or _parse_positive_int_like(row.get("age")) or 25
+        gender = _anchor_value(anchor_sec, "性别锚") or "面部线条清晰"
+        views = build_view_prompts_for_character(
+            project, str(row.get("code") or ""), str(row.get("name") or ""), age,
+            gender, body_line, hair_line, face_sec, costume_sec, static_traits,
+            row=row, four_panel_raw=plain_prompt_text(check_assets_lock.section(rendered_block, "四格板")),
+        )
         return {
             "face": face_sec,
-            "hair": hair_combined,
+            "hair": "\n".join(x for x in (f"年龄锚：{age_line}" if age_line else "",
+                                          f"体型锚：{body_line}" if body_line else "",
+                                          f"发型锚：{hair_line}" if hair_line else "") if x),
             "body": body_line,
             "outfit_form": costume_sec,
-            "master_prompt": master_sec,
-            "four_panel_prompt": four_panel_sec,
-            "outfit_detail": lock_sec,
-            "silhouette": short_sec,
-            "voice": voice_sec,
+            "master_prompt": views["appearance"],
+            "four_panel_prompt": views["master_sheet"],
+            "view_prompts": views,
+            "outfit_detail": check_assets_lock.section(rendered_block, "英文外观锁"),
+            "silhouette": check_assets_lock.section(rendered_block, "短锁"),
+            "voice": check_assets_lock.section(rendered_block, "音色句"),
+            "state_cues": "；".join(row.get("_extracted_state_cues") or []),
             "behavior_cn": str(row.get("behavior_cn") or "").strip(),
             "behavior_en": str(row.get("behavior_en") or "").strip(),
             "fact_status": "confirmed",
         }
     if kind == "scene":
         master_sec = plain_prompt_text(check_assets_lock.section(rendered_block, "母图"))
-        space_sec = check_assets_lock.section(rendered_block, "空间句")
-        first_h3 = rendered_block.find("\n### ")
-        header_part = "\n".join(rendered_block[:first_h3].splitlines()[1:]).strip() if first_h3 != -1 else _preamble(rendered_block)
-        preamble_lines = [header_part] if header_part else []
         five = check_assets_lock.section(rendered_block, "母版五件事")
-        if five:
-            preamble_lines.append("### 母版五件事\n" + five)
+        def five_value(label: str) -> str:
+            match = re.search(r"\|\s*" + re.escape(label) + r"\s*\|\s*([^|]+)\|", five)
+            return match.group(1).strip() if match else ""
+        views = build_view_prompts_for_scene(
+            project, str(row.get("code") or ""), str(row.get("name") or ""), master_sec,
+            five_value("坐标系"), five_value("地面"), five_value("固定物件"),
+            check_assets_lock.section(rendered_block, "空间句"), row,
+        )
         return {
-            "face": "\n\n".join(preamble_lines),
-            "outfit_form": master_sec,
-            "outfit_detail": space_sec,
+            "face": ("\n".join(rendered_block[:rendered_block.find("\n### ")].splitlines()[1:]).strip()
+                     if "\n### " in rendered_block else _preamble(rendered_block))
+                    + (("\n\n" if five else "") + "### 母版五件事\n" + five if five else ""),
+            "outfit_form": views["location"],
+            "outfit_detail": check_assets_lock.section(rendered_block, "空间句"),
+            "master_prompt": views["location"],
+            "four_panel_prompt": views["master_sheet"],
+            "view_prompts": views,
             "fact_status": "confirmed",
         }
     if kind == "prop":
-        form_mat = check_assets_lock.section(rendered_block, "形态与材质")
         master_sec = plain_prompt_text(check_assets_lock.section(rendered_block, "提示词"))
-        shape_sec = check_assets_lock.section(rendered_block, "形制句")
-        first_h3 = rendered_block.find("\n### ")
-        header_part = "\n".join(rendered_block[:first_h3].splitlines()[1:]).strip() if first_h3 != -1 else _preamble(rendered_block)
+        form_mat = check_assets_lock.section(rendered_block, "形态与材质")
+        def form_value(label: str) -> str:
+            match = re.search(
+                r"[-*]\s*" + re.escape(label) + r"(?:\s*[（(][^）)]*[）)])?\s*[：:]\s*(.+)",
+                form_mat,
+            )
+            return match.group(1).strip() if match else ""
+        views = build_view_prompts_for_prop(
+            master_sec, form_value("材质/颜色"), form_value("尺寸参照"), form_value("唯一识别点"),
+            prop_kind=str(row.get("prop_kind") or "physical_object"), row=row,
+        )
         return {
-            "face": header_part,
-            "outfit_detail": form_mat,
-            "outfit_form": master_sec,
-            "silhouette": shape_sec,
+            "face": _preamble(rendered_block), "outfit_detail": form_mat,
+            "outfit_form": views["prop_form"], "master_prompt": views["prop_form"],
+            "four_panel_prompt": views["master_sheet"], "view_prompts": views,
+            "silhouette": check_assets_lock.section(rendered_block, "形制句"),
+            "prop_kind": str(row.get("prop_kind") or "physical_object"),
             "fact_status": "confirmed",
         }
     if kind == GROUP_KIND:
         body_part = check_assets_lock._group_body(rendered_block)
         plate_sec = plain_prompt_text(check_assets_lock.section(rendered_block, "群像板"))
         single_sec = plain_prompt_text(check_assets_lock.section(rendered_block, "群像单幅"))
+        views = build_view_prompts_for_group(plate_sec, single_sec, str(row.get("uniform") or ""))
         return {
-            "face": body_part,
-            "outfit_form": plate_sec,
-            "silhouette": single_sec,
+            "face": body_part, "outfit_form": views["crowd_uniform"],
+            "master_prompt": views["crowd_uniform"], "silhouette": single_sec,
+            "four_panel_prompt": views["master_sheet"], "view_prompts": views,
             "fact_status": "confirmed",
         }
     return {"outfit_form": plain_prompt_text(rendered_block), "fact_status": "confirmed"}
@@ -259,6 +719,14 @@ def _persist_prompt_locks(
         locks_patch["outfit_form"] = strip_leading_english_style(locks_patch["outfit_form"])
     if str(locks_patch.get("master_prompt") or "").strip():
         locks_patch["master_prompt"] = strip_leading_english_style(locks_patch["master_prompt"])
+    for field in ("hair", "face", "outfit_form", "master_prompt", "four_panel_prompt"):
+        if field in locks_patch:
+            locks_patch[field] = _clean_neutral_prompt(strip_leading_english_style(locks_patch[field]))
+    if "view_prompts" in locks_patch:
+        locks_patch["view_prompts"] = {
+            role: _clean_stored_view_prompt(str(role), value)
+            for role, value in (locks_patch.get("view_prompts") or {}).items()
+        }
     locks_patch["updated_at"] = asset_store._now_iso()
 
     reg = asset_store.load_registry(project, strict=False)
@@ -279,6 +747,10 @@ def _persist_prompt_locks(
     if target_ident is not None:
         existing = target_ident.prompt_locks.model_dump() if target_ident.prompt_locks else {}
         merged = {**existing, **locks_patch}
+        if locks_patch.get("master_prompt"):
+            views = dict(merged.get("view_prompts") or {})
+            views[hero_role_for_kind(kind)] = locks_patch["master_prompt"]
+            merged["view_prompts"] = views
         # 模型未提供行为锁时，从持久 traits 确定性回填（已定稿值不覆盖）
         if str(kind or "") == "character" and target_ident.traits:
             synth = compile_behavior_locks(target_ident)
@@ -303,8 +775,14 @@ def _persist_prompt_locks(
         if eid in reg.identities:
             existing = reg.identities[eid].prompt_locks.model_dump() if reg.identities[eid].prompt_locks else {}
             merged = {**existing, **locks_patch}
+            if locks_patch.get("master_prompt"):
+                views = dict(merged.get("view_prompts") or {})
+                views[hero_role_for_kind(kind)] = locks_patch["master_prompt"]
+                merged["view_prompts"] = views
             ops.append({"op": "update_identity", "entity_id": eid, "patch": {"prompt_locks": merged}})
         else:
+            if locks_patch.get("master_prompt"):
+                locks_patch["view_prompts"] = {hero_role_for_kind(kind): locks_patch["master_prompt"]}
             PromptLocks.model_validate(locks_patch)
             ops.append({
                 "op": "add_identity",
@@ -453,7 +931,22 @@ def _targets_detail(project: str, data: Dict[str, Any], chapter: int,
             if not in_chap:
                 continue
             rendered = asset_render.render_asset_block(project, ident, looks, registry=reg)
-            is_pending = TODO_MARK in rendered or (ident.kind == "scene" and "### 母版五件事" not in rendered)
+            locks = ident.prompt_locks
+            views = dict(locks.view_prompts or {}) if locks else {}
+            required = _REQUIRED_VIEW_ROLES.get(ident.kind, ())
+            dirty_views = any(_prompt_needs_rebuild(ident.kind, role, views.get(role)) for role in required)
+            if locks is not None:
+                dirty_views = dirty_views or _prompt_needs_rebuild(
+                    ident.kind, hero_role_for_kind(ident.kind), locks.master_prompt,
+                )
+                dirty_views = dirty_views or _prompt_needs_rebuild(
+                    ident.kind, "master_sheet", locks.four_panel_prompt,
+                )
+            is_pending = (
+                TODO_MARK in rendered
+                or (ident.kind == "scene" and "### 母版五件事" not in rendered)
+                or dirty_views
+            )
             if not force and not is_pending:
                 continue
             seen.add(code)
@@ -485,13 +978,92 @@ def plain_prompt_text(text: Any) -> str:
     return re.sub(r"\n{3,}", "\n\n", raw).strip()
 
 
+def resolve_view_prompt(
+    reg: Any, code: str, *, look_uid: str = "", role: Optional[str] = None, project: str = "",
+) -> str:
+    clean_code = str(code or "").strip().upper()
+    ident = next((item for item in reg.identities.values()
+                  if (clean_code and item.base_code == clean_code)
+                  or _same_entity(item.canonical_name, code)), None)
+    look = reg.looks.get(str(look_uid or ""))
+    if look is None and clean_code:
+        look = next((item for item in reg.looks.values()
+                     if item.look_id.upper() == clean_code and item.status != "retired"), None)
+    if look is not None:
+        ident = reg.identities.get(look.entity_id) or ident
+    if ident is None:
+        return ""
+    target_role = str(role or hero_role_for_kind(ident.kind))
+    hero = hero_role_for_kind(ident.kind)
+
+    def clean_prompt(value: Any) -> str:
+        cleaned = _clean_stored_view_prompt(target_role, value)
+        if ident.kind == "character" and ident.prompt_locks is not None:
+            cleaned = _ensure_costume_color_rule(cleaned, ident.prompt_locks.outfit_form)
+        return cleaned
+
+    if look is not None and look.variant_type != "base":
+        explicit = (look.view_prompts or {}).get(target_role, "")
+        if not explicit and target_role == hero:
+            explicit = look.master_prompt
+        if explicit:
+            return clean_prompt(explicit)
+        parent = reg.looks.get(look.parent_uid or "")
+        parent_prompt = ""
+        if parent is not None:
+            parent_prompt = (parent.view_prompts or {}).get(target_role, "")
+            if not parent_prompt and target_role == hero:
+                parent_prompt = parent.master_prompt
+        if not parent_prompt and ident.prompt_locks is not None:
+            parent_prompt = (ident.prompt_locks.view_prompts or {}).get(target_role, "")
+            if not parent_prompt and target_role == hero:
+                parent_prompt = ident.prompt_locks.master_prompt or ident.prompt_locks.outfit_form
+        composed = _compose_variant_look_prompt(
+            parent_prompt, look.label, look.variation_text, look.design_text, look.master_prompt,
+        )
+        if target_role == "state_view" and look.variation_text:
+            composed += "；当前剧情状态：" + look.variation_text
+        return clean_prompt(composed)
+    locks = ident.prompt_locks
+    if locks is None:
+        return ""
+    views = dict(locks.view_prompts or {})
+    if views.get(target_role):
+        return clean_prompt(views[target_role])
+    if target_role == hero:
+        return clean_prompt(locks.master_prompt or locks.outfit_form)
+    if target_role == "master_sheet" and locks.four_panel_prompt:
+        return clean_prompt(locks.four_panel_prompt)
+    if ident.kind == "character":
+        age_match = re.search(r"年龄锚[：:]\s*(\d+)", locks.hair or "")
+        derived = build_view_prompts_for_character(
+            project, ident.base_code, ident.canonical_name,
+            int(age_match.group(1)) if age_match else 25, "面部线条清晰",
+            locks.body, locks.hair.splitlines()[-1] if locks.hair else "",
+            locks.face, locks.outfit_form,
+        )
+    elif ident.kind == "scene":
+        derived = build_view_prompts_for_scene(project, ident.base_code, ident.canonical_name,
+                                               locks.master_prompt or locks.outfit_form,
+                                               locks.face, locks.face, locks.face, locks.outfit_detail)
+    elif ident.kind == "prop":
+        derived = build_view_prompts_for_prop(locks.master_prompt or locks.outfit_form,
+                                              locks.outfit_detail, "", "")
+    elif ident.kind == GROUP_KIND:
+        derived = build_view_prompts_for_group(locks.four_panel_prompt,
+                                               locks.outfit_form or locks.silhouette, locks.face)
+    else:
+        return ""
+    return clean_prompt(derived.get(target_role, ""))
+
+
 def prompt_state(project: str, code: str, name: str, kind: str) -> Dict[str, str]:
     """资产块提示词状态：优先从 registry + `asset_render` 派生，不再依赖 MD 写回。"""
     from studio_core import asset_render, asset_store
 
     kind = str(kind or "").strip()
     if kind not in FILE_FOR_KIND:
-        return {"state": "missing", "master_prompt": "", "block_title": ""}
+        return {"state": "missing", "master_prompt": "", "block_title": "", "view_prompts": {}}
 
     reg = asset_store.load_registry(project, strict=False)
     if reg.identities:
@@ -522,7 +1094,7 @@ def prompt_state(project: str, code: str, name: str, kind: str) -> Dict[str, str
             if matched_look is not None and matched_look.variant_type != "base":
                 parent_ident = reg.identities.get(matched_look.entity_id)
                 if parent_ident is None or parent_ident.kind != kind:
-                    return {"state": "missing", "master_prompt": "", "block_title": ""}
+                    return {"state": "missing", "master_prompt": "", "block_title": "", "view_prompts": {}}
                 parent_master = ""
                 if parent_ident.prompt_locks:
                     parent_master = plain_prompt_text(parent_ident.prompt_locks.master_prompt) or plain_prompt_text(
@@ -535,10 +1107,18 @@ def prompt_state(project: str, code: str, name: str, kind: str) -> Dict[str, str
                     matched_look.design_text,
                     str(getattr(matched_look, "master_prompt", "") or ""),
                 )
+                roles = {
+                    "character": ("appearance", "full_body_proportion", "three_quarter", "side", "back", "state_view", "master_sheet"),
+                    "scene": ("location", "location_reverse", "master_sheet"),
+                    "prop": ("prop_form", "master_sheet"),
+                    "group": ("crowd_uniform", "state_view", "master_sheet"),
+                }.get(kind, ())
+                views = {role: resolve_view_prompt(reg, code, look_uid=matched_look.uid, role=role, project=project) for role in roles}
                 return {
                     "state": "ready" if composed else "pending",
                     "master_prompt": composed,
                     "block_title": (f"{parent_ident.canonical_name}·{matched_look.label}" if matched_look.label else matched_look.look_id),
+                    "view_prompts": views,
                 }
             ident = next(
                 (
@@ -553,7 +1133,7 @@ def prompt_state(project: str, code: str, name: str, kind: str) -> Dict[str, str
                 None,
             )
         if ident is None:
-            return {"state": "missing", "master_prompt": "", "block_title": ""}
+            return {"state": "missing", "master_prompt": "", "block_title": "", "view_prompts": {}}
         block = asset_render.render_asset_block(project, ident, registry=reg)
         state = "pending" if TODO_MARK in block else "ready"
         master = ""
@@ -561,14 +1141,24 @@ def prompt_state(project: str, code: str, name: str, kind: str) -> Dict[str, str
             master = plain_prompt_text(ident.prompt_locks.master_prompt) or plain_prompt_text(
                 ident.prompt_locks.outfit_form
             )
-        master = strip_leading_english_style(master)
+        master = _clean_neutral_prompt(strip_leading_english_style(master))
+        if kind == "character":
+            master = _ensure_costume_color_rule(master, ident.prompt_locks.outfit_form)
+        roles = {
+            "character": ("appearance", "full_body_proportion", "three_quarter", "side", "back", "state_view", "master_sheet"),
+            "scene": ("location", "location_reverse", "master_sheet"),
+            "prop": ("prop_form", "master_sheet"),
+            "group": ("crowd_uniform", "state_view", "master_sheet"),
+        }.get(kind, ())
+        views = {role: resolve_view_prompt(reg, code, role=role, project=project) for role in roles}
         return {
             "state": state,
             "master_prompt": master,
             "block_title": ident.canonical_name,
+            "view_prompts": views,
         }
 
-    return {"state": "missing", "master_prompt": "", "block_title": ""}
+    return {"state": "missing", "master_prompt": "", "block_title": "", "view_prompts": {}}
 
 
 # ─────────────── 渲染工具 ───────────────
@@ -595,13 +1185,16 @@ def _preamble(block: str) -> str:
 
 def _anchor_value(section_text: str, key: str) -> str:
     match = re.search(r"(?m)^\s*" + re.escape(key) + r"\s*[：:]\s*(.+?)\s*$", section_text or "")
-    return match.group(1).strip() if match else ""
+    return strip_rule_annotations(match.group(1)) if match else ""
 
 
 def _strip_measure(text: str) -> str:
-    """去掉体型句里的身高/头身比数字：比例只保留「体型锚：身高约 Ncm，头身比 M」这一处。"""
-    out = re.sub(r"[，,、]?\s*约?\s*\d{2,3}\s*cm", "", str(text or ""))
-    out = re.sub(r"[，,、]?\s*头身比\s*[\d.]+", "", out)
+    """删除体型句中的数字与孤立“身高”，重复调用保持幂等。"""
+    out = str(text or "")
+    out = re.sub(r"(?:[，,、]?\s*(?:身高\s*(?:约|为)?\s*)?约?\s*\d{2,3}(?:\.\d+)?\s*(?:cm|厘米))", "", out)
+    out = re.sub(r"(?:[，,、]?\s*头身比\s*(?:约|为)?\s*[\d.]+)", "", out)
+    out = re.sub(r"(?:[，,、]?\s*身高\s*[，,、]?)", "", out)
+    out = re.sub(r"[，,、]{2,}", "，", out)
     return out.strip(" ，,、。；;")
 
 
@@ -748,13 +1341,76 @@ def _style_reference(project: str) -> str:
     return asset_style_reference(project)
 
 
-def _load_source_text(project: str) -> str:
-    """项目原著全文（00-原著全文.txt / 00-原著章节.md 先命中先用）；没有返回空串。"""
-    for filename in SOURCE_FILES:
+def _compact_style_prefix(project: str) -> str:
+    """画风只保留媒介与材质核心；具体白底/暗底、景深和光比由各视角独占。"""
+    value = asset_style_reference(project)
+    value = re.sub(r"#(?:[0-9A-Fa-f]{3,8})", "", value)
+    value = re.sub(r"[（(][^）)]*[）)]", "", value)
+    value = re.sub(
+        r"深景深[，,]?边缘到边缘清晰[，,]?明亮均匀曝光|深景深|明亮均匀曝光|纯白(?:无缝)?背景|暗角|电影感|浅景深|低角度",
+        "", value,
+    )
+    value = re.sub(r"[，,；;、\s]+", "，", value).strip("，,；; 。")
+    return value
+
+
+def _chapter_number_from_heading(heading: str) -> int:
+    text = str(heading or "")
+    match = re.search(r"第\s*([0-9]+)\s*[章回]", text)
+    if match:
+        return int(match.group(1))
+    match = re.search(r"第\s*([零〇一二两三四五六七八九十百千万]+)\s*[章回]", text)
+    if not match:
+        return 0
+    digits = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+              "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+    total = 0
+    current = 0
+    for char in match.group(1):
+        if char in digits:
+            current = current * 10 + digits[char]
+        elif char == "十":
+            total += (current or 1) * 10
+            current = 0
+        elif char == "百":
+            total += (current or 1) * 100
+            current = 0
+        elif char == "千":
+            total += (current or 1) * 1000
+            current = 0
+        elif char == "万":
+            total += (total + current) * 10000
+            current = 0
+    return total + current
+
+
+def _slice_full_novel_by_chapter(text: str, chapter: int) -> str:
+    headings = list(re.finditer(r"(?m)^\s*第\s*[0-9零〇一二两三四五六七八九十百千万]+\s*[章回][^\n]*", text))
+    for index, heading in enumerate(headings):
+        if _chapter_number_from_heading(heading.group(0)) != int(chapter):
+            continue
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(text)
+        return text[heading.start():end].strip()
+    return ""
+
+
+def _load_chapter_source_text(project: str, chapter: int = 1) -> str:
+    """只读本章正文；全文文件必须按章标题裁切，绝不把书名简介带给模型。"""
+    for filename in (f"chapters/ch-{int(chapter):03d}.txt", f"chapters/ch-{int(chapter)}.txt"):
         text = _read_text(os.path.join(str(project or ""), filename))
         if text.strip():
             return text
+    for filename in SOURCE_FILES:
+        sliced = _slice_full_novel_by_chapter(
+            _read_text(os.path.join(str(project or ""), filename)), int(chapter),
+        )
+        if sliced.strip():
+            return sliced
     return ""
+
+
+def _load_source_text(project: str, chapter: int = 1) -> str:
+    return _load_chapter_source_text(project, chapter)
 
 
 def _source_excerpt(source_text: str, name: str, limit: int = 160) -> str:
@@ -794,8 +1450,18 @@ def _scene_source_excerpt(source_text: str, name: str, limit: int = 240) -> str:
 
 
 
-def _occupied_signature_features(char_text: str) -> List[Tuple[str, str]]:
+def _occupied_signature_features(char_text: str, registry: Any = None) -> List[Tuple[str, str]]:
     """全项目角色块的标志性特征 → [(块名, 特征)]；占位块（无 ⑨ 行）自然缺席。"""
+    if registry is not None and getattr(registry, "identities", None):
+        out: List[Tuple[str, str]] = []
+        for ident in registry.identities.values():
+            if ident.kind != "character" or ident.prompt_locks is None:
+                continue
+            items = check_assets_lock._items(ident.prompt_locks.face)
+            signature = next((val for _ch, label, val in items if "标志性特征" in label), "")
+            if signature:
+                out.append((ident.canonical_name, signature))
+        return out
     out: List[Tuple[str, str]] = []
     for entry in _blocks(str(char_text or "")):
         if entry["kind"] != "角色":
@@ -866,7 +1532,44 @@ def compile_behavior_locks(ident: Any, chapter: Optional[int] = None) -> Dict[st
     return {"behavior_cn": "；".join(cue_cn[:3]), "behavior_en": "; ".join(kin_en[:3])}
 
 
-def _identity_context_line(reg: Any, code: str, name: str, limit: int = 200, chapter: int = 1) -> str:
+def _organization_context_lines(reg: Any, ident: Any, chapter: int) -> List[str]:
+    affiliation = getattr(ident, "affiliation", None)
+    organizations = getattr(reg, "organizations", {}) or {}
+    if affiliation is None:
+        if not organizations:
+            return []
+        summary = "、".join(
+            f"{org.name}（{org.visual_palette or '主色未定'}；徽记：{org.insignia or '未定'}）"
+            for org in organizations.values()
+        )
+        return ["  已知势力制式对照：" + summary + "；先确认角色属于已知组织成员还是外来者，不得误穿宿主宗门制服。"]
+    org = organizations.get(getattr(affiliation, "org_id", None))
+    org_name = getattr(affiliation, "org_name", "") or (org.name if org else "")
+    rank = getattr(affiliation, "rank", "")
+    status = getattr(affiliation, "membership_status", "unknown")
+    if status == "member" and org is not None:
+        uniform = next((item for item in org.rank_uniforms
+                        if norm_name(item.rank) == norm_name(rank)
+                        or (rank and (rank in item.rank or item.rank in rank))), None)
+        if uniform is not None:
+            return [
+                "  【硬约束·同宗同阶制式继承】%s / %s：主色=%s；面料=%s；版型=%s；配饰=%s；宗门徽记=%s。costume 必须严格沿用该阶层制式，严禁凭亲属或外门关系捏造锦衣华服。"
+                % (org_name, rank, uniform.palette, uniform.fabric, uniform.silhouette,
+                   uniform.accessories, org.insignia)
+            ]
+    if status in ("outsider", "disguised") or (org is None and organizations):
+        hosts = [item for key, item in organizations.items() if key != getattr(affiliation, "org_id", None)]
+        if hosts:
+            host = hosts[0]
+            return [
+                "  【硬约束·外来访客视觉排异】宿主势力=%s；主色=%s；徽记=%s；排异规则=%s。当前角色=%s（%s），必须使用对比色系、不同交领/袖口版型与零宿主徽记。"
+                % (host.name, host.visual_palette, host.insignia,
+                   host.outsider_contrast_rule or "禁用宿主制式", org_name or "外来者", rank or "阶层未定")
+            ]
+    return []
+
+
+def _identity_context_line(reg: Any, code: str, name: str, limit: int = 1000, chapter: int = 1) -> str:
     """registry 身份设定行（base 造型 design_text + 活跃 marks + 静态体征线索）。
 
     只有名字的身份不构成设定信息，交回「无原文描写」分支由模型按题材推导。
@@ -904,11 +1607,22 @@ def _identity_context_line(reg: Any, code: str, name: str, limit: int = 200, cha
     pl = getattr(ident, "prompt_locks", None)
     if pl is not None:
         voice = str(getattr(pl, "voice", "") or "").strip()
+        state_cues = str(getattr(pl, "state_cues", "") or "").strip()
+        if state_cues:
+            parts.append("本章瞬时状态（只用于 state_view）：" + state_cues)
     if voice:
         parts.append("音色：" + voice)
     if not parts:
         return ""
-    return ("%s（%s）" % (ident.canonical_name, "；".join(parts)))[:limit]
+    voice_suffix = ""
+    if parts and parts[-1].startswith("音色："):
+        voice_suffix = "；" + parts.pop()
+    body = "%s（%s" % (ident.canonical_name, "；".join(parts))
+    if voice_suffix:
+        available = max(0, int(limit) - len(voice_suffix) - 1)
+        body = body[:available]
+        return body + voice_suffix + "）"
+    return (body + "）")[:limit]
 
 
 def _character_context_lines(face: str, siblings: List[Tuple[str, str]],
@@ -964,7 +1678,7 @@ def _master_prompt_piece(text: Any) -> str:
     value = re.sub(r"\{\{TODO_[^}]*\}\}", "", value)
     value = re.sub(r"8k|ue5", "", value, flags=re.I)
     value = value.replace("浅景深", "深景深").replace("待填槽", "")
-    return re.sub(r"\s+", " ", value).strip(" ；;，,。")
+    return strip_rule_annotations(re.sub(r"\s+", " ", _clean_prompt_value(value)))
 
 
 def _compose_character_master_prompt(
@@ -995,11 +1709,12 @@ def _compose_character_master_prompt(
         cleaned for item in costume
         if (cleaned := _master_prompt_piece(item))
     ]
+    details.append(_costume_color_precedence_rule(costume))
     details.extend(
         cleaned for item in static_traits or []
         if (cleaned := _master_prompt_piece(item))
     )
-    style = _master_prompt_piece(asset_style_reference(project))
+    style = _master_prompt_piece(_compact_style_prefix(project))
     lead = "，".join(
         _master_prompt_piece(part)
         for part in (name, f"{age}岁", gender, body_sentence, hair)
@@ -1007,11 +1722,7 @@ def _compose_character_master_prompt(
     )
     middle = ("；" + "；".join(dict.fromkeys(details))) if details else ""
     prefix = f"{style}；" if style else ""
-    return _strip_punct_glue(
-        f"{prefix}{lead}{middle}。3:4 正面半身定妆照，姿态中性居中站姿，脸部占画面上三分之一，"
-        "柔和正面主光，光比 1:2，85mm 中长焦，深景深，纯白背景（#FFFFFF），"
-        "背景无渐变、无投影、无多余人物、无道具、无文字、无水印。"
-    )
+    return _strip_punct_glue(f"{prefix}{lead}{middle}。{_NEUTRAL_MASTER_TAIL}")
 
 
 def _render_character(code: str, name: str, block: str, row: Dict[str, Any],
@@ -1045,6 +1756,22 @@ def _render_character(code: str, name: str, block: str, row: Dict[str, Any],
     if not costume:
         return None, "服装 6 项不齐"
 
+    state_cues: List[str] = list(row.get("_extracted_state_cues") or [])
+    cleaned_face: List[str] = []
+    for line in face_text.splitlines():
+        cleaned, cues = _extract_transient_state_phrases(line)
+        state_cues.extend(cues)
+        cleaned_face.append(cleaned)
+    face_text = "\n".join(cleaned_face)
+    cleaned_costume: List[str] = []
+    for line in costume:
+        cleaned, cues = _extract_transient_state_phrases(line)
+        state_cues.extend(cues)
+        if cleaned:
+            cleaned_costume.append(cleaned)
+    costume = cleaned_costume
+    row["_extracted_state_cues"] = list(dict.fromkeys(state_cues))
+
     appearance_lock = _text_field(row, "appearance_lock")
     short_lock = _text_field(row, "short_lock")
     voice = _text_field(row, "voice")
@@ -1068,22 +1795,21 @@ def _render_character(code: str, name: str, block: str, row: Dict[str, Any],
     body_sentence = "身高约 %dcm，头身比 %s" % (height, _format_number(head_ratio))
     if body:
         body_sentence += "，" + body
-    if (
-        not master.strip()
-        or TODO_MARK in master
-        or "按块内内容落进画面" in master
-        or "按锚定三件套与设定" in master
-    ):
-        master = _compose_character_master_prompt(
-            project, code, name, age, gender, body_sentence, hair,
-            face_text, costume, static_traits,
-        )
+    master = _compose_character_master_prompt(
+        project, code, name, age, gender, body_sentence, hair,
+        face_text, costume, static_traits,
+    )
     short_lock = short_lock.strip()
     r2_prompt = ("3:4 角色单图，同一角色，3/4 侧脸或全身单图二选一；"
                  "1536×2048，纯白背景 #FFFFFF、深景深、柔光、无手部遮挡、无文字水印；"
                  "只锁身形/侧面/背面，不重画脸，不改服装、发型与标志性特征。%s"
                  % ((" 短锁：" + short_lock) if short_lock else ""))
 
+    views = build_view_prompts_for_character(
+        project, code, name, age, gender, body_sentence, hair,
+        face_text, costume, static_traits, row=row, four_panel_raw=four_panel,
+    )
+    state_prompt = views["state_view"]
     rendered = (
         "## 角色：%s\n\n%s\n\n"
         "### 锚定三件套 + 发型锚\n"
@@ -1097,13 +1823,14 @@ def _render_character(code: str, name: str, block: str, row: Dict[str, Any],
         "### 四格板提示词（1:1 · 2048×2048 · 纯白 · asset_only：只做资产 QA，不投视频）\n%s\n\n"
         "### 母图提示词（3:4 · 1536×2048 · 纯白 · 柔和正面光 · 无手部遮挡）\n%s\n\n"
         "### R2 单图提示词（3:4 · 1536×2048 · 纯白 · 有全身/侧面/背面镜头才加）\n%s\n\n"
+        "### 状态图提示词\n%s\n\n"
         "### 英文外观锁（Appearance Lock）\n%s\n\n"
         "### 短锁\n%s\n\n"
         "### H3 音色句（英文，一句：音色、语速、气质）\n%s\n"
         % (name, preamble, age, gender, body_sentence, hair,
            anti_drift.strip() or "绝不动：发色、脸型骨相、标志性特征、主要服饰形制。",
-           face_text, "\n".join(costume), four_panel.strip(), master.strip(), r2_prompt,
-           appearance_lock, short_lock, voice)
+           face_text, "\n".join(costume), views["master_sheet"], views["appearance"], r2_prompt,
+           state_prompt, appearance_lock, short_lock, voice)
     )
     return rendered, ""
 
@@ -1142,7 +1869,7 @@ def _render_scene(code: str, name: str, block: str, row: Dict[str, Any]
         return None, "缺英文空间句"
 
     # 清洗禁用词与虚化词，确保母版为深景深、绝对无人
-    master_clean = master_prompt
+    master_clean = strip_rule_annotations(master_prompt)
     for bad in ("8k", "ue5", "unreal engine 5"):
         master_clean = re.sub(bad, "", master_clean, flags=re.I)
     master_clean = master_clean.replace("浅景深", "深景深")
@@ -1193,8 +1920,10 @@ def _render_scene(code: str, name: str, block: str, row: Dict[str, Any]
     if "STYLE 块" in preamble:
         preamble = preamble.replace("STYLE 块", "「资产图画风句」")
 
-    s2_prompt = ("16:9 场景单图，同一空间的反打或俯瞰视角二选一；2048×1152，无人、深景深、"
-                 "固定陈设位置与母版逐字一致，只换机位不换空间；零文字、零水印。")
+    scene_views = build_view_prompts_for_scene(
+        str(row.get("_project") or ""), code, name, master_clean, coord, ground, fixed_obj, space, row,
+    )
+    s2_prompt = scene_views["location_reverse"]
 
     parts = [
         f"## 场景：{name}",
@@ -1323,14 +2052,15 @@ _RENDERERS: Dict[str, Callable[[str, str, str, Dict[str, Any]], Tuple[Optional[s
 }
 
 
-def render_block(kind: str, code: str, name: str, block: str, row: Dict[str, Any]
+def render_block(kind: str, code: str, name: str, block: str, row: Dict[str, Any],
+                 project: str = ""
                  ) -> Tuple[Optional[str], str]:
     """→ (整块文本 | None, 失败原因)。None 表示该块保持原占位。"""
     renderer = _RENDERERS.get(str(kind or ""))
     if renderer is None:
         return None, "未知资产类型 %s" % kind
     try:
-        return renderer(code, name, block, row)
+        return renderer(code, name, block, {**row, "_project": project})
     except Exception as exc:                       # 渲染单块失败不影响其它块
         return None, "渲染失败：%s" % str(exc)[:120]
 
@@ -1378,69 +2108,69 @@ def find_block(project: str, kind: str, name: str = "", code: str = "") -> Optio
 
 
 
-def write_prompt_section(project: str, kind: str, name: str, code: str, body: str) -> Dict[str, Any]:
+def write_prompt_section(
+    project: str, kind: str, name: str, code: str, body: str,
+    *, role: Optional[str] = None, look_uid: Optional[str] = None,
+) -> Dict[str, Any]:
     """把提示词写入 registry `prompt_locks`（单一真源）；不再写 MD 文件。"""
     from studio_core import asset_store
 
     clean_body = plain_prompt_text(body)
     if not clean_body:
         raise ValueError("提示词正文为空")
+    stored_body = strip_leading_english_style(strip_rule_annotations(clean_body))
+    hero = hero_role_for_kind(kind)
+    eff_role = str(role or hero)
     reg = asset_store.load_registry(project, strict=False)
     clean_code = str(code or "").strip().upper()
-    matched_look = next(
-        (
-            lk
-            for lk in reg.looks.values()
-            if clean_code and lk.look_id.upper() == clean_code and lk.variant_type != "base"
-        ),
-        None,
-    )
+    matched_look = reg.looks.get(str(look_uid or ""))
+    if matched_look is None:
+        matched_look = next(
+            (lk for lk in reg.looks.values()
+             if clean_code and lk.look_id.upper() == clean_code and lk.variant_type != "base"),
+            None,
+        )
     if matched_look is not None:
-        old_body = plain_prompt_text(getattr(matched_look, "master_prompt", "") or "")
-        stored_body = strip_leading_english_style(clean_body)
+        old_views = dict(matched_look.view_prompts or {})
+        old_body = old_views.get(eff_role, "") or (matched_look.master_prompt if eff_role == hero else "")
+        old_views[eff_role] = stored_body
+        patch: Dict[str, Any] = {"view_prompts": old_views, "fact_status": "confirmed"}
+        if eff_role == hero:
+            patch["master_prompt"] = stored_body
         asset_store.mutate_batch(
-            project,
-            expected_revision=reg.revision,
-            ops=[{
-                "op": "update_look",
-                "look_uid": matched_look.uid,
-                "patch": {"master_prompt": stored_body, "fact_status": "confirmed"},
-            }],
+            project, expected_revision=reg.revision,
+            ops=[{"op": "update_look", "look_uid": matched_look.uid, "patch": patch}],
         )
         return {
-            "path": asset_store.registry_path(project),
-            "created_block": False,
-            "created_section": not bool(old_body),
-            "replaced_section": True,
+            "path": asset_store.registry_path(project), "created_block": False,
+            "created_section": not bool(old_body), "replaced_section": True,
             "before_hash": "sha256:" + __import__("hashlib").sha256(old_body.encode("utf-8")).hexdigest(),
-            "after_hash": "sha256:" + __import__("hashlib").sha256(clean_body.encode("utf-8")).hexdigest(),
+            "after_hash": "sha256:" + __import__("hashlib").sha256(stored_body.encode("utf-8")).hexdigest(),
         }
     existing_ident = next(
-        (
-            i
-            for i in reg.identities.values()
-            if (code and i.base_code == str(code).upper()) or (name and _same_entity(i.canonical_name, name))
-        ),
+        (i for i in reg.identities.values()
+         if (code and i.base_code == str(code).upper()) or (name and _same_entity(i.canonical_name, name))),
         None,
     )
-    old_body = (
-        (existing_ident.prompt_locks.master_prompt or existing_ident.prompt_locks.outfit_form)
-        if (existing_ident and existing_ident.prompt_locks)
-        else ""
-    )
-    before_hash = "sha256:" + __import__("hashlib").sha256(old_body.encode("utf-8")).hexdigest()
-    after_hash = "sha256:" + __import__("hashlib").sha256(clean_body.encode("utf-8")).hexdigest()
-
-    prompt_field = "master_prompt" if kind == "character" else "outfit_form"
-    patch = {prompt_field: clean_body, "fact_status": "confirmed"}
+    old_views = dict(existing_ident.prompt_locks.view_prompts or {}) if existing_ident and existing_ident.prompt_locks else {}
+    old_body = old_views.get(eff_role, "")
+    if not old_body and existing_ident and existing_ident.prompt_locks:
+        old_body = (existing_ident.prompt_locks.master_prompt or existing_ident.prompt_locks.outfit_form) if eff_role == hero else (
+            existing_ident.prompt_locks.four_panel_prompt if eff_role == "master_sheet" else "")
+    old_views[eff_role] = stored_body
+    patch = {"view_prompts": old_views, "fact_status": "confirmed"}
+    if eff_role == hero:
+        patch["master_prompt"] = stored_body
+        if kind != "character":
+            patch["outfit_form"] = stored_body
+    if eff_role == "master_sheet":
+        patch["four_panel_prompt"] = stored_body
     _persist_prompt_locks(project, kind, name, code, patch)
     return {
-        "path": asset_store.registry_path(project),
-        "created_block": existing_ident is None,
-        "created_section": not bool(old_body),
-        "replaced_section": bool(old_body or existing_ident is not None),
-        "before_hash": before_hash,
-        "after_hash": after_hash,
+        "path": asset_store.registry_path(project), "created_block": existing_ident is None,
+        "created_section": not bool(old_body), "replaced_section": bool(old_body or existing_ident is not None),
+        "before_hash": "sha256:" + __import__("hashlib").sha256(old_body.encode("utf-8")).hexdigest(),
+        "after_hash": "sha256:" + __import__("hashlib").sha256(stored_body.encode("utf-8")).hexdigest(),
     }
 
 
@@ -1456,56 +2186,102 @@ def _validate_block(kind: str, name: str, new_block: str) -> Optional[str]:
 
 # ─────────────── JSONL 解析 ───────────────
 def parse_jsonl(raw: str) -> List[Dict[str, Any]]:
-    """逐行解析：一行一个 JSON 对象；截断/不合法只丢那一行，前面的照常可用。"""
+    """连续扫描 JSON 对象；支持逐行、同行粘连与代码围栏外的说明。"""
+    text = str(raw or "").replace("```json", "").replace("```JSON", "").replace("```", "")
+    decoder = json.JSONDecoder()
     rows: List[Dict[str, Any]] = []
-    for line in str(raw or "").splitlines():
-        text = line.strip()
-        if not text or text.startswith("```"):
-            continue
+    index = 0
+    while index < len(text):
+        start = text.find("{", index)
+        if start < 0:
+            break
         try:
-            row = json.loads(text)
+            row, end = decoder.raw_decode(text, start)
         except (ValueError, TypeError):
+            index = start + 1
             continue
         if isinstance(row, dict):
             rows.append(row)
+        index = end
     return rows
 
 
 # ─────────────── 模型消息 ───────────────
-_CHARACTER_FIELDS = (
-    '{"code":"CHR-001","kind":"character",'
-    '"appearance":["① 脸型骨相：…","② 眉形：…","③ 眼型眼窝：…","④ 瞳色反光：…",'
-    '"⑤ 鼻梁山根：…","⑥ 唇形唇色：…","⑦ 下颌线：…","⑧ 耳廓：…",'
-    '"⑨ 标志性特征：…","⑩ 面部肌肉与肤色：…"],'
-    '"costume":["① 主色：…","② 材质：…","③ 层次：…","④ 纹样：…","⑤ 配饰：…","⑥ 磨损：…"],'
-    '"height_cm":165,"head_ratio":7,"age":26,'
-    '"appearance_lock":"Pin Yin: a 26-year-old Chinese woman, <16 categories in English>...",'
-    '"short_lock":"Pin Yin: hair; face; main costume.",'
-    '"voice":"Voice: timbre; pace; temperament."}'
-)
-_SCENE_FIELDS = (
-    '{"code":"SCN-001","kind":"scene",'
-    '"source_basis":"第 1 章「浓雾弥漫的紫竹林」；方位、地面、固定物件为剧情调度定死。",'
-    '"coordinate":"东西向竹坡，西侧上坡，东侧下坡；窄径自南向北",'
-    '"scale":"竹高 8~12 米，人在林中占画面 1/5",'
-    '"ground":"湿青苔与落叶铺底，踩出的一米宽石板窄径",'
-    '"air":"贴地薄雾 1.5 米以下，逆光可见晨曦光柱",'
-    '"fixed_objects":"径边青石（东侧径边）/ 枯倒断竹（中段北侧）/ 西坡歪颈老竹（西坡顶）",'
-    '"master_prompt":"次世代国风玄幻游戏场景渲染，PBR 材质；紫竹林，清晨，空场，画面只保留竹坡、窄径与固定陈设；东西向竹坡，西高东低；窄径宽约 1 米，两侧湿青苔与落叶；径边一块青石、一截枯倒断竹、西坡一株歪颈老竹，三者相对位置固定；贴地薄雾 1.5 米以下，逆光可见晨曦光柱；16:9 横构图，深景深，边缘到边缘清晰，明亮均匀曝光；画面绝对无人，不出现任何角色或人体；零文字、零标签、零水印。",'
-    '"space":"A mist-shrouded purple bamboo grove on a west-to-east slope: dense purple bamboo rows on both sides, a narrow mossy stone path winding center, a weathered bluestone at the east edge, a fallen broken bamboo at mid-path, and a crooked old bamboo at the west crest."}'
-)
-_PROP_FIELDS = (
-    '{"code":"PRP-001","kind":"prop","material":"牛皮纸，浅棕","size_ref":"A4 大小",'
-    '"wear":"折角、边沿起毛","unique":"正面盖红色民政局章",'
-    '"prompt":"1:1 纯白背景单件道具，……","form":"A worn brown kraft-paper envelope, A4 size, ..."}'
-)
-_GROUP_FIELDS = (
-    '{"code":"GRP-001","kind":"group","uniform":"灰布短打+黑腰带+同色布帽",'
-    '"demographics":"25~40 岁男性为主，混 1~2 名中年女性",'
-    '"height_band":"170~180cm，体格偏壮","grade":"B 级（无个体脸）",'
-    '"headcount":"同框 3~5 人，最多 10 人","scene_bind":"SCN-002 宋府正厅",'
-    '"state_path":"无状态变化"}'
-)
+_CHARACTER_FIELDS = asset_prompt_templates.CHARACTER_BATCH_FIELDS
+_SCENE_FIELDS = asset_prompt_templates.SCENE_BATCH_FIELDS
+_PROP_FIELDS = asset_prompt_templates.PROP_BATCH_FIELDS
+_GROUP_FIELDS = asset_prompt_templates.GROUP_BATCH_FIELDS
+
+
+class CharacterPromptRowSchema(BaseModel):
+    code: str
+    kind: Literal["character"]
+    appearance: List[str]
+    costume: List[str]
+    height_cm: float
+    head_ratio: float
+    age: int
+    full_body_prompt: str
+    three_quarter_prompt: str
+    side_prompt: str
+    back_prompt: str
+    state_prompt: str
+    master_sheet_prompt: str
+    appearance_lock: str
+    short_lock: str
+    voice: str
+
+
+class GroupPromptRowSchema(BaseModel):
+    code: str
+    kind: Literal["group"]
+    uniform: str
+    demographics: str
+    height_band: str
+    grade: str
+    headcount: str
+    scene_bind: str
+    state_path: str
+
+
+class CharacterPromptBatchSchema(RootModel[List[Annotated[
+    Union[CharacterPromptRowSchema, GroupPromptRowSchema], Field(discriminator="kind"),
+]]]):
+    pass
+
+
+class ScenePromptRowSchema(BaseModel):
+    code: str
+    kind: Literal["scene"]
+    source_basis: str
+    coordinate: str
+    scale: str
+    ground: str
+    air: str
+    fixed_objects: str
+    master_prompt: str
+    location_reverse_prompt: str
+    scene_sheet_prompt: str
+    space: str
+
+
+class PropPromptRowSchema(BaseModel):
+    code: str
+    kind: Literal["prop"]
+    prop_kind: Literal["physical_object", "vfx_energy_sigil", "worn_accessory"]
+    material: str
+    size_ref: str
+    wear: str
+    unique: str
+    prompt: str
+    master_sheet_prompt: str
+    form: str
+
+
+class ScenePropPromptBatchSchema(RootModel[List[Annotated[
+    Union[ScenePromptRowSchema, PropPromptRowSchema], Field(discriminator="kind"),
+]]]):
+    pass
 
 _BATCH_LABEL = {PROMPT_BATCH_CHARACTER: "人物与群像", PROMPT_BATCH_SCENE_PROP: "场景与道具"}
 
@@ -1532,54 +2308,15 @@ def _contract_suffix() -> str:
     return "\n\n【硬契约层 · 不可覆盖】\n" + body
 
 
-def _batch_system_prompt(batch: str) -> str:
-    shape = ("%s\n%s" % (_CHARACTER_FIELDS, _GROUP_FIELDS) if batch == PROMPT_BATCH_CHARACTER
-             else "%s\n%s" % (_SCENE_FIELDS, _PROP_FIELDS))
-    return (
-        (
-        "你是影视美术设定师，为资产块补齐语义字段：已定稿字段照抄，占位字段按输入依据推导。"
-        "只输出 JSONL：一行一个 JSON 对象，禁止外层数组、禁止解释文字、禁止 Markdown 代码块。"
-        "一行对应一条资产，code 必须原样照抄输入里给出的图号。\n"
-        "字段形状示例（示例值不要照抄）：\n%s\n"
-        "硬性要求：\n"
-        "1. 角色 appearance 必须恰好 10 条，编号 ①~⑩（脸型骨相/眉形/眼型眼窝/瞳色反光/鼻梁山根/"
-        "唇形唇色/下颌线/耳廓/标志性特征/面部肌肉与肤色）；输入说明「外观 10 项尚无定稿」时，"
-        "按该角色的身份/年龄/行为依据推导**该角色独有**的外观，三档口径均须独有："
-        "骨相+五官组合不得沿用任何兄弟角色的组合，服饰形制与主色不得与兄弟角色相同"
-        "（同组织制式成员共享制服元素的除外），标志性特征必须因人而异"
-        "（对照输入里的兄弟角色已占用特征清单）；输入已给「已定稿外观 10 项」时逐条照抄，不得改写；\n"
-        "2. 角色 costume 必须恰好 6 条，编号 ①~⑥，分别为主色/材质/层次/纹样/配饰/磨损；\n"
-        "3. appearance_lock 必须是英文，覆盖脸型骨相、眉形、眼型、瞳色、鼻梁、唇形、下颌线、"
-        "耳廓、标志性特征、肤色、服装主色、材质、层次、纹样、配饰、磨损 16 类；"
-        "必须显式写出清晰可读的类别英文词（如 brows/eyebrows、ear/ears、accessories/belt/hairpin、wear/frayed/clean 等）；"
-        "不得出现任何汉字，人名写拼音；数字必须与 height_cm/age 一致；\n"
-        "4. short_lock 是英文三段式（发型；骨相；服制主色），不超过 20 词；\n"
-        "5. voice 是英文一句，必须同时含音色词（low/rough/clear…）与语速词（pace/measured…）；\n"
-        "6. 场景（kind=scene）严禁只写单句空泛套话，必须输出完整空间与视觉结构：\n"
-        "   - source_basis: 原文依据（摘录原著相关环境描写语句；原著无描写则明确写「原著无空间描写，五件事按剧情调度定死」）；\n"
-        "   - coordinate: 空间坐标系与地势走向（如「东西向竹坡，西高东低」）；\n"
-        "   - scale: 尺度参照（如建筑/植物相对高度、人在场景中的比例）；\n"
-        "   - ground: 地面铺装、地貌与材质（如「湿青苔与落叶，一米宽石径」）；\n"
-        "   - air: 空气介质与环境光散射（薄雾、光尘、逆光光柱等）；\n"
-        "   - fixed_objects: 必须写死至少 3 处固定物件及其明确相对位置（如「东侧青石 / 中段断木 / 西侧古树」，用作分镜机位锁）；\n"
-        "   - master_prompt: 16:9 场景母版生图词，融合上述五件事与固定陈设，必须声明「深景深，边缘到边缘清晰，明亮均匀曝光」，必须声明「画面绝对无人，不出现任何角色或人体」，严禁写「浅景深/电影感/氛围感」；\n"
-        "   - space: 英文空间句，写清空间结构、方位布局与固定物件（A ... on the left, ... center, ... right）；\n"
-        "7. 道具 form 都是英文一句，写清形制与材质；\n"
-        "8. 群像（kind=group）是「一群长得一样的人」，不是一个人：uniform 逐项写颜色/版型/配饰，"
-        "禁「统一着装」空话；demographics 写年龄性别构成；height_band 写身高区间与体格；"
-        "headcount 必须**含人数带**（如「同框 3~5 人，最多 10 人」）；scene_bind 绑 SCN- 图号；"
-        "grade 默认 B 级；**不许写任何个体五官、名字、台词**——有台词或特写者先升 CHR-。"
-        + (
-            "9. 角色 height_cm 必须为 140~210 的正整数，head_ratio 必须为 5~9 的正数"
-            "（成年/少年默认 7 或 7.5），age 必须为正整数；原著或设定卡未写明具体岁数时，"
-            "必须依据身份与年龄词推定合理正整数——儿童 8~12、少年/杂役或年轻弟子 15~18、"
-            "青年 20~30、中年 35~50、老年 55~75；严禁输出 null、0、负数或「待定」；"
-            "appearance_lock 中的年龄与身高数字必须与 age/height_cm 一致。\n"
-            if batch == PROMPT_BATCH_CHARACTER else ""
-        )
-        )
-        % shape
-    ) + _contract_suffix()
+def _batch_system_prompt(batch: str, project: str = "") -> str:
+    from server.core.prompt_registry import prompt_registry
+
+    prompt_id = (
+        "asset_batch_character_prompt" if batch == PROMPT_BATCH_CHARACTER
+        else "asset_batch_scene_prop_prompt"
+    )
+    system, _user = prompt_registry.render_prompt(prompt_id, {}, project_dir=project or None)
+    return system + _contract_suffix()
 
 
 def _batch_user_prompt(project: str, chapter: int, batch: str,
@@ -1594,9 +2331,9 @@ def _batch_user_prompt(project: str, chapter: int, batch: str,
     else:
         char_text = ""
         group_text = ""
-    features = _occupied_signature_features(char_text)
+    features = _occupied_signature_features(char_text, registry=reg)
 
-    source_text = _load_source_text(project)
+    source_text = _load_source_text(project, chapter)
     style = _style_reference(project)
     genre = _genre_of_project(project)
 
@@ -1625,6 +2362,10 @@ def _batch_user_prompt(project: str, chapter: int, batch: str,
                 face, siblings,
                 _identity_context_line(reg, item["code"], item["name"], chapter=chapter),
                 _source_excerpt(source_text, item["name"]), genre))
+            ident = next((it for it in reg.identities.values()
+                          if it.base_code == item["code"] or _same_entity(it.canonical_name, item["name"])), None)
+            if ident is not None:
+                lines.extend(_organization_context_lines(reg, ident, chapter))
         elif item["kind"] == "scene":
             excerpt = _scene_source_excerpt(source_text, item["name"])
             if excerpt:
@@ -1646,7 +2387,7 @@ def _batch_user_prompt(project: str, chapter: int, batch: str,
 def build_messages(project: str, chapter: int, batch: str,
                    items: List[Dict[str, str]], data: Dict[str, Any]
                    ) -> List[Dict[str, str]]:
-    return [{"role": "system", "content": _batch_system_prompt(batch)},
+    return [{"role": "system", "content": _batch_system_prompt(batch, project)},
             {"role": "user", "content": _batch_user_prompt(project, chapter, batch, items, data)}]
 
 
@@ -1789,6 +2530,7 @@ def _write_one(project: str, target: Dict[str, str], row: Dict[str, Any]
     from studio_core import asset_store
 
     kind = target["kind"]
+    row = {**row, "code": row.get("code") or target["code"], "name": row.get("name") or target["name"]}
     reg = asset_store.load_registry(project, strict=False)
     ident = next(
         (
@@ -1809,14 +2551,17 @@ def _write_one(project: str, target: Dict[str, str], row: Dict[str, Any]
             if composed:
                 block_text = composed
 
-    new_block, reason = render_block(kind, target["code"], target["name"], block_text, row)
+    new_block, reason = render_block(kind, target["code"], target["name"], block_text, row, project=project)
     if new_block is None:
         return False, reason
     reason = _validate_block(kind, target["name"], new_block)
     if reason:
         return False, "资产锁自检没通过：%s" % reason
 
-    locks_patch = _extract_locks_from_row_and_block(kind, new_block, row)
+    locks_patch = _extract_locks_from_row_and_block(
+        kind, new_block, row, project=project,
+        static_traits=_trait_static_cues(ident.traits) if ident is not None and kind == "character" else None,
+    )
     try:
         _persist_prompt_locks(project, kind, target["name"], target["code"], locks_patch)
     except Exception as exc:
@@ -1886,6 +2631,168 @@ def import_rows(project: str, chapter: int, data: Dict[str, Any],
             counts["failed"] += 1
             issues.append("%s（%s）：%s" % (where, target_code, reason))
     return counts, issues
+
+
+def repair_registry_prompts(project_dir: str, *, apply_write: bool = False) -> Dict[str, Any]:
+    """幂等清理并确定性重建 registry 提示词；默认只返回修复计划，不写盘、不联网。"""
+    from studio_core import asset_render, asset_store, asset_timeline
+
+    registry = asset_store.load_registry(project_dir, strict=False)
+    ops: List[Dict[str, Any]] = []
+    changed_codes: List[str] = []
+    looked_at = 0
+
+    def table_value(text: str, label: str) -> str:
+        match = re.search(r"\|\s*" + re.escape(label) + r"\s*\|\s*([^|]+)\|", text or "")
+        return match.group(1).strip() if match else ""
+
+    def form_value(text: str, label: str) -> str:
+        match = re.search(
+            r"[-*]\s*" + re.escape(label) + r"(?:\s*[（(][^）)]*[）)])?\s*[：:]\s*([^\n]+)",
+            text or "",
+        )
+        return match.group(1).strip() if match else ""
+
+    for ident in sorted(registry.identities.values(), key=lambda item: item.base_code):
+        if ident.status != "active" or ident.merged_into or ident.kind == "voice" or ident.no_portrait:
+            continue
+        looked_at += 1
+        existing = ident.prompt_locks.model_dump() if ident.prompt_locks else {}
+        locks = dict(existing)
+        base_look = next((look for look in registry.looks.values()
+                          if look.entity_id == ident.entity_id and look.variant_type == "base"
+                          and look.status == "active"), None)
+        design = str(base_look.design_text if base_look else "")
+        clean_design, design_cues = _clean_multiline_neutral(design)
+        if ident.kind == "scene":
+            clean_design = _sanitize_scene_text_contradictions(clean_design)
+
+        if ident.kind == "character":
+            face, face_cues = _clean_multiline_neutral(locks.get("face") or clean_design)
+            costume, costume_cues = _clean_multiline_neutral(locks.get("outfit_form") or clean_design)
+            hair, hair_cues = _extract_transient_state_phrases(str(locks.get("hair") or ""))
+            body_source = str(locks.get("body") or design or "体型匀称")
+            body = _strip_measure(body_source)
+            measure = re.search(r"身高约?\s*\d+(?:\.\d+)?\s*(?:cm|厘米)\s*[，,]?\s*头身比\s*[\d.]+", body_source)
+            if measure is None:
+                prior_prompt = str(existing.get("master_prompt") or "")
+                measure = re.search(r"身高约?\s*\d+(?:\.\d+)?\s*(?:cm|厘米)\s*[，,]?\s*头身比\s*[\d.]+", prior_prompt)
+            locks["hair"] = _strip_measure(hair)
+            locks["face"] = face
+            locks["body"] = body
+            locks["outfit_form"] = costume
+            cues = list(dict.fromkeys(
+                [x for x in str(locks.get("state_cues") or "").split("；") if x]
+                + face_cues + costume_cues + hair_cues + design_cues
+            ))
+            locks["state_cues"] = "；".join(cues)
+            age = _parse_positive_int_like(_anchor_value(str(locks.get("hair") or ""), "年龄锚")) or 25
+            gender = _anchor_value(str(locks.get("hair") or ""), "性别锚") or "面部线条清晰"
+            hair_anchor = _anchor_value(str(locks.get("hair") or ""), "发型锚") or hair or "发型整洁利落"
+            body_sentence = "，".join(part for part in (measure.group(0) if measure else "", body) if part)
+            views = build_view_prompts_for_character(
+                project_dir, ident.base_code, ident.canonical_name, age, gender,
+                body_sentence, hair_anchor, face or clean_design, costume or clean_design,
+                _trait_static_cues(asset_timeline.resolve_active_traits_for_entity(ident, 1)),
+                row={"_extracted_state_cues": cues},
+            )
+        elif ident.kind == "scene":
+            facts = str(locks.get("face") or "")
+            views = build_view_prompts_for_scene(
+                project_dir, ident.base_code, ident.canonical_name,
+                locks.get("master_prompt") or locks.get("outfit_form") or clean_design,
+                table_value(facts, "坐标系") or clean_design,
+                table_value(facts, "地面") or clean_design,
+                table_value(facts, "固定物件") or clean_design,
+                locks.get("outfit_detail") or "",
+            )
+            locks["face"] = _sanitize_scene_text_contradictions(facts)
+            locks["outfit_form"] = views["location"]
+        elif ident.kind == "prop":
+            combined = " ".join((ident.canonical_name, str(locks.get("outfit_detail") or ""),
+                                 str(locks.get("master_prompt") or "")))
+            prop_kind = str(locks.get("prop_kind") or "")
+            if not prop_kind:
+                prop_kind = "vfx_energy_sigil" if re.search(r"古神印|吞噬铭文|符文|符印|法阵|光团", combined) else "physical_object"
+            views = build_view_prompts_for_prop(
+                locks.get("master_prompt") or locks.get("outfit_form") or clean_design,
+                form_value(str(locks.get("outfit_detail") or ""), "材质/颜色") or clean_design,
+                form_value(str(locks.get("outfit_detail") or ""), "尺寸参照"),
+                form_value(str(locks.get("outfit_detail") or ""), "唯一识别点"),
+                prop_kind=prop_kind,
+            )
+            locks["prop_kind"] = prop_kind
+            locks["outfit_form"] = views["prop_form"]
+        elif ident.kind == GROUP_KIND:
+            views = build_view_prompts_for_group(
+                locks.get("four_panel_prompt") or "",
+                locks.get("master_prompt") or locks.get("outfit_form") or clean_design,
+                locks.get("face") or clean_design,
+            )
+            locks["outfit_form"] = views["crowd_uniform"]
+        else:
+            continue
+
+        locks["master_prompt"] = views[hero_role_for_kind(ident.kind)]
+        locks["four_panel_prompt"] = views["master_sheet"]
+        locks["view_prompts"] = views
+        if locks != existing:
+            ops.append({"op": "update_identity", "entity_id": ident.entity_id,
+                        "patch": {"prompt_locks": locks}})
+            changed_codes.append(ident.base_code)
+
+        for look in sorted(registry.looks.values(), key=lambda item: item.uid):
+            if look.entity_id != ident.entity_id or look.status != "active":
+                continue
+            look_patch: Dict[str, Any] = {}
+            if look.variant_type == "base":
+                if clean_design != look.design_text:
+                    look_patch["design_text"] = clean_design
+                if views != look.view_prompts:
+                    look_patch["view_prompts"] = views
+                if locks["master_prompt"] != look.master_prompt:
+                    look_patch["master_prompt"] = locks["master_prompt"]
+            else:
+                repaired_views = dict(look.view_prompts or {})
+                for role in _REQUIRED_VIEW_ROLES.get(ident.kind, ()):
+                    if _prompt_needs_rebuild(ident.kind, role, repaired_views.get(role)):
+                        repaired_views[role] = views.get(role, "")
+                if repaired_views != look.view_prompts:
+                    look_patch["view_prompts"] = repaired_views
+                hero = hero_role_for_kind(ident.kind)
+                master = look.master_prompt or repaired_views.get(hero, "")
+                if _prompt_needs_rebuild(ident.kind, hero, master):
+                    master = repaired_views.get(hero, "")
+                variation_clause = "造型变化：" + _sanitize_scene_text_contradictions(look.variation_text)
+                if look.variation_text and master and variation_clause not in master:
+                    master = master.rstrip("；。") + "；" + variation_clause
+                if master != look.master_prompt:
+                    look_patch["master_prompt"] = master
+            if look_patch:
+                ops.append({"op": "update_look", "look_uid": look.uid, "patch": look_patch})
+                if ident.base_code not in changed_codes:
+                    changed_codes.append(ident.base_code)
+
+    revision = int(registry.revision)
+    if apply_write and ops:
+        response = asset_store.mutate_batch(
+            project_dir, expected_revision=registry.revision, ops=ops, actor="asset_prompt_repair",
+        )
+        revision = int(response.revision)
+        updated = asset_store.load_registry(project_dir, strict=False)
+        for kind in ("character", "scene", "prop", "group"):
+            asset_render.render_prompt_md(project_dir, kind, registry=updated, write=True)
+        asset_render.render_wiring_projection(project_dir, registry=updated, write=True)
+    return {
+        "ok": True,
+        "apply_write": bool(apply_write),
+        "revision": revision,
+        "inspected": looked_at,
+        "changed": len(changed_codes),
+        "codes": changed_codes,
+        "ops": len(ops),
+        "notes": ["仅确定性离线修复，未调用模型或生图接口"],
+    }
 
 
 # ─────────────── 自检 ───────────────

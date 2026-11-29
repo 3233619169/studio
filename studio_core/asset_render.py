@@ -83,6 +83,8 @@ def _render_character_block(project: str, ident: Identity, looks: Sequence[Look]
 
     lines: List[str] = [f"## 角色：{ident.canonical_name}", ""]
     lines.append(f"> 图号 {ident.base_code} ｜ entity_id={ident.entity_id} ｜ fact_status={pl.fact_status}")
+    if ident.affiliation is not None:
+        lines.append(f"> 所属势力：{ident.affiliation.org_name or '未知'} ｜ 阶层：{ident.affiliation.rank or '未定'} ｜ 状态：{ident.affiliation.membership_status}")
     lines.append("")
 
     # 未填充提示词时暴露明确 TODO 占位标记，便于 is_placeholder_block 识别
@@ -141,6 +143,17 @@ def _render_character_block(project: str, ident: Identity, looks: Sequence[Look]
         lines.append("### 母图提示词")
         lines.append(pl.master_prompt.strip())
         lines.append("")
+    for role, title in (
+        ("full_body_proportion", "全身比例提示词"),
+        ("three_quarter", "3/4侧颜提示词"),
+        ("side", "正侧提示词"),
+        ("back", "背面提示词"),
+        ("state_view", "状态图提示词"),
+    ):
+        if (pl.view_prompts or {}).get(role, "").strip():
+            lines.append("### " + title)
+            lines.append(pl.view_prompts[role].strip())
+            lines.append("")
 
     lines.append("### 英文外观锁（Appearance Lock）")
     en_only = pl.outfit_detail.strip()
@@ -190,7 +203,7 @@ def _render_scene_block(ident: Identity, looks: Sequence[Look]) -> str:
     lines: List[str] = [f"## 场景：{ident.canonical_name}", ""]
     has_content = any(
         str(getattr(pl, k, "") or "").strip()
-        for k in ("face", "outfit_form", "outfit_detail", "silhouette")
+        for k in ("face", "outfit_form", "outfit_detail", "silhouette", "master_prompt")
     )
     if not has_content:
         if design_text:
@@ -206,12 +219,21 @@ def _render_scene_block(ident: Identity, looks: Sequence[Look]) -> str:
     if pl.face.strip():
         lines.append(pl.face.strip())
         lines.append("")
-    if pl.outfit_form.strip():
+    hero_prompt = (pl.view_prompts or {}).get("location") or pl.master_prompt or pl.outfit_form
+    if hero_prompt.strip():
         lines.append("### 母图提示词（16:9 · 2048×1152）")
         lines.append("")
         lines.append("```text")
-        lines.append(pl.outfit_form.strip())
+        lines.append(hero_prompt.strip())
         lines.append("```")
+        lines.append("")
+    if (pl.view_prompts or {}).get("location_reverse", "").strip():
+        lines.append("### S2 反打/俯瞰提示词")
+        lines.append(pl.view_prompts["location_reverse"].strip())
+        lines.append("")
+    if (pl.view_prompts or {}).get("master_sheet", "").strip():
+        lines.append("### 五宫格提示词（asset_only）")
+        lines.append(pl.view_prompts["master_sheet"].strip())
         lines.append("")
     space_txt = pl.outfit_detail.strip() or pl.silhouette.strip()
     if space_txt:
@@ -245,11 +267,12 @@ def _render_prop_block(ident: Identity, looks: Sequence[Look]) -> str:
         lines.append("### 形态与材质")
         lines.append(pl.outfit_detail.strip())
         lines.append("")
-    if pl.outfit_form.strip():
+    prop_prompt = (pl.view_prompts or {}).get("prop_form") or pl.outfit_form
+    if prop_prompt.strip():
         lines.append("### 母图提示词（1:1 · 1024×1024 · 纯白）")
         lines.append("")
         lines.append("```text")
-        lines.append(pl.outfit_form.strip())
+        lines.append(prop_prompt.strip())
         lines.append("```")
         lines.append("")
     if pl.silhouette.strip():
@@ -274,11 +297,12 @@ def _render_group_block(ident: Identity, looks: Sequence[Look]) -> str:
     if pl.face.strip():
         lines.append(pl.face.strip())
         lines.append("")
-    if pl.outfit_form.strip():
-        lines.append("### 群像板提示词（16:9 · 2048×1152）")
+    group_hero = (pl.view_prompts or {}).get("crowd_uniform") or pl.outfit_form
+    if group_hero.strip():
+        lines.append("### 群像单幅提示词（16:9 · 2048×1152）")
         lines.append("")
         lines.append("```text")
-        lines.append(pl.outfit_form.strip())
+        lines.append(group_hero.strip())
         lines.append("```")
         lines.append("")
     if pl.silhouette.strip():

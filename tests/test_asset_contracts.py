@@ -189,6 +189,40 @@ def test_extra_forbid_and_ref_slot_no_asset_field():
         )
 
 
+def test_organization_affiliation_and_view_prompts_round_trip():
+    org = contracts.OrganizationSpec(
+        org_id="ORG-001",
+        name="玄天宗",
+        aliases=["玄天"],
+        rank_uniforms=[contracts.OrganizationRankUniform(rank="杂役弟子", palette="粗布灰衣")],
+    )
+    affiliation = contracts.CharacterAffiliation(
+        org_id="ORG-001", org_name="玄天宗", rank="杂役弟子",
+        membership_status="member", evidence="原文",
+    )
+    locks = contracts.PromptLocks(
+        master_prompt="中性母图",
+        view_prompts={"appearance": "中性母图", "back": "背面全身"},
+    )
+    request = contracts.AssetBatchMutationRequest.model_validate({
+        "expected_revision": 0,
+        "ops": [{
+            "op": "add_identity", "entity_id": "ENT-CHR-001", "base_code": "CHR-001",
+            "kind": "character", "canonical_name": "张超", "affiliation": affiliation.model_dump(),
+            "prompt_locks": locks.model_dump(),
+        }],
+    })
+    restored = contracts.AssetBatchMutationRequest.model_validate(request.model_dump())
+    assert restored.ops[0].affiliation == affiliation
+    assert restored.ops[0].prompt_locks.view_prompts["back"] == "背面全身"
+
+    upsert = contracts.UpsertOrganizationOp(op="upsert_organization", organization=org)
+    assert contracts.UpsertOrganizationOp.model_validate(upsert.model_dump()) == upsert
+    assert contracts.AssetListResponse(
+        revision=0, identities=[], looks=[], media_index={}, proposals=[], organizations={"ORG-001": org},
+    ).organizations["ORG-001"].name == "玄天宗"
+
+
 def test_batch_ops_and_response_models_round_trip():
     req = contracts.AssetBatchMutationRequest.model_validate(
         {

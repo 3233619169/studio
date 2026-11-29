@@ -4,6 +4,9 @@ import type { StyleGroup } from './protocol'
 
 export type RegistryIdentity = components['schemas']['Identity']
 export type RegistryLook = components['schemas']['Look']
+export type RegistryOrganization = components['schemas']['OrganizationSpec']
+export type RegistryOrganizationRankUniform = components['schemas']['OrganizationRankUniform']
+export type RegistryAffiliation = components['schemas']['CharacterAffiliation']
 export type RegistryNameEntry = components['schemas']['NameEntry']
 export type RegistryMark = components['schemas']['Mark']
 export type RegistryCharacterTrait = components['schemas']['CharacterTrait']
@@ -106,6 +109,16 @@ export interface AssetListItem {
   prompt_baseline?: boolean
   master_prompt?: string
   four_panel_prompt?: string
+  /** 各单视图独立提示词；主视角与拼版始终保留兼容兜底 */
+  view_prompts?: Record<string, string>
+  /** 角色所属组织、阶层与成员身份 */
+  affiliation?: RegistryAffiliation | null
+  /** 当前角色所属组织的制式档案，随清单项透传以兼容旧快照投影 */
+  organization?: RegistryOrganization
+  /** 检查器当前操作的目标视角 / 造型 / 真实提示词 */
+  target_role?: components['schemas']['AssetMediaItemResponse']['role']
+  target_look_uid?: string
+  target_prompt?: string
   costume_text?: string
   appearance_text?: string
   appearance_lock?: string
@@ -163,6 +176,7 @@ export interface AssetListResponse {
   identities?: RegistryIdentity[]
   looks?: RegistryLook[]
   media_index?: AssetMediaIndex
+  organizations?: Record<string, RegistryOrganization>
   proposals?: RegistryProposal[]
   diagnostics?: Record<string, unknown>
   /** 解锁时若该章已有分镜，后端会带一句「改完清单需要重新出分镜」的提醒 */

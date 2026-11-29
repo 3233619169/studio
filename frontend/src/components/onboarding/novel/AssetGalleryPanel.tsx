@@ -22,7 +22,10 @@ import { Spinner } from "@/components/ui/spinner"
 import {
   assetImageBatchPreviewBodyOf,
   assetImageGenerateBodyOf,
+  heroRoleForKind,
   resolveAssetImageTarget,
+  resolveRolePromptFromItem,
+  ROLE_LABEL_MAP,
 } from "@/lib/novelFlow"
 import { useWorkspaceState } from "@/lib/workspaceSession"
 import { absoluteTimeLabel, relativeTimeLabel } from "@/lib/relativeTime"
@@ -42,8 +45,8 @@ import { cn } from "@/lib/utils"
  * 信息架构：
  *   52px 单行顶栏（章节下拉 / 阶段导航 / 画风 + 状态灯 + 唯一 CTA）
  *   → 44px 无框筛选条（全部·角色·场景·道具 + 极简搜索 + 仅看缺图）
- *   → 大画幅画廊（宽屏 4 列；抽屉展开时 3 列；中屏 3 列）
- *   → 右侧 400px 详情抽屉（默认收起，点卡片滑出）
+ *   → 大画幅画廊（容器查询：≥1152px 中栏 5 列 / ≥768px 4 列 / ≥512px 3 列 / 更窄 2 列；右栏 ≥1536px 视口 640px）
+ *   → 右侧详情抽屉（默认收起，点卡片滑出）
  *
  * 业务边界：过滤/搜索/锁状态都不改；出图、批量补图、上传、提示词保存全部沿用
  * 既有 `useAssetMediaActions`、`api.generateAssetImage`、`api.updateAssetPrompt`。
@@ -98,6 +101,7 @@ export function AssetGalleryPanel({
   revision = 0,
   identities = [],
   looks = [],
+  mediaIndex = {},
   proposals = [],
   storyboardSegments = [],
 
@@ -127,6 +131,7 @@ export function AssetGalleryPanel({
   const [batchGenerating, setBatchGenerating] = React.useState(false)
   const [batchProgress, setBatchProgress] = React.useState({ current: 0, total: 0 })
   const [batchDialogOpen, setBatchDialogOpen] = React.useState(false)
+  const [batchViewScope, setBatchViewScope] = React.useState<"master" | "full_body_proportion">("master")
   const [proposalsOpen, setProposalsOpen] = React.useState(false)
   const [externalOpen, setExternalOpen] = React.useState(false)
   const searchRef = React.useRef<HTMLInputElement>(null)
@@ -203,15 +208,38 @@ export function AssetGalleryPanel({
   const batchCandidates = React.useMemo<PaidBatchCandidate[]>(
     () =>
       items
-        .filter((item) => !(item.has_image || item.image_url))
-        .map((item) => ({
-          code: item.code,
-          name: item.name,
-          kind: item.kind,
-          hasImage: Boolean(item.has_image || item.image_url),
-          promptReady: Boolean(item.has_prompt && !item.prompt_baseline),
-        })),
-    [items],
+        .filter((item) => {
+          if (batchViewScope === "master") return !(item.has_image || item.image_url)
+          if (item.kind !== "character") return false
+          const role: MediaRole = "full_body_proportion"
+          const target = resolveAssetImageTarget(item, identities, looks, { role })
+          const hasTargetImage = Boolean(
+            target && (mediaIndex[target.lookUid]?.[role] ?? []).some(
+              (entry) => entry.status === "approved" && entry.integrity === "ok",
+            ),
+          )
+          return !hasTargetImage
+        })
+        .map((item) => {
+          const role: MediaRole = batchViewScope === "master" ? heroRoleForKind(item.kind) : "full_body_proportion"
+          const target = resolveAssetImageTarget(item, identities, looks, { role })
+          const hasTargetImage = batchViewScope === "master"
+            ? Boolean(item.has_image || item.image_url)
+            : Boolean(
+                target && (mediaIndex[target.lookUid]?.[role] ?? []).some(
+                  (entry) => entry.status === "approved" && entry.integrity === "ok",
+                ),
+              )
+          return {
+            code: item.code,
+            name: item.name,
+            kind: item.kind,
+            hasImage: hasTargetImage,
+            promptReady: Boolean(!item.prompt_baseline && resolveRolePromptFromItem(item, role)),
+            roleLabel: ROLE_LABEL_MAP[role],
+          }
+        }),
+    [items, identities, looks, mediaIndex, batchViewScope],
   )
 
   const filteredItems = React.useMemo(() => {
@@ -272,26 +300,46 @@ export function AssetGalleryPanel({
         notify({ type: "error", msg: "当前有任务正在运行，请等待完成后再批量出图" })
         return
       }
-      const pending = items.filter(
-        (it) =>
-          codes.includes(it.code) &&
-          !it.has_image &&
-          !it.image_url &&
-          it.has_prompt &&
-          !it.prompt_baseline,
-      )
+      const batchRoleFor = (item: AssetListItem): MediaRole =>
+        batchViewScope === "master" ? heroRoleForKind(item.kind) : "full_body_proportion"
+      const pending = items.filter((item) => {
+        if (!codes.includes(item.code) || item.prompt_baseline) return false
+        const role = batchRoleFor(item)
+        if (!resolveRolePromptFromItem(item, role)) return false
+        if (batchViewScope === "master") return !item.has_image && !item.image_url
+        if (item.kind !== "character") return false
+        const target = resolveAssetImageTarget(item, identities, looks, { role })
+        return !(target && (mediaIndex[target.lookUid]?.[role] ?? []).some(
+          (entry) => entry.status === "approved" && entry.integrity === "ok",
+        ))
+      })
       if (pending.length === 0) {
         notify({ type: "info", msg: "清单里没有可执行的资产：请勾选提示词就绪的项" })
         return
       }
       // Fail-Before-Spend：没有造型记录的条目先剔除并明确告知，绝不为其调报价接口
       //（后端对缺 look_uid/role 的生图 422，先报价只会白耗确认令牌）。
-      const resolvable: Array<{ item: (typeof pending)[number]; lookUid: string; role: MediaRole }> = []
+      const resolvable: Array<{
+        item: (typeof pending)[number]
+        lookUid: string
+        role: MediaRole
+        prompt: string
+        view: string
+      }> = []
       const unresolvableNames: string[] = []
       for (const it of pending) {
-        const target = resolveAssetImageTarget(it, identities, looks)
-        if (target) resolvable.push({ item: it, lookUid: target.lookUid, role: target.role })
-        else unresolvableNames.push(it.name)
+        const role = batchRoleFor(it)
+        const prompt = resolveRolePromptFromItem(it, role)
+        const target = resolveAssetImageTarget(it, identities, looks, { role, prompt })
+        if (target && prompt) {
+          resolvable.push({
+            item: it,
+            lookUid: target.lookUid,
+            role,
+            prompt,
+            view: batchViewScope === "master" ? "master" : "full_body_proportion",
+          })
+        } else unresolvableNames.push(it.name)
       }
       if (unresolvableNames.length > 0) {
         notify({
@@ -315,6 +363,7 @@ export function AssetGalleryPanel({
         const previewBody = assetImageBatchPreviewBodyOf(
           project,
           resolvable.map((entry) => entry.item.code),
+          batchViewScope === "master" ? "master" : "full_body_proportion",
         )
         if (!previewBody) throw new Error("无法组装批量预览请求")
 
@@ -343,6 +392,8 @@ export function AssetGalleryPanel({
           const body = assetImageGenerateBodyOf(project, entry.item.code, token, {
             lookUid: entry.lookUid,
             role: entry.role,
+            prompt: entry.prompt,
+            view: entry.view,
             clientRequestId,
           })
           if (!body) continue
@@ -384,7 +435,7 @@ export function AssetGalleryPanel({
         setBatchProgress({ current: 0, total: 0 })
       }
     },
-    [project, canRun, items, identities, looks, onRefresh],
+    [project, canRun, items, identities, looks, mediaIndex, batchViewScope, onRefresh],
   )
 
   const primary = batchGenerating
@@ -395,9 +446,9 @@ export function AssetGalleryPanel({
         busyLabel: `补图中 ${batchProgress.current}/${batchProgress.total}`,
         onClick: () => undefined,
       }
-    : counts.missing > 0
+    : (batchViewScope === "master" ? counts.missing : batchCandidates.length) > 0
       ? {
-          label: `批量生图 (${counts.missing})`,
+          label: `批量生图 (${batchViewScope === "master" ? counts.missing : batchCandidates.length})`,
           disabled: !canRun,
           onClick: () => setBatchDialogOpen(true),
         }
@@ -489,6 +540,32 @@ export function AssetGalleryPanel({
               {onOpenAssetManage ? <DropdownMenuItem onSelect={onOpenAssetManage}>管理身份名册</DropdownMenuItem> : null}
             </DropdownMenuContent>
           </DropdownMenu>
+          <div role="group" aria-label="批量生图目标视角" className="flex h-9 shrink-0 items-center rounded-lg border border-border-strong bg-secondary p-0.5">
+            <button
+              type="button"
+              aria-pressed={batchViewScope === "master"}
+              onClick={() => setBatchViewScope("master")}
+              disabled={batchGenerating}
+              className={cn(
+                "h-8 cursor-pointer rounded-md px-2.5 text-ui-micro font-medium transition-colors",
+                batchViewScope === "master" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              主母图
+            </button>
+            <button
+              type="button"
+              aria-pressed={batchViewScope === "full_body_proportion"}
+              onClick={() => setBatchViewScope("full_body_proportion")}
+              disabled={batchGenerating}
+              className={cn(
+                "h-8 cursor-pointer rounded-md px-2.5 text-ui-micro font-medium transition-colors",
+                batchViewScope === "full_body_proportion" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              R2 全身
+            </button>
+          </div>
           <Button size="xs" variant="outline" onClick={primary.onClick} disabled={primary.disabled} className="h-9 shrink-0 gap-1.5 rounded-lg border-0 bg-cta px-3.5 text-ui-label text-cta-foreground hover:bg-cta-hover hover:text-cta-foreground font-semibold">
             {batchGenerating ? <Spinner className="size-3.5" /> : <Sparkles className="size-3.5" />}
             {batchGenerating ? primary.busyLabel : primary.label}
@@ -496,8 +573,8 @@ export function AssetGalleryPanel({
         </div>
       </div>
 
-      <ScrollArea className="min-h-0 w-full flex-1">
-        <div className="mx-auto grid w-full max-w-[1200px] grid-cols-[repeat(auto-fill,minmax(236px,1fr))] content-start gap-4 p-5">
+      <ScrollArea className="@container min-h-0 w-full flex-1">
+        <div className="grid w-full grid-cols-2 @lg:grid-cols-3 @3xl:grid-cols-4 @6xl:grid-cols-5 content-start gap-3 p-4">
           {loading ? (
             <div className="col-span-full flex h-64 flex-col items-center justify-center gap-3">
               <Spinner className="size-6 text-muted-foreground" />

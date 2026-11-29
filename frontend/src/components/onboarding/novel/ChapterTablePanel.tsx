@@ -25,6 +25,7 @@ import type {
   ChapterItem,
   RegistryIdentity,
   RegistryLook,
+  RegistryOrganization,
   RegistryProposal,
 } from "@/types"
 import { api } from "@/api/actions"
@@ -324,6 +325,7 @@ export interface ChapterTablePanelProps {
       identities?: RegistryIdentity[]
       looks?: RegistryLook[]
       media_index?: AssetMediaIndex
+      organizations?: Record<string, RegistryOrganization>
       proposals?: RegistryProposal[]
 
     }
@@ -2211,6 +2213,7 @@ export function ChapterTablePanel({
             project={project}
             revision={assetLists?.[currentEp]?.revision ?? 0}
             mediaIndex={assetLists?.[currentEp]?.media_index ?? {}}
+            organizations={assetLists?.[currentEp]?.organizations ?? {}}
             storyboardSegments={storyboardSegments}
             onSaved={() => void refreshAssetStage()}
             onLightbox={(item) => {
@@ -2231,6 +2234,7 @@ export function ChapterTablePanel({
             }}
             isGenerating={assetMediaActions.generatingCode === selectedAsset.code}
             canRun={assetCanRun}
+            onCollapse={toggleInspector}
             onJumpChapter={(chapter) => {
               const target = chapters.find((item) => item.num === chapter)
               if (target) handleOpenDetail(target, "storyboard")
@@ -2777,7 +2781,8 @@ export function ChapterTablePanel({
               <SheetContent
                 side="right"
                 showOverlay={false}
-                className="flex w-3/4 flex-col gap-0 border-l border-border bg-sidebar p-0 sm:max-w-[380px]"
+                showCloseButton={false}
+                className="flex w-3/4 flex-col gap-0 border-l border-border bg-sidebar p-0 sm:max-w-[640px]"
               >
                 <SheetHeader className="sr-only">
                   <SheetTitle>本章检查器</SheetTitle>

@@ -27,6 +27,7 @@ from studio_core.storyboard_compiler import (
     segment_card_sys_prompt,
 )
 from studio_core import (
+    asset_prompt_templates,
     check_dialogue,  # 台词书面虚词/语气词/口语处方唯一真源
     check_script,  # 景别词表与台词秒数-字数上限唯一真源
     prompt_rules,  # 写剧本净稿 / 章节要素提取指令唯一真源
@@ -329,22 +330,72 @@ class PromptRegistry:
             "category_name": "角色与资产设定",
             "description": "从原著提取角色外貌、服饰材质、身形特征、发型与标志性道具，生成 AI 文生图可锁定的一致性提示词。",
             "recommended_model": "DeepSeek-V3, Temperature 0.5",
-            "system_prompt": (
-                "你是一位短剧人物造型与概念设计总监。请从原著片段中提取角色的视觉外观锚点：\n"
-                "1. 基础外观：性别、视觉年龄、发型发色、五官辨识度特征。\n"
-                "2. 标志服装：款式、面料材质、主辅色调、标志性纹样。\n"
-                "3. 随身道具：武器、玉佩、首饰、法宝等标志物。\n"
-                "4. 输出高辨识度的中英文定妆生图提示词。"
-            ),
-            "user_template": (
-                "原著角色出场片段：\n"
-                "{{source_text}}\n\n"
-                "目标角色姓名：{{character_name}}\n\n"
-                "请输出该角色的结构化外观卡与定妆 Prompt。"
-            ),
+            "system_prompt": asset_prompt_templates.ASSET_EXTRACT_SYSTEM_PROMPT,
+            "user_template": asset_prompt_templates.ASSET_EXTRACT_USER_TEMPLATE,
             "variables": [
-                {"name": "source_text", "label": "原著片段", "required": True, "example": "只见一白衣少年缓步走出..."},
-                {"name": "character_name", "label": "角色名", "required": True, "example": "韩立"},
+                {"name": "chapter", "label": "章号", "required": True, "example": "1"},
+                {"name": "chunk_index", "label": "当前分块", "required": True, "example": "1"},
+                {"name": "chunk_total", "label": "分块总数", "required": True, "example": "1"},
+                {"name": "chunk_text", "label": "本章原著分块", "required": True, "example": "本章正文"},
+                {"name": "script_context", "label": "本章剧本调度补充", "required": False, "example": "【场景】古神塔"},
+                {"name": "known_characters", "label": "活跃已知角色", "required": False, "example": "CHR-001 叶飞"},
+                {"name": "known_scenes", "label": "活跃已知场景", "required": False, "example": "SCN-003 古神塔"},
+                {"name": "known_props", "label": "活跃已知道具", "required": False, "example": "PRP-001 断剑"},
+                {"name": "organization_context", "label": "势力与阶层制式", "required": False, "example": "玄天宗/杂役弟子=粗布灰衣"},
+                {"name": "hints_block", "label": "体征行为候选", "required": False, "example": "无"},
+            ],
+        }
+
+        self._default_prompts["asset_extract_chapter"] = {
+            "id": "asset_extract_chapter",
+            "name": "本章视觉资产结构化提取",
+            "category": "assets",
+            "category_name": "角色与资产设定",
+            "description": "原著与剧本双通道的章节资产提取主模板；静态造型与瞬时状态分离。",
+            "recommended_model": "Spark-X2.6 / structured output",
+            "system_prompt": asset_prompt_templates.ASSET_EXTRACT_SYSTEM_PROMPT,
+            "user_template": asset_prompt_templates.ASSET_EXTRACT_USER_TEMPLATE,
+            "variables": [
+                {"name": "chapter", "label": "章号", "required": True, "example": "1"},
+                {"name": "chunk_index", "label": "当前分块", "required": True, "example": "1"},
+                {"name": "chunk_total", "label": "分块总数", "required": True, "example": "1"},
+                {"name": "chunk_text", "label": "本章原著分块", "required": True, "example": "本章正文"},
+                {"name": "script_context", "label": "本章剧本调度补充", "required": False, "example": "【场景】古神塔"},
+                {"name": "known_characters", "label": "活跃已知角色", "required": False, "example": "CHR-001 叶飞"},
+                {"name": "known_scenes", "label": "活跃已知场景", "required": False, "example": "SCN-003 古神塔"},
+                {"name": "known_props", "label": "活跃已知道具", "required": False, "example": "PRP-001 断剑"},
+                {"name": "organization_context", "label": "势力与阶层制式", "required": False, "example": "玄天宗/杂役弟子=粗布灰衣"},
+                {"name": "hints_block", "label": "体征行为候选", "required": False, "example": "无"},
+            ],
+        }
+
+        self._default_prompts["asset_batch_character_prompt"] = {
+            "id": "asset_batch_character_prompt",
+            "name": "角色与群像多视角提示词批次",
+            "category": "assets",
+            "category_name": "角色与资产设定",
+            "description": "角色七视角与群像字段的结构化批次真源；所有视角必填、自包含、纯正向。",
+            "recommended_model": "Spark-X2.6 / GPT Image 配套文本模型",
+            "system_prompt": asset_prompt_templates.CHARACTER_BATCH_SYSTEM_PROMPT,
+            "user_template": "【第 {{chapter}} 章资产】\n{{asset_context}}\n\n只输出 JSONL，一行一条。",
+            "variables": [
+                {"name": "chapter", "label": "章号", "required": True, "example": "1"},
+                {"name": "asset_context", "label": "资产上下文", "required": True, "example": "CHR-001 叶飞"},
+            ],
+        }
+
+        self._default_prompts["asset_batch_scene_prop_prompt"] = {
+            "id": "asset_batch_scene_prop_prompt",
+            "name": "场景与道具多视角提示词批次",
+            "category": "assets",
+            "category_name": "角色与资产设定",
+            "description": "场景三视角与道具双视角的结构化批次真源；反打绝非负向词，能量符印使用暗底 Lookdev。",
+            "recommended_model": "Spark-X2.6 / GPT Image 配套文本模型",
+            "system_prompt": asset_prompt_templates.SCENE_PROP_BATCH_SYSTEM_PROMPT,
+            "user_template": "【第 {{chapter}} 章资产】\n{{asset_context}}\n\n只输出 JSONL，一行一条。",
+            "variables": [
+                {"name": "chapter", "label": "章号", "required": True, "example": "1"},
+                {"name": "asset_context", "label": "资产上下文", "required": True, "example": "SCN-003 古神塔"},
             ],
         }
 
@@ -355,9 +406,7 @@ class PromptRegistry:
             "category_name": "角色与资产设定",
             "description": "提取重要故事发生地（空间布局、光线氛围、陈设）与关键道具（外观形制、质感纹理）并锁定视觉规范。",
             "recommended_model": "DeepSeek-V3, Temperature 0.5",
-            "system_prompt": (
-                "你是一位影视置景师与道具师。请分析小说段落，提炼场景或道具的视听特征，包括空间纵深、建筑形制、光影氛围与材质细节。"
-            ),
+            "system_prompt": asset_prompt_templates.ASSET_EXTRACT_SYSTEM_PROMPT,
             "user_template": (
                 "小说段落：\n"
                 "{{source_text}}\n\n"
@@ -379,15 +428,7 @@ class PromptRegistry:
             "category_name": "角色与资产设定",
             "description": "生成可直接投 H3 / Seedance 的单张视频参考图提示词：角色 3:4 半身纯白母图，场景 16:9 无人母版，道具 1:1 单件；四格/三视图只做资产 QA，不进视频。",
             "recommended_model": "FLUX.1-dev / SDXL / Seedream, Temperature 0.7",
-            "system_prompt": (
-                "你是短剧资产参考图的提示词工程师。只输出一段可直接粘贴到生图模型的提示词，不要解释、不要分镜、不要多视图拼版。\n"
-                "铁律：一张图只服务一个主体、一个视图；视频参考图不是角色设定板。\n"
-                "角色母图：3:4，1536×2048，半身，主体占画面 55–65%，脸上 1/3，纯白 #FFFFFF，深景深，柔光，无手部遮挡，不持道具，不做 pose。\n"
-                "场景母版：16:9，2048×1152，绝对无人，深景深，固定物件位置写死，光线只写母版基准。\n"
-                "道具母图：1:1，1024×1024，单件居中占 60%+，纯白，不拼多视图。\n"
-                "群像母图：16:9，2048×1152，单幅，不拼三格；群体统一制式、无个体五官。\n"
-                "四格/三视图/九宫格/五官特写只能标 asset_only，绝不能写成视频参考图。"
-            ),
+            "system_prompt": asset_prompt_templates.ASSET_IMAGE_SYSTEM_PROMPT,
             "user_template": (
                 "资产：【{{asset_code}} {{asset_name}}】（类型：{{asset_kind}}）\n"
                 "资产卡正文：\n{{asset_desc}}\n\n"
@@ -410,7 +451,7 @@ class PromptRegistry:
             "category": "assets", "category_name": "角色与资产设定",
             "description": "只在有全身/侧面/背面镜头时追加一张 R2 单图；不是三视图，不是四格板。",
             "recommended_model": "FLUX.1-dev / Seedream, Temperature 0.7",
-            "system_prompt": "输出一张单视图角色参考图提示词：同一角色、同一服装，只换机位。不要拼多视图，不要文字标注。",
+            "system_prompt": asset_prompt_templates.ASSET_R2_SYSTEM_PROMPT,
             "user_template": (
                 "角色：【{{asset_code}} {{asset_name}}】\n母图锁定：{{asset_desc}}\n"
                 "本图机位：{{r2_view}}\n"
@@ -431,7 +472,7 @@ class PromptRegistry:
             "category": "assets", "category_name": "角色与资产设定",
             "description": "母版不足以覆盖反打/高机位时追加一张 S2 单图；固定物件与母版逐字一致。",
             "recommended_model": "FLUX.1-dev / Seedream, Temperature 0.7",
-            "system_prompt": "输出一张 16:9 无人场景单图提示词；固定陈设与母版一致，只换机位；不要拼九宫格。",
+            "system_prompt": asset_prompt_templates.ASSET_S2_SYSTEM_PROMPT,
             "user_template": (
                 "场景：【{{asset_code}} {{asset_name}}】\n母版空间：{{asset_desc}}\n"
                 "本图机位：{{s2_view}}\n"
@@ -451,7 +492,7 @@ class PromptRegistry:
             "category": "assets", "category_name": "角色与资产设定",
             "description": "只用于资产一致性 QA / 3D 参考，产出必须标 asset_only，禁止写入视频参考包。",
             "recommended_model": "FLUX.1-dev / Seedream, Temperature 0.7",
-            "system_prompt": "输出资产 QA 工具图提示词：只允许单主体多视图拼版，纯白背景，无文字，无音色/声纹标签。",
+            "system_prompt": asset_prompt_templates.ASSET_QA_SYSTEM_PROMPT,
             "user_template": (
                 "资产：【{{asset_code}} {{asset_name}}】\n资产卡：{{asset_desc}}\n"
                 "工具图形态：{{tool_shape}}\n"

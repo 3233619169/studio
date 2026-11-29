@@ -451,10 +451,11 @@ def test_fill_prompts_chunks_large_batches_without_truncating_tail(tmp_path):
 
     counts, notes = asset_prompt.fill_prompts(project, 1, data, fake_model)
     assert counts == {"ok": 7, "failed": 0}, notes
-    assert calls == [["SCN-001", "SCN-002", "SCN-003", "SCN-004"], ["SCN-005", "SCN-006", "SCN-007"]]
+    assert calls == [["SCN-001", "SCN-002"], ["SCN-003", "SCN-004"], ["SCN-005", "SCN-006"], ["SCN-007"]]
     tail = asset_prompt.prompt_state(project, "SCN-007", "古神塔", "scene")
     assert tail["state"] == "ready"
-    assert "古神塔场景母图" in tail["master_prompt"]
+    assert "古神塔" in tail["master_prompt"]
+    assert asset_prompt.validate_view_prompt_quality("scene", "location", tail["master_prompt"])[0]
 
 
 def test_variant_look_prompt_state_and_write_prompt_section_roundtrip(tmp_path):

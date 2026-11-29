@@ -9,6 +9,7 @@ order and messages; event names match the old SSE contract so the existing
 from __future__ import annotations
 
 import inspect
+import json
 import logging
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -21,6 +22,7 @@ logger = logging.getLogger("studio.runner.assets")
 @register_handler("asset_extract")
 async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
     from server.core.provider_router import ProviderRouter
+    from server.core.prompt_registry import prompt_registry
     from server.core.structured_llm import build_text_agent, run_agent_stream
     from server.routers.assets import (
         _enrich_item_view,
@@ -30,7 +32,7 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
         _prune_removed_assets,
     )
     from server.state import get_active_project_dir
-    from studio_core import asset_extract, asset_list, asset_migrate, asset_store, llm_trace
+    from studio_core import asset_extract, asset_list, asset_migrate, asset_render, asset_store, llm_trace
 
     payload = ctx.payload
     target_dir = get_active_project_dir(
@@ -121,19 +123,22 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
 
             registry_snapshot = asset_store.load_registry(target_dir, strict=False)
             known_entities = asset_store.known_entity_index(registry_snapshot)
-            known_names = []
-            for entry in known_entities:
-                canonical = str(entry.get("canonical_name") or entry.get("name") or "").strip()
-                if not canonical:
+            known_scene_lines: List[str] = []
+            known_prop_lines: List[str] = []
+            for ident in registry_snapshot.identities.values():
+                if ident.status != "active" or ident.merged_into:
                     continue
                 aliases = [
-                    str(alias).strip()
-                    for alias in entry.get("names") or entry.get("aliases") or []
-                    if str(alias).strip() and str(alias).strip() != canonical
+                    n.text for n in ident.names
+                    if n.kind != "canonical" and n.text != ident.canonical_name
                 ]
-                known_names.append(
-                    canonical + ("（别名：%s）" % "、".join(aliases[:4]) if aliases else "")
+                label = ident.base_code + " " + ident.canonical_name + (
+                    "（别名：%s）" % "、".join(aliases[:4]) if aliases else ""
                 )
+                if ident.kind == "scene":
+                    known_scene_lines.append(label)
+                elif ident.kind == "prop":
+                    known_prop_lines.append(label)
             # 已建档角色名表（canonical_name + aliases）：帮助模型把「小李/黑衣人/他」
             # 正确归属到已有角色，或识别出需要保留的体征归属
             roster_lines: List[str] = []
@@ -150,80 +155,28 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
                 )
                 hint_name_pool.append(ident.canonical_name)
                 hint_name_pool.extend(n.text for n in ident.names if n.text)
+            org_lines: List[str] = []
+            for org in registry_snapshot.organizations.values():
+                org_lines.append(json.dumps(org.model_dump(mode="json"), ensure_ascii=False))
+            org_context = "\n".join(org_lines) if org_lines else "暂无"
+
             rule_assets = asset_extract.extract_rule_assets(script_content, current_chapter, known_entities)
 
-            model_assets: Dict[str, Any] = {"characters": [], "scenes": [], "props": []}
+            model_assets: Dict[str, Any] = {"characters": [], "scenes": [], "props": [], "organizations": []}
 
             try:
                 router_inst = ProviderRouter(project_dir=target_dir)
                 effort = str(getattr(router_inst.cfg, "script_reasoning_effort", "") or "").strip() or None
 
                 def _validate_extract_json(raw_text: str) -> Tuple[bool, List[str]]:
-                    """JSON 结构校验进 validator：可提取、可解析、条目必需字段齐备。
-
-                    向后兼容原 `{name, cast/appearance}` 校验；同时校验可选
-                    `traits`（合法 category、label_cn 非空）与 `marks`（合法
-                    state_op/target/severity），非法字段回喂重试而非静默丢弃。
-                    """
                     obj = _extract_json_object(raw_text)
                     if obj is None:
                         return False, ["输出中未找到合法的 JSON 对象，请严格按规范只输出 JSON"]
-                    errors: List[str] = []
-                    for cat_key, label in (("characters", "角色"), ("scenes", "场景"), ("props", "道具")):
-                        entries = obj.get(cat_key)
-                        if entries is None:
-                            continue
-                        if not isinstance(entries, list):
-                            errors.append(f"{label}（{cat_key}）必须是数组")
-                            continue
-                        for entry_index, entry in enumerate(entries, 1):
-                            if not isinstance(entry, dict):
-                                errors.append(f"{label}第 {entry_index} 条必须是对象")
-                                continue
-                            if not str(entry.get("name") or "").strip():
-                                errors.append(f"{label}第 {entry_index} 条缺少 name 字段")
-                            if cat_key == "characters":
-                                if not str(
-                                    entry.get("cast") if entry.get("cast") is not None
-                                    else (entry.get("appearance") or "")
-                                ).strip():
-                                    errors.append(f"{label}第 {entry_index} 条缺少 cast 字段")
-                                traits = entry.get("traits")
-                                if traits is not None and traits != []:
-                                    if not isinstance(traits, list):
-                                        errors.append(f"{label}第 {entry_index} 条 traits 必须是数组")
-                                    else:
-                                        for ti, tr in enumerate(traits, 1):
-                                            if not isinstance(tr, dict):
-                                                errors.append(f"{label}第 {entry_index} 条 traits 第 {ti} 项必须是对象")
-                                                continue
-                                            if not str(tr.get("label_cn") or "").strip():
-                                                errors.append(f"{label}第 {entry_index} 条 traits 第 {ti} 项缺少 label_cn")
-                                            if str(tr.get("category") or "") not in asset_extract._TRAIT_CATEGORIES:
-                                                errors.append(
-                                                    f"{label}第 {entry_index} 条 traits 第 {ti} 项 category 必须是 "
-                                                    f"{('/'.join(asset_extract._TRAIT_CATEGORIES))}"
-                                                )
-                                marks = entry.get("marks")
-                                if marks is not None and marks != []:
-                                    if not isinstance(marks, list):
-                                        errors.append(f"{label}第 {entry_index} 条 marks 必须是数组")
-                                    else:
-                                        for mi, mk in enumerate(marks, 1):
-                                            if not isinstance(mk, dict):
-                                                errors.append(f"{label}第 {entry_index} 条 marks 第 {mi} 项必须是对象")
-                                                continue
-                                            if str(mk.get("state_op") or "") not in ("add", "clear"):
-                                                errors.append(f"{label}第 {entry_index} 条 marks 第 {mi} 项 state_op 必须是 add/clear")
-                                            if str(mk.get("target") or "") not in asset_extract._MARK_TARGETS:
-                                                errors.append(f"{label}第 {entry_index} 条 marks 第 {mi} 项 target 必须是 body/outfit")
-                                            if not str(mk.get("zone") or "").strip() or not str(mk.get("label") or "").strip():
-                                                errors.append(f"{label}第 {entry_index} 条 marks 第 {mi} 项缺少 zone/label")
-                                            if str(mk.get("severity") or "medium") not in asset_extract._MARK_SEVERITIES:
-                                                errors.append(f"{label}第 {entry_index} 条 marks 第 {mi} 项 severity 必须是 light/medium/heavy")
-                    if errors:
-                        return False, errors
-                    _validate_extract_json.parsed = obj
+                    try:
+                        parsed = asset_extract.ExtractedAssetBatchSchema.model_validate(obj)
+                    except Exception as exc:
+                        return False, [str(exc)]
+                    _validate_extract_json.parsed = parsed.model_dump(mode="json")
                     return True, []
 
                 _validate_extract_json.parsed = None
@@ -232,59 +185,33 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
                     router_inst.cfg,
                     max_tokens=8000,
                     validate_fn=_validate_extract_json,
+                    output_schema=asset_extract.ExtractedAssetBatchSchema,
                     trace_stage="asset_extract",
                     reasoning_effort=effort,
                 )
 
-                system_prompt = (
-                    "你是一位专业的短剧美术总监与视觉资产设定专家。请仔细研读本章原文，提炼出具有独立出卡/画图价值的核心资产，"
-                    "并提取人物的持久物理/行为特征。\n"
-                    "【输出规范】必须且只能输出合法的 JSON 对象，格式如下：\n"
-                    "{\n"
-                    '  "characters": [\n'
-                    '    {"name": "角色名", "role_tag": "身份或主配角定位", "cast": "发型、五官、服饰材质、色彩、体态特征",\n'
-                    '     "aliases": ["别名"], "voice": "声音特征，无则空字符串",\n'
-                    '     "traits": [\n'
-                    '       {"category": "gait_disability|posture_body|micro_habit|vocal_speech|prop_dependency|sensory_limit",\n'
-                    '        "label_cn": "特征短标签（如 左腿微跛）",\n'
-                    '        "visual_cue_cn": "具体可观测的肢体运动学描写（如 左腿发力滞后拖拽、重心压在右手木拐上，步态一深一浅）",\n'
-                    '        "kinematic_en": "对应的英文生物力学描写（如 limps unevenly dragging stiff left leg, leaning on a wooden cane）",\n'
-                    '        "triggers": ["locomotion|standing|hand_action|speaking|listening|closeup_face|always"],\n'
-                    '        "requires_full_body": false, "evidence": "本章原文出处句"}\n'
-                    '     ],\n'
-                    '     "marks": [\n'
-                    '       {"state_op": "add|clear", "target": "body|outfit", "zone": "部位/区域", "kind": "类型",\n'
-                    '        "label": "标签", "severity": "light|medium|heavy", "evidence": "本章原文出处句"}\n'
-                    '     ]}\n'
-                    "  ],\n"
-                    '  "scenes": [\n'
-                    '    {"name": "场景名称", "lighting": "光影时段如清晨/冷白灯/夜色", "mood": "空间陈设与氛围基调"}\n'
-                    "  ],\n"
-                    '  "props": [\n'
-                    '    {"name": "道具名", "material": "材质与形态特征"}\n'
-                    "  ]\n"
-                    "}\n"
-                    "【约束准则】\n"
-                    "1. 道具（props）原则：宁缺毋滥！严禁提取桌子、椅子、沙发、茶几、门、窗、地毯等常规场景陈设家具！仅提取对剧情推进有决定性作用的随身信物、核心武器、特殊交互法宝。单章道具上限最多 3 件（没有则保持空数组 []）。\n"
-                    "2. 场景地点归一：同一场景在不同时间段出现，名称保持空间核心地点名统一（光影变化写在 lighting 字段中）。\n"
-                    "3. 保持 JSON 结构严格有效，不要输出任何额外的问候或 markdown 之外的说明。\n"
-                    "4. 同一人改名/揭示真名：本章若给前章只有代称（如黑衣人/白衣人/少年/神秘人/杂役弟子）的角色揭示真名，"
-                    "name 写真名，aliases 必须列出旧代称；同一人只输出一条，严禁把真名和旧代称拆成两个角色。\n"
-                    "5. 持久特征（traits）必须提取：步态残障（瘸/跛/拄拐/轮椅）、体态（驼背/高低肩）、微习惯（左撇子/捏指节）、"
-                    "发声语言（哑巴/口吃/沙哑）、人-物强绑定随身器（拐杖/墨镜/导盲杖/永不离身的佩剑）、感知缺陷（失明/半盲/单侧耳聋）。"
-                    "本章原文没有依据时 traits 输出空数组，严禁编造。已在名册中的角色若本章再次出现特征线索，同样要输出 traits。\n"
-                    "6. 阶段性伤病（marks）区分 add（新增）与 clear（痊愈/拆除/消失），症状类（石膏/绷带/纱布/伤痕）走 marks，"
-                    "长期不可逆特征走 traits。\n"
-                    "7. voice 提取声音/发声特征（沙哑低沉、略带口吃、哑巴失声仅用手势等），无则空字符串。\n"
-                    "8. visual_cue_cn 与 kinematic_en 必须写成具体可观测的肢体运动学描写，"
-                    "严禁只写「残疾/行动不便」这类抽象标签。\n"
+                system_prompt, _ = prompt_registry.render_prompt(
+                    "asset_extract_chapter", {}, project_dir=target_dir,
                 )
 
                 chunks = asset_extract.split_extraction_chunks(primary_text)
                 chunk_results: List[Dict[str, Any]] = []
                 total_chunks = max(1, len(chunks))
                 hint_name_pool_sorted = sorted(set(hint_name_pool), key=len, reverse=True)
+                prop_names = [
+                    ident.canonical_name for ident in registry_snapshot.identities.values()
+                    if ident.kind == "prop" and ident.status == "active" and not ident.merged_into
+                ]
+                script_context = "\n".join(
+                    line.strip() for line in script_content.splitlines()
+                    if asset_extract.check_script.SCENE_RE.match(line)
+                    or any(name and name in line for name in prop_names)
+                ) or "无"
                 for chunk_idx, chunk_text in enumerate(chunks or [primary_text], 1):
+                    ctx.heartbeat(
+                        f"正在提取第 {current_chapter} 章特征（分块 {chunk_idx}/{total_chunks}）",
+                        force=True,
+                    )
                     ctx.emit(
                         "progress",
                         {
@@ -302,15 +229,25 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
                         for h in chunk_hints[:40]
                     ]
                     hints_block = "\n".join(hint_lines) if hint_lines else "无"
-                    user_prompt = (
-                        f"【第 {current_chapter} 章原文（分块 {chunk_idx}/{total_chunks}，共 {total_chunks} 块）】\n{chunk_text}\n\n"
-                        f"【剧目已有已知角色/资产名册】\n{', '.join(known_names[:30]) if known_names else '暂无'}\n\n"
-                        f"【已建档角色名表】\n{'；'.join(roster_lines[:40]) if roster_lines else '暂无'}\n\n"
-                        f"【体征/行为线索句（规则扫描高召回候选，仅供定位；必须结合上下文归属到具体角色，无依据不得编造）】\n{hints_block}\n\n"
-                        "请提炼本章核心视觉资产与人物持久特征，严格按指定 JSON 格式输出。"
+                    _system, user_prompt = prompt_registry.render_prompt(
+                        "asset_extract_chapter",
+                        {
+                            "chapter": current_chapter,
+                            "chunk_index": chunk_idx,
+                            "chunk_total": total_chunks,
+                            "chunk_text": chunk_text,
+                            "script_context": script_context,
+                            "known_characters": "\n".join(roster_lines) if roster_lines else "暂无",
+                            "known_scenes": "\n".join(known_scene_lines) if known_scene_lines else "暂无",
+                            "known_props": "\n".join(known_prop_lines) if known_prop_lines else "暂无",
+                            "organization_context": org_context,
+                            "hints_block": hints_block,
+                        },
+                        project_dir=target_dir,
                     )
 
                     async for kind, chunk in run_agent_stream(agent, system_prompt, user_prompt):
+                        ctx.heartbeat("资产提取流式输出中", force=True)
                         if ctx.cancelled:
                             raise _Cancelled()
                         if kind == "thinking":
@@ -325,7 +262,7 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
 
                     chunk_results.append(
                         _validate_extract_json.parsed
-                        or {"characters": [], "scenes": [], "props": []}
+                        or {"characters": [], "scenes": [], "props": [], "organizations": []}
                     )
 
                 if total_chunks > 1:
@@ -355,7 +292,6 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
                              % (current_chapter, len(applied["removed"])))
             removed_items_all.extend(applied.get("removed") or [])
             notes.extend(chapter_notes)
-            asset_list.render_wiring_sheet(target_dir, current_data)
             if force:
                 after_sig = asset_list.chapter_signature(current_data, current_chapter)
                 last_impact = asset_list.change_impact(
@@ -392,6 +328,13 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
                 fill_kwargs = {"on_event": _forward_prompt_event, "reasoning_effort": effort}
             prompt_counts, prompt_notes = await _fill_prompts(
                 target_dir, current_chapter, current_data, force=force, **fill_kwargs)
+            updated_registry = asset_store.load_registry(target_dir, strict=False)
+            current_data = asset_list._project_registry(target_dir)
+            for projection_kind in ("character", "scene", "prop", "group"):
+                asset_render.render_prompt_md(
+                    target_dir, projection_kind, registry=updated_registry, write=True,
+                )
+            asset_render.render_wiring_projection(target_dir, registry=updated_registry, write=True)
             updated_at = asset_store._now_iso()
             ctx.progress(
                 0.85,

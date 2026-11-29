@@ -37,7 +37,7 @@ export function WorkbenchInspector({
       className={cn(
         "border-border flex min-h-0 flex-col overflow-hidden",
         variant === "docked"
-          ? "hidden xl:flex w-[360px] shrink-0 flex-col overflow-hidden rounded-2xl bg-background surface-island"
+          ? "hidden xl:flex w-[520px] 2xl:w-[640px] shrink-0 flex-col overflow-hidden rounded-2xl bg-background surface-island"
           : "h-full w-full min-w-0 flex-1 border-l-0",
       )}
     >

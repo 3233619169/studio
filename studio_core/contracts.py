@@ -143,6 +143,46 @@ class GroupCount(BaseModel):
     sample: str = ""
 
 
+OrgCategory = Literal["sect", "clan", "institution", "faction"]
+MembershipStatus = Literal["member", "outsider", "disguised", "former", "unknown"]
+
+
+class OrganizationRankUniform(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rank: str = Field(min_length=1)
+    palette: str = ""
+    fabric: str = ""
+    silhouette: str = ""
+    accessories: str = ""
+    evidence: str = ""
+
+
+class OrganizationSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    org_id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    aliases: list[str] = Field(default_factory=list)
+    category: OrgCategory = "sect"
+    chapter: int = Field(default=1, ge=1)
+    visual_palette: str = ""
+    insignia: str = ""
+    outsider_contrast_rule: str = ""
+    rank_uniforms: list[OrganizationRankUniform] = Field(default_factory=list)
+    updated_at: str = ""
+
+
+class CharacterAffiliation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    org_id: str | None = None
+    org_name: str = ""
+    rank: str = ""
+    membership_status: MembershipStatus = "unknown"
+    evidence: str = ""
+
+
 class PromptLocks(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -157,6 +197,9 @@ class PromptLocks(BaseModel):
     behavior_en: str = ""
     master_prompt: str = ""
     four_panel_prompt: str = ""
+    view_prompts: dict[MediaRole, str] = Field(default_factory=dict)
+    prop_kind: Literal["physical_object", "vfx_energy_sigil", "worn_accessory", ""] = ""
+    state_cues: str = ""
     updated_at: str = ""
     source_lock_hash: str | None = None
     fact_status: FactStatus = "script"
@@ -180,6 +223,7 @@ class Identity(BaseModel):
     marks: list[Mark] = Field(default_factory=list)
     traits: list[CharacterTrait] = Field(default_factory=list)
     distinct_from: list[str] = Field(default_factory=list)
+    affiliation: CharacterAffiliation | None = None
     updated_at: str | None = None
 
     @field_validator("base_code")
@@ -218,6 +262,7 @@ class Look(BaseModel):
     status: EntityStatus = "active"
     retired_at_chapter: int | None = Field(default=None, ge=1)
     master_prompt: str = ""
+    view_prompts: dict[MediaRole, str] = Field(default_factory=dict)
     updated_at: str | None = None
 
     @field_validator("uid")
@@ -335,6 +380,7 @@ class AssetRegistry(BaseModel):
     looks: dict[str, Look] = Field(default_factory=dict)
     proposals: list[Proposal] = Field(default_factory=list)
     merge_media_pending: list[MergeMediaPending] = Field(default_factory=list)
+    organizations: dict[str, OrganizationSpec] = Field(default_factory=dict)
 
 
 AssetRegistryView = AssetRegistry
@@ -369,6 +415,7 @@ class RegistryEvent(BaseModel):
         "batch",
         "migration",
         "source.sync",
+        "organization.upsert",
     ]
     before_revision: int = Field(ge=0)
     after_revision: int = Field(ge=0)
@@ -624,6 +671,7 @@ class AssetListResponse(BaseModel):
     media_index: dict[str, dict[MediaRole, list[AssetMediaItemResponse]]]
     proposals: list[Proposal]
 
+    organizations: dict[str, OrganizationSpec] = Field(default_factory=dict)
     diagnostics: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -641,6 +689,7 @@ class AddIdentityOp(BaseModel):
     group_count: GroupCount | None = None
     prompt_locks: PromptLocks | None = None
     distinct_from: list[str] = Field(default_factory=list)
+    affiliation: CharacterAffiliation | None = None
     client_ref: str | None = None
 
 
@@ -807,6 +856,13 @@ class SplitIdentityOp(BaseModel):
     look_uids: list[str] = Field(min_length=1)
 
 
+class UpsertOrganizationOp(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["upsert_organization"]
+    organization: OrganizationSpec
+
+
 class SetProposalOp(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -834,6 +890,7 @@ RegistryOp = Annotated[
         RemoveTraitOp,
         MergeIdentityOp,
         SplitIdentityOp,
+        UpsertOrganizationOp,
         SetProposalOp,
     ],
     Field(discriminator="op"),

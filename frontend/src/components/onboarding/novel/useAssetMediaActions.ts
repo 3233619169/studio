@@ -6,7 +6,9 @@ import { connectJobSse } from "@/api/streaming"
 import {
   assetImageGenerateBodyOf,
   assetImagePreviewBodyOf,
+  heroRoleForKind,
   resolveAssetImageTarget,
+  resolveRolePromptFromItem,
 } from "@/lib/novelFlow"
 import type { AssetListItem, RegistryIdentity, RegistryLook } from "@/types"
 
@@ -63,18 +65,21 @@ export function useAssetMediaActions({
         notify({ type: "error", msg: "当前有任务正在运行中，请等待完成后再出图" })
         return
       }
-      if (!item.has_prompt || item.prompt_baseline) {
+      const targetRole = item.target_role ?? heroRoleForKind(item.kind)
+      const effectivePrompt = (item.target_prompt ?? resolveRolePromptFromItem(item, targetRole)).trim()
+      const gateView = item.target_role && item.target_role !== heroRoleForKind(item.kind) ? item.target_role : "master"
+      if (!effectivePrompt || item.prompt_baseline) {
         notify({
           type: "error",
           msg: item.prompt_baseline
             ? "「" + item.name + "」还是基线占位，先重新提取或手工补全提示词"
-            : "「" + item.name + "」还没有资产提示词，请先生成提示词",
+            : "「" + item.name + "」当前视角还没有提示词，请先补全后再出图",
         })
         return
       }
       // Fail-Before-Spend：没有造型记录（look_uid）就绝不调 /api/paid/preview——
       // 后端对缺 look_uid/role 的生图请求 422，先报价只会白白消耗一次确认令牌。
-      const target = resolveAssetImageTarget(item, identities, looks)
+      const target = resolveAssetImageTarget(item, identities, looks, { role: targetRole, prompt: effectivePrompt })
       if (!target) {
         notify({
           type: "error",
@@ -85,7 +90,7 @@ export function useAssetMediaActions({
       setGeneratingCode(item.code)
       notify({ type: "info", msg: `正在为「${item.name}」调起 AI 生图...` })
       try {
-        const preview = await api.previewPaid(assetImagePreviewBodyOf(project, item.code))
+        const preview = await api.previewPaid(assetImagePreviewBodyOf(project, item.code, gateView))
         if (!preview || !preview.confirm_token) {
           throw new Error(preview?.error || "未获取到生图确认令牌，请检查配置或额度")
         }
@@ -95,6 +100,7 @@ export function useAssetMediaActions({
             : `asset-img-${Date.now()}-${Math.random().toString(16).slice(2)}`
         const body = assetImageGenerateBodyOf(project, item.code, preview.confirm_token, {
           ...target,
+          view: gateView,
           clientRequestId,
         })
         if (!body) {
@@ -135,6 +141,7 @@ export function useAssetMediaActions({
         identities.find((id) => id.canonical_name === item.name) ||
         null
       const look =
+        (item.target_look_uid ? looks.find((lk) => lk.uid === item.target_look_uid) : null) ||
         looks.find(
           (lk) =>
             (identity && lk.entity_id === identity.entity_id && lk.variant_type === "base") ||
@@ -146,8 +153,7 @@ export function useAssetMediaActions({
         notify({ type: "error", msg: `「${item.name}」还没有 v2 造型档案，请直接在媒体 tab 上传` })
         return
       }
-      const role =
-        item.kind === "scene" ? "location" : item.kind === "prop" ? "prop_form" : "appearance"
+      const role = item.target_role ?? heroRoleForKind(item.kind)
       notify({ type: "info", msg: `正在上传替换「${item.name}」的参考图...` })
       try {
         await api.uploadAssetMedia(project, { file, lookUid: look.uid, role })

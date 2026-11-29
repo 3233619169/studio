@@ -3303,12 +3303,102 @@ export function assetPromptBadge(
   return ready ? { label: "提示词已就绪", tone: "success" } : { label: "待填提示词", tone: "muted" }
 }
 
-/** 出图预览请求体：动作、项目、图号、母图视角逐字固定 */
+/** 各资产 kind 的黄金主视角；顺序同时用于检查器平铺槽与媒体工作台。 */
+export const PRIMARY_VIEW_ROLES_BY_KIND = {
+  character: ["appearance", "full_body_proportion", "back"],
+  scene: ["location", "location_reverse"],
+  prop: ["prop_form"],
+  group: ["crowd_uniform"],
+} as const satisfies Record<AssetListItem["kind"], readonly MediaRole[]>
+
+/** 仅在有明确特征需求时展开的可选视角。 */
+export const OPTIONAL_VIEW_ROLES_BY_KIND = {
+  character: ["side"],
+  scene: [],
+  prop: [],
+  group: [],
+} as const satisfies Record<AssetListItem["kind"], readonly MediaRole[]>
+
+/** 上游拆图参考，不属于当前资产的成片 QA 槽位。 */
+export const UPSTREAM_SHEET_ROLES_BY_KIND = {
+  character: ["master_sheet"],
+  scene: ["master_sheet"],
+  prop: ["master_sheet"],
+  group: ["master_sheet"],
+} as const satisfies Record<AssetListItem["kind"], readonly MediaRole[]>
+
+/** 旧导出兼容：历史调用方仍可读取完整角色集合。 */
+export const VIEW_ROLES_BY_KIND = {
+  character: ["appearance", "full_body_proportion", "three_quarter", "side", "back", "state_view", "master_sheet"],
+  scene: ["location", "location_reverse", "master_sheet"],
+  prop: ["prop_form", "master_sheet"],
+  group: ["crowd_uniform", "state_view", "master_sheet"],
+} as const satisfies Record<AssetListItem["kind"], readonly MediaRole[]>
+
+export const ROLE_LABEL_MAP: Record<MediaRole, string> = {
+  appearance: "母图 · 半身锁脸",
+  full_body_proportion: "全身正面",
+  three_quarter: "3/4 侧颜 (R2)",
+  side: "特征侧颜 (按需)",
+  back: "全身背面",
+  state_view: "状态/战损视图",
+  location: "场景母版",
+  location_reverse: "反打/俯瞰 (S2)",
+  prop_form: "道具主图",
+  crowd_uniform: "群像制式",
+  master_sheet: "上游设定母板 (不投视频)",
+  first_frame: "首帧",
+  last_frame: "尾帧",
+}
+
+export const ROLE_ASPECT_HINT: Record<MediaRole, string> = {
+  appearance: "3:4 · 1536×2048 · 全员必填 · 独立单图",
+  full_body_proportion: "3:4 · 1536×2048 · 垫半身母图生成 · S/A 级必填",
+  three_quarter: "3:4 · 1536×2048 · 垫母图生成",
+  side: "3:4 · 1536×2048 · 垫半身母图生成 · 仅不对称特征",
+  back: "3:4 · 1536×2048 · 串联垫半身+全身正面 · S 级必填",
+  state_view: "3:4 · 1536×2048 · 垫母图生成",
+  location: "16:9 · 2048×1152 · 无人深景深",
+  location_reverse: "16:9 · 2048×1152 · 垫母版生成",
+  prop_form: "1:1 · 1024×1024 · 纯白无手持",
+  crowd_uniform: "16:9 · 2048×1152 · 无个体脸",
+  master_sheet: "仅外部图生图拆图参考 · slot_eligible=false",
+  first_frame: "视频帧",
+  last_frame: "视频帧",
+}
+
+export function heroRoleForKind(kind: AssetListItem["kind"]): MediaRole {
+  if (kind === "scene") return "location"
+  if (kind === "prop") return "prop_form"
+  if (kind === "group") return "crowd_uniform"
+  return "appearance"
+}
+
+export function assetViewRolesForKind(kind: AssetListItem["kind"]): readonly MediaRole[] {
+  return [
+    ...PRIMARY_VIEW_ROLES_BY_KIND[kind],
+    ...OPTIONAL_VIEW_ROLES_BY_KIND[kind],
+  ]
+}
+
+export function resolveRolePromptFromItem(item: AssetListItem, role: MediaRole): string {
+  if (item.target_prompt && (!item.target_role || item.target_role === role)) {
+    return item.target_prompt.trim()
+  }
+  const explicit = String(item.view_prompts?.[role] ?? "").trim()
+  if (explicit) return explicit
+  if (role === heroRoleForKind(item.kind)) return String(item.master_prompt ?? "").trim()
+  if (role === "master_sheet") return String(item.four_panel_prompt ?? "").trim()
+  return ""
+}
+
+/** 出图预览请求体：动作、项目、图号与目标视角。 */
 export function assetImagePreviewBodyOf(
   project: string,
   code: string,
+  view: string = "master",
 ): Record<string, string> {
-  return { action: "asset-image", project, code, view: "master", drama: project }
+  return { action: "asset-image", project, code, view, drama: project }
 }
 
 /**
@@ -3324,13 +3414,25 @@ export function resolveAssetImageTarget(
   item: AssetListItem,
   identities: readonly RegistryIdentity[],
   looks: readonly RegistryLook[],
-): { lookUid: string; role: MediaRole } | null {
-  const role: MediaRole =
-    item.kind === "scene" ? "location" : item.kind === "prop" ? "prop_form" : "appearance"
+  override?: { role?: MediaRole; lookUid?: string; prompt?: string },
+): { lookUid: string; role: MediaRole; prompt?: string } | null {
+  const role = override?.role ?? item.target_role ?? heroRoleForKind(item.kind)
   const code = (item.code || "").trim()
+  const resolvedPrompt = String(
+    override?.prompt ?? item.target_prompt ?? resolveRolePromptFromItem(item, role) ?? "",
+  ).trim()
 
+  const requestedLookUid = override?.lookUid ?? item.target_look_uid
+  const requestedLook = requestedLookUid ? looks.find((lk) => lk.uid === requestedLookUid) : null
+  if (requestedLook) {
+    return resolvedPrompt
+      ? { lookUid: requestedLook.uid, role, prompt: resolvedPrompt }
+      : { lookUid: requestedLook.uid, role }
+  }
   const direct = looks.find((lk) => lk.look_id === code)
-  if (direct) return { lookUid: direct.uid, role }
+  if (direct) {
+    return resolvedPrompt ? { lookUid: direct.uid, role, prompt: resolvedPrompt } : { lookUid: direct.uid, role }
+  }
 
   const identity =
     identities.find((id) => id.base_code === code) ||
@@ -3342,7 +3444,7 @@ export function resolveAssetImageTarget(
       entityLooks.find((lk) => lk.variant_type === "base") ||
       entityLooks.find((lk) => !lk.parent_uid) ||
       entityLooks[0]
-    if (base) return { lookUid: base.uid, role }
+    if (base) return resolvedPrompt ? { lookUid: base.uid, role, prompt: resolvedPrompt } : { lookUid: base.uid, role }
   }
   return null
 }
@@ -3351,6 +3453,7 @@ export function resolveAssetImageTarget(
 export interface AssetImageGenerateTarget {
   lookUid: string
   role: MediaRole
+  view?: string
   prompt?: string
   promptSha?: string
   model?: string
@@ -3377,7 +3480,7 @@ export function assetImageGenerateBodyOf(
     project,
     drama: project,
     code,
-    view: "master" as const,
+    view: target.view ?? "master",
     look_uid: lookUid,
     role: target.role,
     prompt: target.prompt ?? "",
@@ -3396,11 +3499,12 @@ export function assetImageGenerateBodyOf(
 export function assetImageBatchPreviewBodyOf(
   project: string,
   codes: readonly string[],
+  view: string = "master",
 ): Record<string, unknown> | null {
   const items = codes
     .map((code) => code.trim())
     .filter((code) => code !== "")
-    .map((code) => ({ code, view: "master" }))
+    .map((code) => ({ code, view }))
   if (items.length === 0) return null
   return { action: "asset-image", project, drama: project, items }
 }

@@ -212,4 +212,29 @@ describe("useAssetMediaActions", () => {
     })
     expect(upload).not.toHaveBeenCalled()
   })
+
+  test("无提示词时仍可直传到指定 target_role，且不添加多余字段", async () => {
+    const upload = vi.spyOn(api, "uploadAssetMedia").mockResolvedValue({ ok: true } as never)
+    const { result } = renderHook(() =>
+      useAssetMediaActions({ project: "/p/demo", identities: [IDENTITY], looks: [LOOK_BASE] }),
+    )
+    const item: AssetListItem = {
+      ...ITEM,
+      has_prompt: false,
+      master_prompt: "",
+      target_role: "back",
+      target_look_uid: "LK-000001",
+    }
+    const file = new File(["x"], "external-back.png", { type: "image/png" })
+
+    await act(async () => {
+      await result.current.handleUploadImage(item, file)
+    })
+
+    expect(upload).toHaveBeenCalledWith("/p/demo", {
+      file,
+      lookUid: "LK-000001",
+      role: "back",
+    })
+  })
 })

@@ -23,6 +23,16 @@
       "AddIdentityOp": {
         "additionalProperties": false,
         "properties": {
+          "affiliation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CharacterAffiliation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "base_code": {
             "title": "Base Code",
             "type": "string"
@@ -371,7 +381,8 @@
                   "split_identity": "#/components/schemas/SplitIdentityOp",
                   "update_identity": "#/components/schemas/UpdateIdentityOp",
                   "update_look": "#/components/schemas/UpdateLookOp",
-                  "update_trait": "#/components/schemas/UpdateTraitOp"
+                  "update_trait": "#/components/schemas/UpdateTraitOp",
+                  "upsert_organization": "#/components/schemas/UpsertOrganizationOp"
                 },
                 "propertyName": "op"
               },
@@ -423,6 +434,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/SplitIdentityOp"
+                },
+                {
+                  "$ref": "#/components/schemas/UpsertOrganizationOp"
                 },
                 {
                   "$ref": "#/components/schemas/SetProposalOp"
@@ -569,6 +583,13 @@
               "type": "object"
             },
             "title": "Media Index",
+            "type": "object"
+          },
+          "organizations": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/OrganizationSpec"
+            },
+            "title": "Organizations",
             "type": "object"
           },
           "proposals": {
@@ -1252,6 +1273,51 @@
           "status"
         ],
         "title": "ChapterMatrixItem",
+        "type": "object"
+      },
+      "CharacterAffiliation": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence": {
+            "default": "",
+            "title": "Evidence",
+            "type": "string"
+          },
+          "membership_status": {
+            "default": "unknown",
+            "enum": [
+              "member",
+              "outsider",
+              "disguised",
+              "former",
+              "unknown"
+            ],
+            "title": "Membership Status",
+            "type": "string"
+          },
+          "org_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Org Id"
+          },
+          "org_name": {
+            "default": "",
+            "title": "Org Name",
+            "type": "string"
+          },
+          "rank": {
+            "default": "",
+            "title": "Rank",
+            "type": "string"
+          }
+        },
+        "title": "CharacterAffiliation",
         "type": "object"
       },
       "CharacterTrait": {
@@ -2736,6 +2802,16 @@
       "Identity": {
         "additionalProperties": false,
         "properties": {
+          "affiliation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CharacterAffiliation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "base_code": {
             "title": "Base Code",
             "type": "string"
@@ -3675,6 +3751,30 @@
             "default": "",
             "title": "Variation Text",
             "type": "string"
+          },
+          "view_prompts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "appearance",
+                "state_view",
+                "location",
+                "location_reverse",
+                "full_body_proportion",
+                "three_quarter",
+                "back",
+                "side",
+                "prop_form",
+                "crowd_uniform",
+                "first_frame",
+                "last_frame",
+                "master_sheet"
+              ]
+            },
+            "title": "View Prompts",
+            "type": "object"
           }
         },
         "required": [
@@ -3939,6 +4039,118 @@
           }
         },
         "title": "OkResponse",
+        "type": "object"
+      },
+      "OrganizationRankUniform": {
+        "additionalProperties": false,
+        "properties": {
+          "accessories": {
+            "default": "",
+            "title": "Accessories",
+            "type": "string"
+          },
+          "evidence": {
+            "default": "",
+            "title": "Evidence",
+            "type": "string"
+          },
+          "fabric": {
+            "default": "",
+            "title": "Fabric",
+            "type": "string"
+          },
+          "palette": {
+            "default": "",
+            "title": "Palette",
+            "type": "string"
+          },
+          "rank": {
+            "minLength": 1,
+            "title": "Rank",
+            "type": "string"
+          },
+          "silhouette": {
+            "default": "",
+            "title": "Silhouette",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rank"
+        ],
+        "title": "OrganizationRankUniform",
+        "type": "object"
+      },
+      "OrganizationSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
+          "category": {
+            "default": "sect",
+            "enum": [
+              "sect",
+              "clan",
+              "institution",
+              "faction"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "chapter": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Chapter",
+            "type": "integer"
+          },
+          "insignia": {
+            "default": "",
+            "title": "Insignia",
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "org_id": {
+            "minLength": 1,
+            "title": "Org Id",
+            "type": "string"
+          },
+          "outsider_contrast_rule": {
+            "default": "",
+            "title": "Outsider Contrast Rule",
+            "type": "string"
+          },
+          "rank_uniforms": {
+            "items": {
+              "$ref": "#/components/schemas/OrganizationRankUniform"
+            },
+            "title": "Rank Uniforms",
+            "type": "array"
+          },
+          "updated_at": {
+            "default": "",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "visual_palette": {
+            "default": "",
+            "title": "Visual Palette",
+            "type": "string"
+          }
+        },
+        "required": [
+          "org_id",
+          "name"
+        ],
+        "title": "OrganizationSpec",
         "type": "object"
       },
       "PaidPreview": {
@@ -4324,6 +4536,17 @@
             "title": "Outfit Form",
             "type": "string"
           },
+          "prop_kind": {
+            "default": "",
+            "enum": [
+              "physical_object",
+              "vfx_energy_sigil",
+              "worn_accessory",
+              ""
+            ],
+            "title": "Prop Kind",
+            "type": "string"
+          },
           "silhouette": {
             "default": "",
             "title": "Silhouette",
@@ -4340,10 +4563,39 @@
             ],
             "title": "Source Lock Hash"
           },
+          "state_cues": {
+            "default": "",
+            "title": "State Cues",
+            "type": "string"
+          },
           "updated_at": {
             "default": "",
             "title": "Updated At",
             "type": "string"
+          },
+          "view_prompts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "appearance",
+                "state_view",
+                "location",
+                "location_reverse",
+                "full_body_proportion",
+                "three_quarter",
+                "back",
+                "side",
+                "prop_form",
+                "crowd_uniform",
+                "first_frame",
+                "last_frame",
+                "master_sheet"
+              ]
+            },
+            "title": "View Prompts",
+            "type": "object"
           },
           "voice": {
             "default": "",
@@ -6666,6 +6918,17 @@
             ],
             "title": "Kind"
           },
+          "look_uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Look Uid"
+          },
           "master_prompt": {
             "anyOf": [
               {
@@ -6709,6 +6972,32 @@
               }
             ],
             "title": "Prompt"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "appearance",
+                  "state_view",
+                  "location",
+                  "location_reverse",
+                  "full_body_proportion",
+                  "three_quarter",
+                  "back",
+                  "side",
+                  "prop_form",
+                  "crowd_uniform",
+                  "first_frame",
+                  "last_frame",
+                  "master_sheet"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
           }
         },
         "required": [
@@ -7188,6 +7477,25 @@
           "trait_id"
         ],
         "title": "UpdateTraitOp",
+        "type": "object"
+      },
+      "UpsertOrganizationOp": {
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "const": "upsert_organization",
+            "title": "Op",
+            "type": "string"
+          },
+          "organization": {
+            "$ref": "#/components/schemas/OrganizationSpec"
+          }
+        },
+        "required": [
+          "op",
+          "organization"
+        ],
+        "title": "UpsertOrganizationOp",
         "type": "object"
       },
       "ValidationError": {
@@ -7932,7 +8240,7 @@
             "name": "stage",
             "required": false,
             "schema": {
-              "default": "list",
+              "default": "prompt",
               "title": "Stage",
               "type": "string"
             }

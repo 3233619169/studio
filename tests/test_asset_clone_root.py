@@ -269,10 +269,12 @@ def test_stub_char_style_is_one_line_reference():
 def test_stub_char_subject_first_order():
     """F3：句序主体前置——四格板/母图正文以「角色名+身份」开头。"""
     stub = build_assets._stub_char("CHR-001", "叶飞")
-    plate_body = stub.split("### 四格板提示词")[1].split("```text")[1]
-    master_body = stub.split("### 母图提示词")[1].split("```text")[1]
-    assert plate_body.strip().startswith("叶飞，身份/年龄按"), plate_body
-    assert master_body.strip().startswith("叶飞，身份/年龄按"), master_body
+    plate_body = stub.split("### 四格板提示词")[1].split("```text")[1].strip()
+    master_body = stub.split("### 母图提示词")[1].split("```text")[1].strip()
+    plate_body = plate_body.split("}}", 1)[1].strip() if plate_body.startswith("{{TODO_") else plate_body
+    master_body = master_body.split("}}", 1)[1].strip() if master_body.startswith("{{TODO_") else master_body
+    assert plate_body.startswith("叶飞，身份/年龄按"), plate_body
+    assert master_body.startswith("叶飞，身份/年龄按"), master_body
     # 发型 → 识别特征 → 服装 的顺序在画风引用行之前（画风收尾）
     for body in (plate_body, master_body):
         style_pos = body.find("画风：同")

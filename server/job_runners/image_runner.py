@@ -8,18 +8,129 @@ media entry) so the gallery can show "generating" instead of a fake success.
 
 from __future__ import annotations
 
+import base64
 import logging
-from typing import Any, Dict
+import os
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from server.job_runners.base import JobContext, register_handler
 
 logger = logging.getLogger("studio.runner.asset_image")
 
 
+def _resolve_prompt_from_registry(project_dir: str, look_uid: str, role: str) -> Tuple[str, str, str]:
+    from studio_core import asset_prompt, asset_store
+
+    reg = asset_store.load_registry(project_dir, strict=False)
+    lk = reg.looks.get(look_uid)
+    ident = reg.identities.get(lk.entity_id) if lk else None
+    kind = ident.kind if ident else "character"
+    base_code = ident.base_code if ident else ""
+    prompt = asset_prompt.resolve_view_prompt(
+        reg, base_code, look_uid=look_uid, role=role, project=project_dir,
+    )
+    return kind, prompt, asset_prompt.target_image_size_for_role(kind, role)
+
+
+def _best_reference_data_uri(
+    project_dir: str,
+    idx: Dict[str, Any],
+    look_uid: Optional[str],
+    role: str,
+) -> Optional[str]:
+    if not look_uid:
+        return None
+    entries = idx.get(look_uid, {}).get(role, [])
+    candidates = sorted(
+        entries,
+        key=lambda entry: (
+            0 if entry.get("is_hero") and entry.get("status") == "approved" and entry.get("integrity") == "ok"
+            else 1 if entry.get("status") == "approved" and entry.get("integrity") == "ok"
+            else 2 if entry.get("status") != "rejected" and entry.get("integrity") == "ok"
+            else 3
+        ),
+    )
+    for entry in candidates:
+        if entry.get("status") == "rejected" or entry.get("integrity") != "ok":
+            continue
+        file_rel = str(entry.get("file") or "").replace("\\", "/").lstrip("/")
+        ext = os.path.splitext(file_rel)[1].lower().lstrip(".")
+        if ext == "jpeg":
+            ext = "jpg"
+        if ext not in ("png", "jpg", "webp"):
+            continue
+        file_path = os.path.join(project_dir, file_rel.replace("/", os.sep))
+        if not os.path.isfile(file_path):
+            continue
+        with open(file_path, "rb") as fh:
+            data = fh.read()
+        return f"data:image/{ext};base64,{base64.b64encode(data).decode('ascii')}"
+    return None
+
+
+def _first_reference_data_uri(
+    project_dir: str,
+    idx: Dict[str, Any],
+    look_uids: Sequence[Optional[str]],
+    role: str,
+) -> Optional[str]:
+    seen: set[str] = set()
+    for look_uid in look_uids:
+        if not look_uid or look_uid in seen:
+            continue
+        seen.add(look_uid)
+        uri = _best_reference_data_uri(project_dir, idx, look_uid, role)
+        if uri:
+            return uri
+    return None
+
+
+def _resolve_reference_data_uris(project_dir: str, look_uid: str, role: str, kind: str) -> List[str]:
+    from studio_core import asset_media, asset_prompt, asset_store
+
+    reg = asset_store.load_registry(project_dir, strict=False)
+    idx = asset_media.index(project_dir)
+    lk = reg.looks.get(look_uid)
+    if not lk:
+        return []
+    hero_role = asset_prompt.hero_role_for_kind(kind)
+
+    if kind == "character" and role == "back":
+        appearance = _first_reference_data_uri(
+            project_dir, idx, [look_uid, lk.face_ref_uid, lk.parent_uid], "appearance",
+        )
+        full_body = _first_reference_data_uri(
+            project_dir, idx, [look_uid, lk.parent_uid], "full_body_proportion",
+        )
+        return [uri for uri in (appearance, full_body) if uri]
+
+    if kind == "character" and role == "full_body_proportion" and lk.variant_type != "base":
+        appearance = _first_reference_data_uri(
+            project_dir, idx, [look_uid, lk.face_ref_uid], "appearance",
+        )
+        parent_full_body = _first_reference_data_uri(
+            project_dir, idx, [lk.parent_uid], "full_body_proportion",
+        )
+        return [uri for uri in (appearance, parent_full_body) if uri]
+
+    if role == hero_role:
+        if lk.variant_type == "base":
+            return []
+        uri = _first_reference_data_uri(
+            project_dir, idx, [lk.face_ref_uid, lk.parent_uid], hero_role,
+        )
+        return [uri] if uri else []
+
+    uri = _first_reference_data_uri(
+        project_dir, idx, [look_uid, lk.face_ref_uid, lk.parent_uid], hero_role,
+    )
+    return [uri] if uri else []
+
+
 @register_handler("asset_image")
 async def run_asset_image(ctx: JobContext) -> Dict[str, Any]:
     from server.core.provider_router import ProviderRouter
-    from studio_core import asset_media
+    from studio_core import asset_media, asset_prompt, asset_store
     from studio_core.contracts import AssetMediaItemResponse
 
     payload = ctx.payload
@@ -32,12 +143,50 @@ async def run_asset_image(ctx: JobContext) -> Dict[str, Any]:
             stage="asset_image",
         )
 
-    prompt = str(payload.get("prompt") or "")
+    kind, resolved_prompt, target_size = _resolve_prompt_from_registry(project_dir, look_uid, role)
+    prompt = str(payload.get("prompt") or "").strip() or resolved_prompt
+    if not prompt:
+        return ctx.fail(
+            "生图提示词为空，请先建立主母图或保存当前视角提示词",
+            stage="asset_image", look_uid=look_uid, role=role,
+        )
     model = str(payload.get("model") or "")
-    ctx.progress(0.1, "正在调用生图模型渲染视觉形象", stage="asset_image", look_uid=look_uid, role=role)
+    reg = asset_store.load_registry(project_dir, strict=False)
+    lk = reg.looks.get(look_uid)
+    ident = reg.identities.get(lk.entity_id) if lk is not None else None
+    if asset_prompt._TEMPLATE_META_LEAK_RE.search(prompt):
+        label = f"{ident.base_code} {ident.canonical_name}" if ident is not None else look_uid
+        return ctx.fail(
+            f"{label} 的 {role} 提示词仍含模板指导语或占位符，已拦截生图请求",
+            stage="asset_image", look_uid=look_uid, role=role,
+        )
+    is_derived = (role != asset_prompt.hero_role_for_kind(kind)) or (
+        lk is not None and lk.variant_type != "base"
+    )
+    ref_uris = _resolve_reference_data_uris(project_dir, look_uid, role, kind)
+    if kind == "character" and role == "back" and len(ref_uris) < 2:
+        return ctx.fail(
+            "生成背面全身（back）前需同时存在「母图 · 半身锁脸（appearance）」与「全身正面（full_body_proportion）」，"
+            "防止服化道正反穿帮；请先补齐全身正面或外部手工图生图上传",
+            stage="asset_image", look_uid=look_uid, role=role,
+        )
+    if is_derived and not ref_uris:
+        return ctx.fail(
+            f"生成衍生视角/变体造型（{role}）前需先存在可用的母图参考；请先生成或上传主母图，"
+            "或直接在外部完成图生图后上传至当前视角槽位",
+            stage="asset_image", look_uid=look_uid, role=role,
+        )
 
+    ctx.progress(0.1, "正在调用生图模型渲染视觉形象", stage="asset_image", look_uid=look_uid, role=role)
     router_inst = ProviderRouter(project_dir=project_dir)
-    image = await router_inst.generate_image(prompt=prompt, model=model or None)
+    if ref_uris:
+        image = await router_inst.generate_image(
+            prompt=prompt, size=target_size, model=model or None, reference_images=ref_uris,
+        )
+    else:
+        image = await router_inst.generate_image(
+            prompt=prompt, size=target_size, model=model or None,
+        )
 
     ctx.progress(0.8, "正在入库媒体文件", stage="asset_image", look_uid=look_uid, role=role)
     row = asset_media.ingest(
@@ -46,6 +195,7 @@ async def run_asset_image(ctx: JobContext) -> Dict[str, Any]:
         look_uid,
         role,
         provider_policy=str(payload.get("provider_policy") or "unknown"),
+        aspect_ratio=asset_prompt.aspect_ratio_for_size(target_size),
         provider="provider",
         model=model,
         prompt=prompt,

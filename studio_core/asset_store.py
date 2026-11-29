@@ -39,6 +39,7 @@ from studio_core.contracts import (
     MergeIdentityOp,
     MergeMediaPending,
     NameEntry,
+    OrganizationSpec,
     Proposal,
     RekeyLookOp,
     RemoveTraitOp,
@@ -48,6 +49,7 @@ from studio_core.contracts import (
     UpdateIdentityOp,
     UpdateLookOp,
     UpdateTraitOp,
+    UpsertOrganizationOp,
 )
 
 LIST_REL = os.path.join("assets", ".asset_list.json")
@@ -299,6 +301,12 @@ def _check_registry_invariants(reg: AssetRegistry) -> None:
     """写前硬不变量（L1-L8, I1-I3, C2），防止坏状态落盘。"""
     confirmed_names: Dict[tuple[str, str], str] = {}
     used_base_codes: set[str] = set()
+    for org_id, org in reg.organizations.items():
+        if org.org_id != org_id:
+            raise AssetValidationError(
+                f"组织键名与 org_id 不一致: {org_id} != {org.org_id}",
+                code="asset.identity.cardinality",
+            )
     for eid, ident in reg.identities.items():
         if ident.base_code in used_base_codes:
             raise AssetValidationError(f"base_code 重复: {ident.base_code}", code="asset.identity.cardinality")
@@ -736,6 +744,7 @@ def _apply_single_op(
             group_count=op_obj.group_count,
             prompt_locks=op_obj.prompt_locks,
             distinct_from=list(op_obj.distinct_from),
+            affiliation=op_obj.affiliation,
             updated_at=_now_iso(),
         )
         working.identities[ident.entity_id] = ident
@@ -751,7 +760,7 @@ def _apply_single_op(
             raise AssetValidationError(f"未知 entity_id: {op_obj.entity_id}", code="asset.identity.cardinality")
         allowed = {
             "canonical_name", "cast_ref", "no_portrait", "group_count",
-            "prompt_locks", "status", "retired_at_chapter", "distinct_from", "updated_at",
+            "prompt_locks", "status", "retired_at_chapter", "distinct_from", "affiliation", "updated_at",
         }
         bad = set(op_obj.patch.keys()) - allowed
         if bad:
@@ -836,7 +845,7 @@ def _apply_single_op(
         allowed = {
             "label", "design_text", "variation_text", "from", "from_point",
             "parent_uid", "face_ref_uid", "marks_added", "concealed_marks",
-            "conceal", "era", "fact_status", "status", "retired_at_chapter", "master_prompt", "updated_at",
+            "conceal", "era", "fact_status", "status", "retired_at_chapter", "master_prompt", "view_prompts", "updated_at",
         }
         bad = set(op_obj.patch.keys()) - allowed
         if bad:
@@ -848,6 +857,11 @@ def _apply_single_op(
         data["updated_at"] = _now_iso()
         working.looks[op_obj.look_uid] = Look.model_validate(data)
         return "look.update"
+
+    if isinstance(op_obj, UpsertOrganizationOp):
+        org = op_obj.organization.model_copy(update={"updated_at": _now_iso()})
+        working.organizations[org.org_id] = org
+        return "organization.upsert"
 
     if isinstance(op_obj, RekeyLookOp):
         lk = working.looks.get(op_obj.look_uid)

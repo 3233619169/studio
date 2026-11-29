@@ -778,6 +778,7 @@ export interface components {
     };
     /** AddIdentityOp */
     AddIdentityOp: {
+      affiliation?: components["schemas"]["CharacterAffiliation"] | null;
       /** Base Code */
       base_code: string;
       /** Canonical Name */
@@ -903,7 +904,7 @@ export interface components {
       /** Expected Revision */
       expected_revision: number;
       /** Ops */
-      ops: (components["schemas"]["AddIdentityOp"] | components["schemas"]["UpdateIdentityOp"] | components["schemas"]["AddLookOp"] | components["schemas"]["UpdateLookOp"] | components["schemas"]["RekeyLookOp"] | components["schemas"]["RetireLookOp"] | components["schemas"]["AddNameOp"] | components["schemas"]["ConfirmNameOp"] | components["schemas"]["AddMarkOp"] | components["schemas"]["ClearMarkOp"] | components["schemas"]["AddTraitOp"] | components["schemas"]["UpdateTraitOp"] | components["schemas"]["ClearTraitOp"] | components["schemas"]["RemoveTraitOp"] | components["schemas"]["MergeIdentityOp"] | components["schemas"]["SplitIdentityOp"] | components["schemas"]["SetProposalOp"])[];
+      ops: (components["schemas"]["AddIdentityOp"] | components["schemas"]["UpdateIdentityOp"] | components["schemas"]["AddLookOp"] | components["schemas"]["UpdateLookOp"] | components["schemas"]["RekeyLookOp"] | components["schemas"]["RetireLookOp"] | components["schemas"]["AddNameOp"] | components["schemas"]["ConfirmNameOp"] | components["schemas"]["AddMarkOp"] | components["schemas"]["ClearMarkOp"] | components["schemas"]["AddTraitOp"] | components["schemas"]["UpdateTraitOp"] | components["schemas"]["ClearTraitOp"] | components["schemas"]["RemoveTraitOp"] | components["schemas"]["MergeIdentityOp"] | components["schemas"]["SplitIdentityOp"] | components["schemas"]["UpsertOrganizationOp"] | components["schemas"]["SetProposalOp"])[];
       /** Plan Hash */
       plan_hash?: string | null;
     };
@@ -952,6 +953,10 @@ export interface components {
         [key: string]: {
           [key: string]: components["schemas"]["AssetMediaItemResponse"][];
         };
+      };
+      /** Organizations */
+      organizations?: {
+        [key: string]: components["schemas"]["OrganizationSpec"];
       };
       /** Proposals */
       proposals: components["schemas"]["Proposal"][];
@@ -1202,6 +1207,32 @@ export interface components {
       /** Videos Count */
       videos_count: number;
       [key: string]: unknown;
+    };
+    /** CharacterAffiliation */
+    CharacterAffiliation: {
+      /**
+       * Evidence
+       * @default
+       */
+      evidence?: string;
+      /**
+       * Membership Status
+       * @default unknown
+       * @enum {string}
+       */
+      membership_status?: "member" | "outsider" | "disguised" | "former" | "unknown";
+      /** Org Id */
+      org_id?: string | null;
+      /**
+       * Org Name
+       * @default
+       */
+      org_name?: string;
+      /**
+       * Rank
+       * @default
+       */
+      rank?: string;
     };
     /**
      * CharacterTrait
@@ -1800,6 +1831,7 @@ export interface components {
     };
     /** Identity */
     Identity: {
+      affiliation?: components["schemas"]["CharacterAffiliation"] | null;
       /** Base Code */
       base_code: string;
       /** Canonical Name */
@@ -2161,6 +2193,10 @@ export interface components {
        * @default
        */
       variation_text?: string;
+      /** View Prompts */
+      view_prompts?: {
+        [key: string]: string;
+      };
     };
     /** Mark */
     Mark: {
@@ -2270,6 +2306,78 @@ export interface components {
        */
       ok?: boolean;
       [key: string]: unknown;
+    };
+    /** OrganizationRankUniform */
+    OrganizationRankUniform: {
+      /**
+       * Accessories
+       * @default
+       */
+      accessories?: string;
+      /**
+       * Evidence
+       * @default
+       */
+      evidence?: string;
+      /**
+       * Fabric
+       * @default
+       */
+      fabric?: string;
+      /**
+       * Palette
+       * @default
+       */
+      palette?: string;
+      /** Rank */
+      rank: string;
+      /**
+       * Silhouette
+       * @default
+       */
+      silhouette?: string;
+    };
+    /** OrganizationSpec */
+    OrganizationSpec: {
+      /** Aliases */
+      aliases?: string[];
+      /**
+       * Category
+       * @default sect
+       * @enum {string}
+       */
+      category?: "sect" | "clan" | "institution" | "faction";
+      /**
+       * Chapter
+       * @default 1
+       */
+      chapter?: number;
+      /**
+       * Insignia
+       * @default
+       */
+      insignia?: string;
+      /** Name */
+      name: string;
+      /** Org Id */
+      org_id: string;
+      /**
+       * Outsider Contrast Rule
+       * @default
+       */
+      outsider_contrast_rule?: string;
+      /** Rank Uniforms */
+      rank_uniforms?: components["schemas"]["OrganizationRankUniform"][];
+      /**
+       * Updated At
+       * @default
+       */
+      updated_at?: string;
+      /**
+       * Visual Palette
+       * @default
+       */
+      visual_palette?: string;
     };
     /** PaidPreview */
     PaidPreview: {
@@ -2479,6 +2587,12 @@ export interface components {
        */
       outfit_form?: string;
       /**
+       * Prop Kind
+       * @default
+       * @enum {string}
+       */
+      prop_kind?: "physical_object" | "vfx_energy_sigil" | "worn_accessory" | "";
+      /**
        * Silhouette
        * @default
        */
@@ -2486,10 +2600,19 @@ export interface components {
       /** Source Lock Hash */
       source_lock_hash?: string | null;
       /**
+       * State Cues
+       * @default
+       */
+      state_cues?: string;
+      /**
        * Updated At
        * @default
        */
       updated_at?: string;
+      /** View Prompts */
+      view_prompts?: {
+        [key: string]: string;
+      };
       /**
        * Voice
        * @default
@@ -3424,6 +3547,8 @@ export interface components {
       four_panel_prompt?: string | null;
       /** Kind */
       kind?: string | null;
+      /** Look Uid */
+      look_uid?: string | null;
       /** Master Prompt */
       master_prompt?: string | null;
       /** Name */
@@ -3432,6 +3557,8 @@ export interface components {
       project?: string | null;
       /** Prompt */
       prompt?: string | null;
+      /** Role */
+      role?: ("appearance" | "state_view" | "location" | "location_reverse" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet") | null;
     };
     /** UpdateIdentityOp */
     UpdateIdentityOp: {
@@ -3580,6 +3707,15 @@ export interface components {
       triggers?: (("locomotion" | "standing" | "hand_action" | "speaking" | "listening" | "closeup_face" | "always")[]) | null;
       /** Visual Cue Cn */
       visual_cue_cn?: string | null;
+    };
+    /** UpsertOrganizationOp */
+    UpsertOrganizationOp: {
+      /**
+       * Op
+       * @constant
+       */
+      op: "upsert_organization";
+      organization: components["schemas"]["OrganizationSpec"];
     };
     /** ValidationError */
     ValidationError: {

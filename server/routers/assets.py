@@ -27,6 +27,7 @@ from studio_core import (
     asset_migrate,
     asset_ops,
     asset_prompt,
+    asset_render,
     asset_store,
 
     confirm_gate,
@@ -108,6 +109,8 @@ class UpdateAssetPromptRequest(BaseModel):
     four_panel_prompt: Optional[str] = None
     character_spec_prompt: Optional[str] = None
     prompt: Optional[str] = None
+    role: Optional[MediaRole] = None
+    look_uid: Optional[str] = None
     force_fields: List[str] = Field(default_factory=list,
                                     description="显式确认覆盖的 needs_input 字段")
     project: Optional[str] = None
@@ -331,6 +334,7 @@ async def get_assets_list(
         looks=list(reg.looks.values()),
         media_index=_build_media_index_response(media_idx),
         proposals=list(reg.proposals),
+        organizations=dict(reg.organizations or {}),
         diagnostics={
             "chapter": chapter_no,
 
@@ -356,6 +360,13 @@ def _translate_store_error(exc: Exception) -> HTTPException:
             detail={"code": "asset.validation.failed", "message": str(exc)},
         )
     return HTTPException(status_code=500, detail=str(exc))
+
+
+def _sync_asset_projections(project_dir: str) -> None:
+    registry = asset_store.load_registry(project_dir, strict=False)
+    for kind in ("character", "scene", "prop", "group"):
+        asset_render.render_prompt_md(project_dir, kind, registry=registry, write=True)
+    asset_render.render_wiring_projection(project_dir, registry=registry, write=True)
 
 
 def _translate_media_error(exc: Exception) -> HTTPException:
@@ -398,12 +409,15 @@ async def mutate_assets(
 ):
     target_dir = get_active_project_dir(project or drama)
     try:
-        return asset_store.mutate_batch(
+        result = asset_store.mutate_batch(
             target_dir,
             expected_revision=req.expected_revision,
             ops=req.ops,
             plan_hash=req.plan_hash,
         )
+        if any(str(op.op) in {"add_identity", "update_identity", "add_look", "update_look", "retire_look", "rekey_look"} for op in req.ops):
+            _sync_asset_projections(target_dir)
+        return result
     except Exception as exc:
         raise _translate_store_error(exc) from exc
 
@@ -439,23 +453,10 @@ def _read_text_file(path: str) -> str:
 
 
 def _load_extraction_sources(project_dir: str, current_chapter: int) -> Dict[str, str]:
-    """资产提取双通道源：原著全文切片优先，剧本作为补白上下文。
+    """资产提取双通道源：本章原著切片与剧本调度补充，绝不读取书名简介。"""
+    from studio_core import asset_prompt
 
-    修复旧链路只读 `scripts/ch-NNN.md`（剧本漏写则永远提不到）导致
-    「后续只提人名 / 第 N 章新出伤病 / 章节后段才揭示体征」全部丢失的问题：
-    - `novel`：`chapters/ch-NNN.txt` 原著主通道（无则回退 `00-原著全文.txt`）；
-    - `script`：`scripts/ch-NNN.md` 剧本补白通道（确定性规则提取仍以剧本为准）。
-    """
-    novel = ""
-    for p in (
-        os.path.join(project_dir, "chapters", f"ch-{current_chapter:03d}.txt"),
-        os.path.join(project_dir, "chapters", f"ch-{current_chapter}.txt"),
-        os.path.join(project_dir, "00-原著全文.txt"),
-    ):
-        if os.path.isfile(p):
-            novel = _read_text_file(p)
-            if novel:
-                break
+    novel = asset_prompt._load_chapter_source_text(project_dir, current_chapter)
     script = ""
     for p in (
         os.path.join(project_dir, "scripts", f"ch-{current_chapter:03d}.md"),
@@ -683,7 +684,7 @@ async def _fill_prompts(
                     )
                 else:
                     rendered, reason = asset_prompt.render_block(
-                        ident.kind, code, ident.canonical_name, block, row,
+                        ident.kind, code, ident.canonical_name, block, row, project=project_dir,
                     )
                 if rendered is None:
                     errors.append(f"{code}: {reason}")
@@ -696,15 +697,19 @@ async def _fill_prompts(
                 valid_count += 1
             if not errors:
                 return True, []
-            if accepted_rows and validation_attempts >= 3:
-                return True, []
             return False, errors[:6]
 
+        output_schema = (
+            asset_prompt.CharacterPromptBatchSchema
+            if batch == asset_prompt.PROMPT_BATCH_CHARACTER
+            else asset_prompt.ScenePropPromptBatchSchema
+        )
         agent = build_text_agent(
             router_inst.cfg,
             max_tokens=12000,
             retries=2,
             validate_fn=_validate_batch_jsonl,
+            output_schema=output_schema,
             trace_stage="asset_prompt",
             trace_gate_name="asset_prompt_batch",
             reasoning_effort=reasoning_effort or getattr(
@@ -879,34 +884,81 @@ async def unlock_asset(req: LockAssetRequest):
 @router.get("/api/assets/prompts/export")
 async def export_asset_prompts(
     chapter: int = Query(1),
-    stage: str = Query("list"),
+    stage: str = Query("prompt"),
     project: Optional[str] = Query(None),
     drama: Optional[str] = Query(None),
 ):
+    from server.core.prompt_registry import prompt_registry
+
     target_dir = get_active_project_dir(project or drama)
-    try:
-        from server.core.prompt_registry import prompt_registry
-        sys_p, user_p = prompt_registry.render_prompt(
-            "asset_character_extract",
-            {"source_text": f"第 {chapter} 章出场角色与环境描写", "character_name": "核心角色"},
-            project_dir=target_dir,
+    data = asset_list._project_registry(target_dir)
+    registry = asset_store.load_registry(target_dir, strict=False)
+    known = {"character": [], "scene": [], "prop": []}
+    for ident in registry.identities.values():
+        if ident.status != "active" or ident.merged_into or ident.kind not in known:
+            continue
+        aliases = [name.text for name in ident.names if name.kind != "canonical"]
+        known[ident.kind].append(
+            ident.base_code + " " + ident.canonical_name
+            + ("（别名：%s）" % "、".join(aliases[:4]) if aliases else "")
         )
-    except Exception:
-        sys_p = "你是一位精通视觉资产设定的总监，负责提炼短剧核心角色与场景特征。"
-        user_p = f"请为第 {chapter} 章提取视觉资产卡片。"
+    batches: List[Dict[str, Any]] = []
+    source_text = asset_prompt._load_chapter_source_text(target_dir, chapter)
+    script_text = _load_extraction_sources(target_dir, chapter)["script"]
+    if stage == "extract":
+        chunks = asset_extract.split_extraction_chunks(source_text) or [source_text]
+        for index, chunk in enumerate(chunks, 1):
+            system, user = prompt_registry.render_prompt(
+                "asset_extract_chapter",
+                {
+                    "chapter": chapter, "chunk_index": index, "chunk_total": len(chunks),
+                    "chunk_text": chunk, "script_context": script_text or "无",
+                    "known_characters": "\n".join(known["character"]) or "暂无",
+                    "known_scenes": "\n".join(known["scene"]) or "暂无",
+                    "known_props": "\n".join(known["prop"]) or "暂无",
+                    "organization_context": "\n".join(
+                        json.dumps(org.model_dump(mode="json"), ensure_ascii=False)
+                        for org in registry.organizations.values()
+                    ) or "暂无",
+                    "hints_block": "无",
+                },
+                project_dir=target_dir,
+            )
+            batches.append({
+                "batch": "extract", "items": [],
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            })
+    else:
+        targets = asset_prompt.prompt_targets(target_dir, data, chapter, force=False)
+        for batch_key, kinds in (
+            (asset_prompt.PROMPT_BATCH_CHARACTER, ("character", "group")),
+            (asset_prompt.PROMPT_BATCH_SCENE_PROP, ("scene", "prop")),
+        ):
+            selected = [item for item in targets if item["kind"] in kinds]
+            size = asset_prompt.PROMPT_BATCH_CHUNK_SIZE
+            for start in range(0, len(selected), size):
+                items = selected[start:start + size]
+                batches.append({
+                    "batch": batch_key, "items": items,
+                    "messages": asset_prompt.build_messages(target_dir, chapter, batch_key, items, data),
+                })
+    for batch in batches:
+        batch["chars"] = sum(len(str(message.get("content") or "")) for message in batch["messages"])
+    messages = batches[0]["messages"] if batches else []
     return {
         "ok": True,
         "stage": stage,
         "chapter": chapter,
-        "messages": [
-            {"role": "system", "content": sys_p},
-            {"role": "user", "content": user_p},
-        ],
-        "batches": [],
-        "batch_total": 0,
-        "chars": {"system": len(sys_p), "user": len(user_p), "total": len(sys_p) + len(user_p)},
-        "source_chars": 500,
-        "source_included_chars": 500,
+        "messages": messages,
+        "batches": batches,
+        "batch_total": len(batches),
+        "chars": {
+            "system": len(str(messages[0].get("content") or "")) if messages else 0,
+            "user": len(str(messages[1].get("content") or "")) if len(messages) > 1 else 0,
+            "total": sum(batch["chars"] for batch in batches),
+        },
+        "source_chars": len(source_text) + len(script_text),
+        "source_included_chars": len(source_text) + len(script_text),
         "source_truncated": False,
         "notes": [],
     }
@@ -914,7 +966,26 @@ async def export_asset_prompts(
 
 @router.post("/api/assets/prompts/import")
 async def import_asset_prompts(req: ImportAssetPromptRequest):
-    return {"ok": True, "chapter": req.chapter, "written": 1}
+    target_dir = get_active_project_dir(req.project or req.drama)
+    rows = asset_prompt.parse_jsonl(req.raw or "")
+    if not rows:
+        raise HTTPException(status_code=422, detail={
+            "code": "asset.import.empty", "message": "没有解析到合法 JSONL 对象",
+        })
+    data = asset_list._project_registry(target_dir)
+    counts, notes = asset_prompt.import_rows(target_dir, req.chapter, data, rows)
+    written = int(counts.get("ok") or 0)
+    failed = int(counts.get("failed") or 0)
+    if written:
+        _sync_asset_projections(target_dir)
+    return {
+        "ok": written > 0 and failed == 0,
+        "chapter": req.chapter,
+        "written": written,
+        "failed": failed,
+        "notes": notes,
+        "notes_count": len(notes),
+    }
 
 
 @router.post("/api/assets/generate-image", response_model=EnqueueResponse)
@@ -946,13 +1017,18 @@ async def generate_asset_image(req: GenerateAssetImageRequest):
         )
 
     project_dir = os.path.abspath(target_dir)
+    registry = asset_store.load_registry(target_dir, strict=False)
+    target_look = registry.looks.get(look_uid)
+    target_identity = registry.identities.get(target_look.entity_id) if target_look else None
+    prompt = str(req.prompt or "").strip()
     role = str(req.role)
+    look_uid = req.look_uid or ""
     payload = {
         "handler": "asset_image",
         "project_dir": project_dir,
         "look_uid": look_uid,
         "role": role,
-        "prompt": req.prompt,
+        "prompt": prompt,
         "prompt_sha": req.prompt_sha,
         "model": req.model,
         "attempt": int(req.attempt),
@@ -967,7 +1043,9 @@ async def generate_asset_image(req: GenerateAssetImageRequest):
         project=os.path.basename(project_dir),
         payload=payload,
         client_request_id=req.client_request_id,
-        message=f"资产生图: {look_uid}",
+        message=f"资产生图: {look_uid}" if role == asset_prompt.hero_role_for_kind(
+            target_identity.kind if target_identity else "character"
+        ) else f"资产生图: {look_uid} ({role})",
         max_attempts=1,
         kind="image",
         active_dedupe_key=f"asset_image:{os.path.basename(project_dir)}:{look_uid}:{role}",
@@ -1249,9 +1327,16 @@ async def update_asset_prompt(req: UpdateAssetPromptRequest):
             "fields": ["prompt"],
         })
 
+    if req.role and req.role not in asset_media.ROLE_ALLOWED_BY_KIND.get(kind, frozenset()):
+        raise HTTPException(status_code=422, detail={
+            "code": "asset.validation.failed",
+            "message": f"role={req.role} 不适用于 kind={kind}",
+        })
+    hero_role = asset_prompt.hero_role_for_kind(kind)
+    is_hero = req.role is None or req.role == hero_role
     validation = validate_asset_prompt(target_dir, req.code, name, kind, body)
     missing = [f for f in validation["needs_input"] if f not in set(req.force_fields or [])]
-    if missing:
+    if is_hero and missing:
         raise HTTPException(status_code=422, detail={
             "code": "asset.needs_input",
             "message": "这些字段必须来自原文/资产卡，不能用生成内容替代",
@@ -1261,16 +1346,19 @@ async def update_asset_prompt(req: UpdateAssetPromptRequest):
 
     try:
         result = asset_prompt.write_prompt_section(
-            target_dir, kind, name, req.code, validation["text"]
+            target_dir, kind, name, req.code, validation["text"], role=req.role, look_uid=req.look_uid
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    _sync_asset_projections(target_dir)
     return {
         "ok": True,
         "code": req.code,
         "kind": kind,
         "name": name,
+        "role": req.role or hero_role,
+        "look_uid": req.look_uid,
         "file": os.path.relpath(result["path"], target_dir).replace("\\", "/"),
         "upsert": {
             "created_block": result["created_block"],

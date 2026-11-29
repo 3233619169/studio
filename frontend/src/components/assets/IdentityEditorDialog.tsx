@@ -30,9 +30,11 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import type {
   AssetBatchMutationRequest,
+  RegistryAffiliation,
   RegistryCharacterTrait,
   RegistryIdentity,
   RegistryNameEntry,
+  RegistryOrganization,
 } from "@/types"
 
 const KIND_OPTIONS: Array<{ value: RegistryIdentity["kind"]; label: string }> = [
@@ -59,6 +61,14 @@ const TRAIT_CATEGORY_OPTIONS: Array<{
 
 const BASE_CODE_PATTERN = /^(CHR|SCN|PRP|GRP|VOICE)-\d{3}$/
 
+const MEMBERSHIP_OPTIONS: Array<{ value: NonNullable<RegistryAffiliation["membership_status"]>; label: string }> = [
+  { value: "member", label: "成员 (member)" },
+  { value: "outsider", label: "外来者 (outsider)" },
+  { value: "disguised", label: "伪装 (disguised)" },
+  { value: "former", label: "前成员 (former)" },
+  { value: "unknown", label: "未知 (unknown)" },
+]
+
 export interface IdentityEditorDialogProps {
   open: boolean
   project: string
@@ -66,6 +76,7 @@ export interface IdentityEditorDialogProps {
   /** 传入身份进入编辑模式；传 null 进入新增身份模式 */
   identity: RegistryIdentity | null
   identities: RegistryIdentity[]
+  organizations?: Record<string, RegistryOrganization>
   onOpenChange: (open: boolean) => void
   onSaved?: (newRevision: number) => Promise<void> | void
 }
@@ -80,6 +91,7 @@ export function IdentityEditorDialog({
   revision,
   identity,
   identities,
+  organizations = {},
   onOpenChange,
   onSaved,
 }: IdentityEditorDialogProps) {
@@ -112,6 +124,11 @@ export function IdentityEditorDialog({
   const [clearChapter, setClearChapter] = React.useState(1)
   const [behaviorCn, setBehaviorCn] = React.useState("")
   const [behaviorEn, setBehaviorEn] = React.useState("")
+  const [affiliationOrgKey, setAffiliationOrgKey] = React.useState("__none__")
+  const [affiliationOrgName, setAffiliationOrgName] = React.useState("")
+  const [affiliationRank, setAffiliationRank] = React.useState("")
+  const [affiliationStatus, setAffiliationStatus] = React.useState<NonNullable<RegistryAffiliation["membership_status"]>>("unknown")
+  const [affiliationEvidence, setAffiliationEvidence] = React.useState("")
 
   React.useEffect(() => {
     if (!open) return
@@ -140,6 +157,13 @@ export function IdentityEditorDialog({
     setClearChapter(1)
     setBehaviorCn(identity?.prompt_locks?.behavior_cn ?? "")
     setBehaviorEn(identity?.prompt_locks?.behavior_en ?? "")
+    const affiliation = identity?.affiliation
+    const knownOrg = affiliation?.org_id && organizations[affiliation.org_id] ? affiliation.org_id : ""
+    setAffiliationOrgKey(knownOrg || (affiliation?.org_name ? "__custom__" : "__none__"))
+    setAffiliationOrgName(affiliation?.org_name ?? "")
+    setAffiliationRank(affiliation?.rank ?? "")
+    setAffiliationStatus(affiliation?.membership_status ?? "unknown")
+    setAffiliationEvidence(affiliation?.evidence ?? "")
   }, [
     open,
     identity?.entity_id,
@@ -147,6 +171,11 @@ export function IdentityEditorDialog({
     revision,
     identity?.prompt_locks?.behavior_cn,
     identity?.prompt_locks?.behavior_en,
+    identity?.affiliation?.org_id,
+    identity?.affiliation?.org_name,
+    identity?.affiliation?.rank,
+    identity?.affiliation?.membership_status,
+    identity?.affiliation?.evidence,
   ])
 
   const mergeTargets = React.useMemo(
@@ -408,6 +437,47 @@ export function IdentityEditorDialog({
         },
       }],
       "已保存行为锁（fact_status=confirmed，重跑提取不再覆盖）",
+      false,
+    )
+  }
+
+  const handleAffiliationOrgChange = (key: string) => {
+    setAffiliationOrgKey(key)
+    if (key === "__none__") {
+      setAffiliationOrgName("")
+      setAffiliationRank("")
+      setAffiliationStatus("unknown")
+      setAffiliationEvidence("")
+      return
+    }
+    if (key !== "__custom__") {
+      const organization = organizations[key]
+      setAffiliationOrgName(organization?.name ?? "")
+    }
+  }
+
+  const handleSaveAffiliation = () => {
+    if (!identity) return
+    const organization = affiliationOrgKey !== "__none__" && affiliationOrgKey !== "__custom__"
+      ? organizations[affiliationOrgKey]
+      : null
+    const orgName = organization?.name ?? affiliationOrgName.trim()
+    const hasAffiliation = affiliationOrgKey !== "__none__" && Boolean(
+      orgName || affiliationRank.trim() || affiliationStatus !== "unknown" || affiliationEvidence.trim(),
+    )
+    const affiliation: RegistryAffiliation | null = hasAffiliation
+      ? {
+          org_id: organization?.org_id ?? null,
+          org_name: orgName,
+          rank: affiliationRank.trim(),
+          membership_status: affiliationStatus,
+          evidence: affiliationEvidence.trim(),
+        }
+      : null
+    void runMutation(
+      "affiliation",
+      [{ op: "update_identity", entity_id: identity.entity_id, patch: { affiliation } }],
+      affiliation ? "已保存组织归属" : "已清除组织归属",
       false,
     )
   }
@@ -692,6 +762,80 @@ export function IdentityEditorDialog({
                   </p>
                 ) : null}
               </div>
+
+              {identity.kind === "character" ? (
+                <div className="space-y-1.5 rounded border border-border/50 bg-muted/15 p-2">
+                  <div className="font-medium text-muted-foreground">所属组织 / 宗门 / 家族（affiliation）</div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <Label htmlFor="identity-affiliation-org" className="text-ui-micro">组织</Label>
+                      <Select value={affiliationOrgKey} onValueChange={handleAffiliationOrgChange}>
+                        <SelectTrigger id="identity-affiliation-org" className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none__">无归属</SelectItem>
+                          {Object.entries(organizations).map(([orgId, organization]) => (
+                            <SelectItem key={orgId} value={orgId}>{organization.name}</SelectItem>
+                          ))}
+                          <SelectItem value="__custom__">手动填写组织名</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="identity-affiliation-rank" className="text-ui-micro">阶层 (rank)</Label>
+                      <Input
+                        id="identity-affiliation-rank"
+                        value={affiliationRank}
+                        onChange={(event) => setAffiliationRank(event.target.value)}
+                        placeholder="如：杂役弟子"
+                      />
+                    </div>
+                  </div>
+                  {affiliationOrgKey === "__custom__" ? (
+                    <div className="space-y-1">
+                      <Label htmlFor="identity-affiliation-org-name" className="text-ui-micro">组织名称</Label>
+                      <Input
+                        id="identity-affiliation-org-name"
+                        value={affiliationOrgName}
+                        onChange={(event) => setAffiliationOrgName(event.target.value)}
+                        placeholder="如：玄天宗"
+                      />
+                    </div>
+                  ) : null}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <Label className="text-ui-micro">成员身份 (membership_status)</Label>
+                      <Select
+                        value={affiliationStatus}
+                        onValueChange={(value) => setAffiliationStatus(value as NonNullable<RegistryAffiliation["membership_status"]>)}
+                      >
+                        <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {MEMBERSHIP_OPTIONS.map((option) => (
+                            <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="identity-affiliation-evidence" className="text-ui-micro">原文依据 (evidence)</Label>
+                      <Input
+                        id="identity-affiliation-evidence"
+                        value={affiliationEvidence}
+                        onChange={(event) => setAffiliationEvidence(event.target.value)}
+                        placeholder="本章原著出处句"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <Button variant="outline" onClick={handleSaveAffiliation} disabled={busy} className="cursor-pointer">
+                      {busyAction === "affiliation" ? <Spinner className="size-3.5" /> : null}
+                      保存归属
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
 
               {identity.kind === "character" ? (
                 <div className="space-y-1.5 rounded border border-border/50 bg-muted/15 p-2">
