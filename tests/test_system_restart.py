@@ -65,33 +65,49 @@ def test_dev_reload_marker_detects_mode_without_env(monkeypatch, tmp_path):
     assert system._dev_reload_enabled() is False
 
 
-def test_restart_worker_requests_idle_worker_restart(monkeypatch):
+def test_restart_worker_only_issues_marker_and_command(monkeypatch):
+    """API 只下命令，绝不杀进程：硬杀阶梯归独立监督器。"""
     online = [{"worker_id": "worker-a", "pid": 43210, "hostname": "remote", "active_count": 0}]
     requested = []
-    signaled = []
+    commands = []
     monkeypatch.setattr(system, "workers_online", lambda: online)
     monkeypatch.setattr(system, "list_jobs", lambda **_kwargs: ([], 0))
     monkeypatch.setattr(system.worker_supervisor, "request_worker_restart", lambda ids: requested.append(ids))
-    monkeypatch.setattr(system.worker_supervisor, "note_worker_restart", lambda: None)
-    monkeypatch.setattr(system, "_signal_local_worker_processes", lambda workers: signaled.append(workers))
+    monkeypatch.setattr(system.worker_supervisor, "request_restart_command", lambda reason: commands.append(reason))
+    monkeypatch.setattr(system.worker_supervisor, "auto_spawn_enabled", lambda: True) 
 
     response = asyncio.run(system.restart_worker())
 
-    assert response == {
-        "ok": True,
-        "restarting": True,
-        "worker_count": 1,
-        "message": "Worker 重启已请求；API 与页面保持在线",
-    }
+    assert response["ok"] is True
+    assert response["restarting"] is True
+    assert response["worker_count"] == 1
+    assert response["worker_state"] == "stopping"
     assert requested == [["worker-a"]]
-    assert signaled == [online]
+    assert commands == ["api"]
     assert job_submit.worker_restart_pending() is False
+
+
+def test_restart_worker_skips_command_when_spawn_disabled(monkeypatch):
+    """外部编排（compose/systemd）托管 worker 时只写标记，不留无主命令文件。"""
+    monkeypatch.setattr(system, "workers_online", lambda: [{"worker_id": "worker-a", "pid": 43210}])
+    monkeypatch.setattr(system, "list_jobs", lambda **_kwargs: ([], 0))
+    monkeypatch.setattr(system.worker_supervisor, "request_worker_restart", lambda _ids: None)
+    monkeypatch.setattr(
+        system.worker_supervisor,
+        "request_restart_command",
+        lambda _reason: pytest.fail("未启用自愈时不得下重启命令"),
+    )
+    monkeypatch.setattr(system.worker_supervisor, "auto_spawn_enabled", lambda: False)
+
+    response = asyncio.run(system.restart_worker())
+
+    assert response["worker_state"] == "stopping"
 
 
 def test_restart_worker_rejects_nonempty_queue_and_clears_gate(monkeypatch):
     monkeypatch.setattr(system, "workers_online", lambda: [{"worker_id": "worker-a", "pid": 43210}])
     monkeypatch.setattr(system, "list_jobs", lambda status, limit: ([{"id": "job-1"}], 1) if status == "queued" else ([], 0))
-    monkeypatch.setattr(system, "_signal_local_worker_processes", lambda _workers: pytest.fail("非空队列不得停止 Worker"))
+    monkeypatch.setattr(system, "workers_online", lambda: [{"worker_id": "worker-a", "pid": 43210}])
     monkeypatch.setattr(system.worker_supervisor, "request_worker_restart", lambda _ids: pytest.fail("非空队列不得写重启标记"))
 
     with pytest.raises(HTTPException) as exc:

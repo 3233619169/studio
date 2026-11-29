@@ -2678,10 +2678,36 @@
             "title": "Worker Ids",
             "type": "array"
           },
+          "worker_managed": {
+            "default": false,
+            "title": "Worker Managed",
+            "type": "boolean"
+          },
           "worker_online": {
             "default": false,
             "title": "Worker Online",
             "type": "boolean"
+          },
+          "worker_restarts": {
+            "default": 0,
+            "title": "Worker Restarts",
+            "type": "integer"
+          },
+          "worker_since": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Since"
+          },
+          "worker_state": {
+            "default": "unknown",
+            "title": "Worker State",
+            "type": "string"
           }
         },
         "required": [
@@ -7722,6 +7748,11 @@
           "worker_count": {
             "title": "Worker Count",
             "type": "integer"
+          },
+          "worker_state": {
+            "default": "stopping",
+            "title": "Worker State",
+            "type": "string"
           }
         },
         "required": [
@@ -13479,7 +13510,7 @@
     },
     "/api/system/restart-worker": {
       "post": {
-        "description": "仅在台账为空时重启 Worker；新提交在切换窗口内熔断，防止重复付费。",
+        "description": "请求监督器优雅重启 Worker（不在 API 里杀进程）。\n\n三级阶梯全部由 ``server.supervisor`` 执行：worker 读取标记停领新任务 →\n排空窗口 → 仍未退出才 terminate/kill → 子进程退出事件触发立即补位。\nAPI 只做两件事：闸门校验 + 下命令，请求不阻塞、不硬杀。",
         "operationId": "restart_worker_api_system_restart_worker_post",
         "responses": {
           "200": {

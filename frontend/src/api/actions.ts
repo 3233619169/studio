@@ -1166,6 +1166,11 @@ export const api = {
       worker_online?: boolean
       worker_count?: number
       worker_ids?: string[]
+      // 监督器状态机（v2）：心跳有 15s 窗口滞后，重启进度以这里为准。
+      worker_state?: string
+      worker_since?: number
+      worker_restarts?: number
+      worker_managed?: boolean
     }>(
       '/api/system/health',
     )
@@ -1176,7 +1181,13 @@ export const api = {
     )
   },
   restartWorker() {
-    return post<{ ok: boolean; restarting: boolean; worker_count: number; message?: string }>(
+    return post<{
+      ok: boolean
+      restarting: boolean
+      worker_count: number
+      message?: string
+      worker_state?: string
+    }>(
       '/api/system/restart-worker',
     )
   },

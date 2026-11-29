@@ -664,7 +664,11 @@ export interface paths {
   "/api/system/restart-worker": {
     /**
      * Restart Worker
-     * @description 仅在台账为空时重启 Worker；新提交在切换窗口内熔断，防止重复付费。
+     * @description 请求监督器优雅重启 Worker（不在 API 里杀进程）。
+     *
+     * 三级阶梯全部由 ``server.supervisor`` 执行：worker 读取标记停领新任务 →
+     * 排空窗口 → 仍未退出才 terminate/kill → 子进程退出事件触发立即补位。
+     * API 只做两件事：闸门校验 + 下命令，请求不阻塞、不硬杀。
      */
     post: operations["restart_worker_api_system_restart_worker_post"];
   };
@@ -1784,10 +1788,27 @@ export interface components {
       /** Worker Ids */
       worker_ids?: string[];
       /**
+       * Worker Managed
+       * @default false
+       */
+      worker_managed?: boolean;
+      /**
        * Worker Online
        * @default false
        */
       worker_online?: boolean;
+      /**
+       * Worker Restarts
+       * @default 0
+       */
+      worker_restarts?: number;
+      /** Worker Since */
+      worker_since?: number | null;
+      /**
+       * Worker State
+       * @default unknown
+       */
+      worker_state?: string;
       [key: string]: unknown;
     };
     /** HubData */
@@ -3822,6 +3843,11 @@ export interface components {
       restarting: boolean;
       /** Worker Count */
       worker_count: number;
+      /**
+       * Worker State
+       * @default stopping
+       */
+      worker_state?: string;
       [key: string]: unknown;
     };
   };
@@ -6668,7 +6694,11 @@ export interface operations {
   };
   /**
    * Restart Worker
-   * @description 仅在台账为空时重启 Worker；新提交在切换窗口内熔断，防止重复付费。
+   * @description 请求监督器优雅重启 Worker（不在 API 里杀进程）。
+   *
+   * 三级阶梯全部由 ``server.supervisor`` 执行：worker 读取标记停领新任务 →
+   * 排空窗口 → 仍未退出才 terminate/kill → 子进程退出事件触发立即补位。
+   * API 只做两件事：闸门校验 + 下命令，请求不阻塞、不硬杀。
    */
   restart_worker_api_system_restart_worker_post: {
     responses: {

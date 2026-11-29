@@ -243,6 +243,12 @@ class HealthResponse(ApiModel):
     worker_online: bool = False
     worker_count: int = 0
     worker_ids: List[str] = Field(default_factory=list)
+    # 监督器状态机（starting/running/stopping/stopped/failed/external/unknown）。
+    # 心跳有 15s 窗口滞后，重启进度必须以这里为准；READY 语义同样由它承载。
+    worker_state: str = "unknown"
+    worker_since: Optional[float] = None
+    worker_restarts: int = 0
+    worker_managed: bool = False
 
 
 class RestartResponse(ApiModel):
@@ -257,6 +263,8 @@ class WorkerRestartResponse(ApiModel):
     restarting: bool
     worker_count: int
     message: str
+    # 请求被接受时的状态机相位：客户端应轮询 health 直到 running。
+    worker_state: str = "stopping"
 
 
 class AuthMeResponse(ApiModel):

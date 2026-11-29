@@ -11,7 +11,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { api } from "@/api/actions"
-import { restartWarningOf } from "@/lib/serviceRestart"
+import { restartWarningOf, workerStateLabel } from "@/lib/serviceRestart"
 
 export interface RestartServiceDialogProps {
   open: boolean
@@ -19,6 +19,8 @@ export interface RestartServiceDialogProps {
   restarting: boolean
   onConfirm: () => void
   target?: "api" | "worker"
+  /** 重启中的状态机相位（stopping/starting/…），用于显示进度代替笼统的「正在重启」。 */
+  phase?: string
 }
 
 export function RestartServiceDialog({
@@ -27,6 +29,7 @@ export function RestartServiceDialog({
   restarting,
   onConfirm,
   target = "api",
+  phase,
 }: RestartServiceDialogProps) {
   const [runningWarning, setRunningWarning] = React.useState<"busy" | "idle">("idle")
 
@@ -90,7 +93,13 @@ export function RestartServiceDialog({
         <AlertDialogFooter className="-mx-6 -mb-6 mt-2 border-t border-border/60 bg-muted/20 px-6 py-3.5 rounded-b-2xl sm:justify-end items-center gap-2">
           <AlertDialogCancel disabled={restarting}>取消</AlertDialogCancel>
           <AlertDialogAction disabled={restarting} onClick={() => onConfirm()} className="shadow-xs">
-            {restarting ? "正在重启…" : workerTarget ? "重启 Worker" : "重启并刷新"}
+            {restarting
+              ? workerTarget && phase
+                ? workerStateLabel(phase) + "…"
+                : "正在重启…"
+              : workerTarget
+                ? "重启 Worker"
+                : "重启并刷新"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

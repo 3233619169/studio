@@ -93,6 +93,9 @@ def _isolate_workspace_state(monkeypatch, tmp_path):
     """
     monkeypatch.setenv("STUDIO_WORKSPACE_ROOT", str(tmp_path / "ws_root"))
     monkeypatch.setenv("STUDIO_ALLOW_EXTERNAL_PROJECTS", "1")
+    # TestClient 会跑 lifespan，lifespan 会「保证监督器进程存在」；测试里
+    # 绝不能为了一条健康检查用例把真实 supervisor / worker 拉起来。
+    monkeypatch.setenv("STUDIO_DISABLE_WORKER_SUPERVISION", "1")
     yield
 
 

@@ -342,6 +342,30 @@ async def _run_claimed(job: Dict[str, Any], worker_id: str, db_path: Optional[st
         )
 
 
+def _install_stop_handlers(loop: asyncio.AbstractEventLoop, stop: asyncio.Event) -> None:
+    """把「要求我停」的三种入口统一收束到 stop 事件。
+
+    Windows 上 ``loop.add_signal_handler`` 不可用（NotImplementedError），
+    ``os.kill(SIGTERM)`` 又会被翻译成 TerminateProcess；唯一能用的优雅入口
+    是控制台 CTRL_BREAK（``signal.SIGBREAK``）。既然事件循环跑在主线程，
+    信号处理器只做 ``call_soon_threadsafe``，不在处理器里跑业务逻辑。
+    """
+    candidates = [signal.SIGINT, signal.SIGTERM]
+    sigbreak = getattr(signal, "SIGBREAK", None)
+    if sigbreak is not None:
+        candidates.append(sigbreak)
+    for sig in candidates:
+        try:
+            loop.add_signal_handler(sig, stop.set)
+            continue
+        except (NotImplementedError, RuntimeError, ValueError):
+            pass
+        try:
+            signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop.set))
+        except (OSError, ValueError, RuntimeError):
+            continue
+
+
 async def run_pool(
     worker_id: str,
     poll_interval: float = 1.0,
@@ -355,6 +379,8 @@ async def run_pool(
     in_flight: Dict[str, asyncio.Task[Any]] = {}
     kinds: Dict[str, str] = {}
     stop = stop_event or asyncio.Event()
+    loop = asyncio.get_running_loop()
+    _install_stop_handlers(loop, stop)
 
     logger.info("worker %s started (pools=%s)", worker_id, limits)
     last_worker_beat = 0.0

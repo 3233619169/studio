@@ -751,6 +751,7 @@ export function OneClickShell({
         restarting={workerRestart.restarting}
         onConfirm={() => void workerRestart.requestRestart()}
         target="worker"
+        phase={workerRestart.phase}
       />
 
       <CommandDialog open={commandOpen} onOpenChange={setCommandOpen}>

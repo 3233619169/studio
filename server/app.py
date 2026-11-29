@@ -97,15 +97,20 @@ def _is_public(path: str) -> bool:
 
 @contextlib.asynccontextmanager
 async def _lifespan(_: FastAPI):
-    """API 存活期间运行 Worker 自愈监督循环；关闭时立即收敛，不拖慢退出。"""
+    """API 只负责「保证监督器存在」，不再自己扮演监督器。
+
+    监督器是独立进程（server.supervisor），比 API 活得久；API 被 uvicorn
+    ``--reload`` 重启时 worker 依旧被看护，重启也只补位、不重置状态机。
+    """
     stop = asyncio.Event()
-    loop_task = asyncio.create_task(worker_supervisor.run_supervisor_loop(stop))
+    worker_supervisor.ensure_supervisor_process()
+    guard_task = asyncio.create_task(worker_supervisor.run_lifespan_guard(stop))
     try:
         yield
     finally:
         stop.set()
         with contextlib.suppress(asyncio.TimeoutError, asyncio.CancelledError):
-            await asyncio.wait_for(loop_task, timeout=2.0)
+            await asyncio.wait_for(guard_task, timeout=2.0)
 
 
 def create_app() -> FastAPI:
@@ -188,6 +193,7 @@ def create_app() -> FastAPI:
     @app.get("/api/health", response_model=HealthResponse, include_in_schema=False)
     async def health():
         online = workers_online()
+        worker = worker_supervisor.effective_worker_state(online)
         return {
             "ok": True,
             "auth_enabled": settings.auth_enabled,
@@ -196,6 +202,10 @@ def create_app() -> FastAPI:
             "worker_online": bool(online),
             "worker_count": len(online),
             "worker_ids": [worker["worker_id"] for worker in online],
+            "worker_state": worker["state"],
+            "worker_since": worker["since"],
+            "worker_restarts": worker["restart_count"],
+            "worker_managed": worker["managed"],
         }
 
     _OBJECT_FILENAME_RE = re.compile(r"^[0-9a-f]{64}\.(png|jpg|jpeg|webp|bmp|tiff|gif)$")

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { hasServiceRecovered, hasWorkerRestarted, restartWarningOf, type ServiceHealthSnapshot } from "@/lib/serviceRestart"
+import { hasServiceRecovered, hasWorkerRestarted, restartWarningOf, workerStateLabel, type ServiceHealthSnapshot } from "@/lib/serviceRestart"
 
 /**
  * 重启判定纯函数单测（plan.md §3.1 T1 验收口径）。
@@ -114,5 +114,47 @@ describe("restartWarningOf 任务强警告判定", () => {
     // Number.isFinite(x) && x > 0，正非整数（如 2.5）满足判定式；
     // 以判定式为准：> 0 即「有任务在跑」，强警告更安全
     expect(restartWarningOf(2.5)).toBe("busy")
+  })
+})
+describe("hasWorkerRestarted 状态机优先（v2）", () => {
+  it("starting/stopping 一律不判定恢复，即使心跳已出现新 id", () => {
+    const health = { ok: true, worker_online: true, worker_ids: ["worker-b"], worker_state: "starting" }
+    expect(hasWorkerRestarted(["worker-a"], health)).toBe(false)
+    expect(hasWorkerRestarted(["worker-a"], { ...health, worker_state: "stopping" })).toBe(false)
+    expect(hasWorkerRestarted(["worker-a"], { ...health, worker_state: "failed" })).toBe(false)
+  })
+
+  it("running 且出现新 id → 判定恢复", () => {
+    expect(
+      hasWorkerRestarted(["worker-a"], {
+        ok: true,
+        worker_online: true,
+        worker_ids: ["worker-b"],
+        worker_state: "running",
+      }),
+    ).toBe(true)
+  })
+
+  it("external（外部/容器 worker）同样算可用", () => {
+    expect(
+      hasWorkerRestarted([], { ok: true, worker_online: true, worker_ids: ["worker-a"], worker_state: "external" }),
+    ).toBe(true)
+  })
+
+  it("缺少 worker_state 时退回 v1 的 id 判据（老后端兼容）", () => {
+    expect(hasWorkerRestarted(["worker-a"], { ok: true, worker_online: true, worker_ids: ["worker-b"] })).toBe(true)
+  })
+})
+
+describe("workerStateLabel 相位文案", () => {
+  it("六个相位与未知值都有中文标签", () => {
+    expect(workerStateLabel("starting")).toBe("正在启动")
+    expect(workerStateLabel("running")).toBe("已就绪")
+    expect(workerStateLabel("stopping")).toBe("正在排空任务")
+    expect(workerStateLabel("stopped")).toBe("已停止，等待补位")
+    expect(workerStateLabel("failed")).toBe("启动失败，正在按退避重试")
+    expect(workerStateLabel("external")).toBe("外部 Worker 运行中")
+    expect(workerStateLabel(undefined)).toBe("状态未知")
+    expect(workerStateLabel("weird")).toBe("状态未知")
   })
 })

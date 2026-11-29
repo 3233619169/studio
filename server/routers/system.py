@@ -4,8 +4,6 @@
 from __future__ import annotations
 
 import os
-import signal
-import socket
 import sys
 import threading
 import time
@@ -114,25 +112,6 @@ async def get_pipeline_manifest(
     }
 
 
-def _signal_local_worker_processes(workers: List[Dict[str, Any]]) -> None:
-    local_hostname = socket.gethostname()
-    errors = []
-    for worker in workers:
-        if worker.get("hostname") != local_hostname:
-            continue
-        pid = int(worker.get("pid") or 0)
-        if pid <= 0 or pid == os.getpid():
-            continue
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            continue
-        except OSError as exc:
-            errors.append(f"pid={pid}: {exc}")
-    if errors:
-        raise RuntimeError("；".join(errors))
-
-
 @router.post("/api/system/restart", response_model=RestartResponse)
 async def restart_system():
     """请求 API 进程退出并由启动器重启。
@@ -162,7 +141,12 @@ async def restart_system():
 
 @router.post("/api/system/restart-worker", response_model=WorkerRestartResponse)
 async def restart_worker():
-    """仅在台账为空时重启 Worker；新提交在切换窗口内熔断，防止重复付费。"""
+    """请求监督器优雅重启 Worker（不在 API 里杀进程）。
+
+    三级阶梯全部由 ``server.supervisor`` 执行：worker 读取标记停领新任务 →
+    排空窗口 → 仍未退出才 terminate/kill → 子进程退出事件触发立即补位。
+    API 只做两件事：闸门校验 + 下命令，请求不阻塞、不硬杀。
+    """
     with _worker_restart_lock:
         if job_submit.worker_restart_pending():
             raise HTTPException(status_code=409, detail="Worker 重启已在进行中")
@@ -182,15 +166,20 @@ async def restart_worker():
                 )
 
             worker_ids = [worker["worker_id"] for worker in online]
+            # 第一级：worker 侧停机标记。本机 worker 与 compose 容器里的 worker
+            # 都靠它实现「停领新任务 + 排空」，不依赖任何平台特有的 kill 语义。
             worker_supervisor.request_worker_restart(worker_ids)
-            worker_supervisor.note_worker_restart()
-            _signal_local_worker_processes(online)
+            # 把「排空超时后的强杀 + 补位」交给独立监督器；Docker 部署由
+            # compose 的 restart 策略接管，因此不写命令（避免留下无主命令文件）。
+            if worker_supervisor.auto_spawn_enabled():
+                worker_supervisor.request_restart_command("api")
 
             return {
                 "ok": True,
                 "restarting": True,
                 "worker_count": len(online),
-                "message": "Worker 重启已请求；API 与页面保持在线",
+                "worker_state": "stopping",
+                "message": "Worker 正在优雅重启：先停止领取新任务，排空后立即补位（进度见状态栏）",
             }
         except HTTPException:
             raise
