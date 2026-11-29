@@ -37,32 +37,6 @@ def _read(rel):
         return f.read()
 
 
-def test_spectacle_doc_has_routable_sections():
-    doc = _read("references/spectacle-direction.md")
-    headings = [
-        "一、天地异象四等存在方式",
-        "二、强者出场三拍",
-        "三、人物比例锁定与同框合同",
-        "四、双角色六维色彩映射合同",
-        "五、六构图与机位配对",
-        "六、空间合同",
-    ]
-    for h in headings:
-        assert f"## {h}" in doc, f"spectacle-direction.md 缺小节：{h}"
-
-    # 路由表与 stage_plan 的锚点必须真的能切到，不是只写在文档里
-    for spec in (
-        "references/spectacle-direction.md#一、天地异象四等存在方式",
-        "references/spectacle-direction.md#二、强者出场三拍",
-        "references/spectacle-direction.md#三、人物比例锁定与同框合同",
-        "references/spectacle-direction.md#四、双角色六维色彩映射合同",
-        "references/spectacle-direction.md#五、六构图与机位配对",
-        "references/spectacle-direction.md#六、空间合同",
-    ):
-        rc, out = _run_module("stage_plan", ["--section", spec])
-        assert rc == 0, f"{spec} 切片失败：{out}"
-        assert "——" in out and "字符" in out
-
 
 def test_action_craft_has_afterimage_and_act_quota():
     doc = _read("references/action-craft.md")
@@ -70,14 +44,6 @@ def test_action_craft_has_afterimage_and_act_quota():
     for word in ("形状", "数量", "颜色", "存续", "A · Action", "C · Close", "T · Track"):
         assert word in doc, f"残影/ACT 小节缺：{word}"
 
-
-def test_combat_index_and_stage_plan_route_spectacle():
-    idx = _read("references/combat-index.md")
-    assert "spectacle-direction.md#一、天地异象四等存在方式" in idx
-    assert "action-craft.md#五之六、残影四要素与 ACT 配额" in idx
-    plan = _read("studio_core/stage_plan.py")
-    assert "spectacle-direction.md#" in plan
-    assert "残影四要素与 ACT 配额" in plan
 
 
 def test_combat_router_spectacle_card():

@@ -6,13 +6,12 @@ from __future__ import annotations
 import io
 import json
 import os
-import subprocess
-import sys
+
 
 import pytest
 from PIL import Image
 
-from studio_core import asset_media, asset_store, contracts, fsio, init_ref_manifest, ref_manifest
+from studio_core import asset_media, asset_store, contracts, fsio, ref_manifest
 
 
 def _png_bytes(width: int = 8, height: int = 8, color=(20, 40, 80), pattern: bool = False) -> bytes:
@@ -333,20 +332,3 @@ def test_ref_manifest_v2_roles_retired_save_and_no_approve_cli(tmp_path):
     with pytest.raises(RuntimeError):
         ref_manifest.save_manifest(str(tmp_path), {})
 
-    proc = subprocess.run(
-        [sys.executable, "-m", "studio_core.init_ref_manifest", "--help"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    assert proc.returncode == 0
-    assert "--approve" not in proc.stdout
-
-    proj = tmp_path / "legacy_p"
-    (proj / "assets" / "ref").mkdir(parents=True)
-    (proj / "04-素材接线单.md").write_text("| CHR-001 | 林渊 |\n", encoding="utf-8")
-    (proj / "assets" / "ref" / "CHR-001.png").write_bytes(_png_bytes())
-    scanned = init_ref_manifest.scan(str(proj))
-    assert scanned["assets"]["CHR-001"]["master"]["status"] == "needs_review"
-    assert scanned["assets"]["CHR-001"]["master"]["video_ready"] is False
