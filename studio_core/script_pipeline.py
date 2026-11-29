@@ -15,8 +15,8 @@
     逐字段兑现」，这些判据必须有一处唯一真源。
 
 设计约束：
-- **纯标准库、零项目内 import**：``gate_engine`` 顶层拉起 build_h3 / check_script
-  等整条渲染链，契约层若依赖它会形成 import 环；这里自带两行原子写。
+- **不依赖渲染链**：``gate_engine`` 顶层拉起 build_h3 / check_script
+  等整条渲染链，契约层若依赖它会形成 import 环；落盘只走零回边的 fsio 叶子。
 - 状态文件 `script_pipeline_state.json` 与六阶段推进已退役：Web 生产链只读剧本门，
   不再维护「整章锁定才能出分镜」的旧状态机。
 - 只加字段、不删字段：存量项目与 golden 不需重算。
@@ -35,14 +35,6 @@ import tempfile
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 
-def _read_text(path: str) -> str:
-    """读文本，失败返回空串（实现在 `fsio.read_text`）。"""
-    return fsio.read_text(path, swallow_decode=True)
-
-
-def _write_atomic(path: str, text: str) -> None:
-    """原子写：实现在 `fsio.write_atomic`（全项目唯一口径）。"""
-    fsio.write_atomic(path, text)
 
 STATE_SCHEMA_VERSION = 2
 PLAN_SCHEMA_VERSION = 2
@@ -153,7 +145,7 @@ def save_ledgers(project_dir: str, ledgers: Dict[str, Any]) -> Dict[str, str]:
     for name, path in paths.items():
         if name not in ledgers:
             continue
-        _write_atomic(path, json.dumps(ledgers[name], ensure_ascii=False,
+        fsio.write_atomic(path, json.dumps(ledgers[name], ensure_ascii=False,
                                            indent=2) + "\n")
         written[name] = path
     return written
@@ -165,7 +157,7 @@ def load_ledgers(project_dir: str) -> Dict[str, Any]:
         if not os.path.isfile(path):
             continue
         try:
-            loaded = json.loads(_read_text(path))
+            loaded = json.loads(fsio.read_text(path, swallow_decode=True))
         except (OSError, ValueError, TypeError):
             continue
         # events / hooks 是数组，continuity 是对象：三种账本形状都合法。

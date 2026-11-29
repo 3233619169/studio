@@ -20,6 +20,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from studio_core import fsio, project_meta
 from studio_core.contracts import AssetDeps, ChapterRecord
+from studio_core.helpers import canonical_json as _canonical_json
 
 SCHEMA_VERSION = 2
 MANIFEST_REL = os.path.join(".studio", "source_manifest.json")
@@ -37,9 +38,6 @@ def manifest_path(project: str) -> str:
 def _sha(data: str) -> str:
     return "sha256:" + hashlib.sha256(data.encode("utf-8")).hexdigest()
 
-
-def _canonical_json(obj: Any) -> str:
-    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def _rel(project: str, path: str) -> str:

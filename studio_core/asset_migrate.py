@@ -49,6 +49,7 @@ from studio_core.contracts import (
     Proposal,
     RefManifest,
 )
+from studio_core.helpers import now_iso as _now_iso
 
 MIGRATION_REL = os.path.join(".studio", "migration.json")
 MIGRATION_TTL_HOURS = 24
@@ -76,9 +77,6 @@ _EXT_FROM_SIGS = (
 def _now() -> datetime.datetime:
     return datetime.datetime.now().astimezone()
 
-
-def _now_iso() -> str:
-    return _now().isoformat(timespec="seconds")
 
 
 def migration_path(project: str) -> str:

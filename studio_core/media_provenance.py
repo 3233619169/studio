@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-import datetime
+
 import json
 import os
 import argparse
@@ -15,14 +15,12 @@ from typing import Any, Dict, List, Optional
 
 from studio_core import fsio
 from studio_core import hashutil
+from studio_core.helpers import now_iso
 
 _LOCK = threading.RLock()
 MEDIA_GROUPS = {"image": "images", "video": "videos", "audio": "voices"}
 ACTIVE_STATUSES = {"submitted", "running", "needs_query"}
 
-
-def now_iso() -> str:
-    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def new_request_id() -> str:

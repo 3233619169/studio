@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from pydantic import ValidationError
 
 from studio_core import asset_codes, asset_names, fsio, hashutil
+from studio_core.helpers import now_iso as _now_iso
 from studio_core.contracts import (
     AddIdentityOp,
     AddLookOp,
@@ -84,9 +85,6 @@ class AssetValidationError(ValueError):
         self.findings = findings or [{"code": code, "level": "FAIL", "message": message}]
         self.code = code
 
-
-def _now_iso() -> str:
-    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def registry_path(project: str) -> str:

@@ -97,26 +97,15 @@ def _wiring_path(project: str) -> str:
     return os.path.join(str(project or ""), WIRING_FILENAME)
 
 
-def _read_text(path: str) -> str:
-    return fsio.read_text(path, swallow_decode=True)
-
-
-def _write_atomic(path: str, text: str) -> None:
-    """原子写：实现在 `fsio.write_atomic`（全项目唯一口径）。
-
-    保留本名是因为自检会 patch 它来验证「内容未变不落盘」。
-    """
-    fsio.write_atomic(path, text)
-
 
 def _write_if_changed(path: str, new_text: str) -> bool:
     """内容没变不落盘；空结果不覆盖非空原文件；变更走原子替换。"""
-    old_text = _read_text(path)
+    old_text = fsio.read_text(path, swallow_decode=True)
     if new_text == old_text:
         return False
     if not new_text.strip() and old_text.strip():
         raise RuntimeError("%s 的结果为空，原文件非空：拒绝覆盖" % path)
-    _write_atomic(path, new_text)
+    fsio.write_atomic(path, new_text)
     return True
 
 
@@ -922,14 +911,14 @@ def render_wiring_sheet(project: str, data: Dict[str, Any]) -> List[str]:
     path = _wiring_path(project)
     render_chapter = _wiring_render_chapter(data)
     rows = _wiring_rows(project, data, render_chapter)
-    old_text = _read_text(path)
+    old_text = fsio.read_text(path, swallow_decode=True)
     if os.path.isfile(path) and old_text.strip():
         new_text = _render_into(old_text, rows)
     else:
         new_text = _skeleton(project) + "\n".join(rows) + ("\n" if rows else "")
     if new_text.strip() == old_text.strip():
         return []
-    _write_atomic(path, new_text)
+    fsio.write_atomic(path, new_text)
     return ["接线单已同步：%d 条资产" % len(rows)]
 
 
@@ -941,7 +930,7 @@ def _wiring_asset_rows(project: str) -> Tuple[List[Dict[str, str]], List[str]]:
     path = _wiring_path(project)
     if not os.path.isfile(path):
         return rows, notes
-    text = _read_text(path)
+    text = fsio.read_text(path, swallow_decode=True)
     for line in text.splitlines():
         stripped = line.strip()
         if not stripped.startswith("|"):
@@ -1123,13 +1112,13 @@ def cmd_selftest(_args: Any = None) -> int:
         fresh = os.path.join(root, "fresh")
         os.makedirs(os.path.join(fresh, "assets"), exist_ok=True)
         assert render_wiring_sheet(fresh, empty_list())
-        fresh_text = _read_text(os.path.join(fresh, "04-素材接线单.md"))
+        fresh_text = fsio.read_text(os.path.join(fresh, "04-素材接线单.md"), swallow_decode=True)
         assert "资产契约：v2" in fresh_text
 
         legacy = os.path.join(root, "legacy")
         os.makedirs(os.path.join(legacy, "assets"), exist_ok=True)
         os.makedirs(os.path.join(legacy, "storyboard"), exist_ok=True)
-        _write_atomic(
+        fsio.write_atomic(
             os.path.join(legacy, "04-素材接线单.md"),
             "# 04-素材接线单 · 《存量》\n\n素材形态：M1\n\n## ① 图号台账\n\n"
             "| 图号 | 名称 | 用途 | 状态 |\n|---|---|---|---|\n"

@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import hashlib
-import json
+
 import os
 import re
 from dataclasses import dataclass
@@ -22,6 +22,7 @@ from studio_core import (
     asset_store,
     fsio,
 )
+from studio_core.helpers import canonical_json as _canonical_json
 from studio_core.contracts import (
     AssetDeps,
     AssetRegistry,
@@ -63,9 +64,6 @@ class LookResolution:
     face_ref: Optional[Look]
     entity: Identity
 
-
-def _canonical_json(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def _sha_json(value: Any) -> str:

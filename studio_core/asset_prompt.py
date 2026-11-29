@@ -553,7 +553,7 @@ def _genre_of_project(project: str) -> str:
     周期题材优先于现代题材——两者同时出现按周期题材算（画风锁里写「现代」
     的说明文字不影响玄幻基调的判定优先级）。
     """
-    text = _read_text(os.path.join(str(project or ""), STYLE_BLOCK_FILE))
+    text = fsio.read_text(os.path.join(str(project or ""), STYLE_BLOCK_FILE), swallow_decode=True)
     if not text:
         return ""
     for pattern in (GENRE_PERIOD_RE, GENRE_MODERN_RE):
@@ -897,9 +897,6 @@ def _find_block(text: str, kind_zh: str, name: Any) -> Optional[Dict[str, Any]]:
             return entry
     return None
 
-
-def _read_text(path: str) -> str:
-    return fsio.read_text(path, swallow_decode=True)
 
 
 # ─────────────── 目标筛选 ───────────────
@@ -1389,7 +1386,7 @@ def asset_style_reference(project: str) -> str:
     兼容「资产图画风句」写两段的情况（英文段 + 含汉字段）：取汉字最多的那段；
     只有英文段时返回空串，宁可不给画风参考，也不把英文喂进生图提示词。
     """
-    text = _read_text(os.path.join(str(project or ""), STYLE_BLOCK_FILE))
+    text = fsio.read_text(os.path.join(str(project or ""), STYLE_BLOCK_FILE), swallow_decode=True)
     if not text:
         return ""
     head = _ASSET_STYLE_HEADING_RE.search(text)
@@ -1472,12 +1469,12 @@ def _slice_full_novel_by_chapter(text: str, chapter: int) -> str:
 def _load_chapter_source_text(project: str, chapter: int = 1) -> str:
     """只读本章正文；全文文件必须按章标题裁切，绝不把书名简介带给模型。"""
     for filename in (f"chapters/ch-{int(chapter):03d}.txt", f"chapters/ch-{int(chapter)}.txt"):
-        text = _read_text(os.path.join(str(project or ""), filename))
+        text = fsio.read_text(os.path.join(str(project or ""), filename), swallow_decode=True)
         if text.strip():
             return text
     for filename in SOURCE_FILES:
         sliced = _slice_full_novel_by_chapter(
-            _read_text(os.path.join(str(project or ""), filename)), int(chapter),
+            fsio.read_text(os.path.join(str(project or ""), filename), swallow_decode=True), int(chapter),
         )
         if sliced.strip():
             return sliced

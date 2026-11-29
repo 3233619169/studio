@@ -10,8 +10,7 @@
 
 依赖边界（刻意收窄）：本模块只 import 标准库，**不得** import
 `server` / `prompt_rules` / `build_h3`，否则会把规则内核拖进循环依赖。
-落盘用的原子写与 `gate_engine.write_atomic` 同口径（临时文件 + `os.replace`），
-为了不引入 `gate_engine` 回边，这里保留一份极小的等价实现。
+落盘走 `fsio.write_atomic` 唯一口径：fsio 是零依赖叶子，不引入回边。
 
 持久化位置：项目根 `drama_meta.json` 的顶层键 `video_model`
 （与 `script_reviews` 等其它既有顶层键平级）。只读写这一个键，其它键原样保留。
@@ -218,13 +217,6 @@ def _read_meta(project_dir: str) -> Dict[str, object]:
     return meta if isinstance(meta, dict) else {}
 
 
-def _write_atomic(path: str, text: str) -> None:
-    """原子写：实现在 `fsio.write_atomic`（全项目唯一口径）。
-
-    `newline="\\n"` 与 drama_meta.json 既有 meta 写入的字节口径一致。
-    """
-    fsio.write_atomic(path, text)
-
 
 def read_video_model(project_dir: str) -> str:
     """项目当前出片模型（已归一）；无设置 / 损坏 → 默认档，永不抛。"""
@@ -240,8 +232,8 @@ def write_video_model(project_dir: str, value: object) -> str:
     normalized = normalize_video_model(value)
     meta = _read_meta(project_dir)
     meta["video_model"] = normalized
-    _write_atomic(_meta_path(project_dir),
-                  json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
+    fsio.write_atomic(_meta_path(project_dir),
+                      json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
     return normalized
 
 

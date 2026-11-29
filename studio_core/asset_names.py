@@ -8,13 +8,14 @@
 from __future__ import annotations
 
 import hashlib
-import json
+
 import re
 import unicodedata
 from difflib import SequenceMatcher
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from studio_core import asset_codes
+from studio_core.helpers import canonical_json as _canonical_json
 
 
 def normalize_name(s: str) -> str:
@@ -24,9 +25,6 @@ def normalize_name(s: str) -> str:
     text = re.sub(r"[^\w\u4e00-\u9fff]+", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
-
-def _canonical_json(obj: Any) -> str:
-    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def names_digest(names: Iterable[Any]) -> str:
