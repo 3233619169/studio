@@ -37,7 +37,6 @@ export interface StoryboardCardDraft {
   }>
 }
 
-
 export interface StoryboardWorkbenchConfig {
   videoModel: VideoModel
   videoModelLocked: boolean

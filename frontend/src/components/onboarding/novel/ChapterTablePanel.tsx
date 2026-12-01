@@ -777,7 +777,6 @@ export function ChapterTablePanel({
   const cardDraftRef = React.useRef<StoryboardCardDraft | null>(cardDraft)
   const editingCardSegRef = React.useRef<number | null>(editingCardSeg)
 
-
   React.useLayoutEffect(() => {
     cardDraftRef.current = cardDraft
     editingCardSegRef.current = editingCardSeg
@@ -827,7 +826,6 @@ export function ChapterTablePanel({
       segmentJobRef.current = {}
     }
   }, [project, currentEp])
-
 
   const loadSegments = React.useCallback(
     async (ep: number) => {
@@ -1003,7 +1001,6 @@ export function ChapterTablePanel({
     },
     [currentEp, project, loadSegments]
   )
-
 
   React.useEffect(() => {
     if (detailTab === "storyboard" && currentEp) {
@@ -1398,7 +1395,6 @@ export function ChapterTablePanel({
     },
     [onStartStoryboard],
   )
-
 
   const isCurrentChapterScriptRunning =
     (currentDetailChapter &&
@@ -1968,7 +1964,7 @@ export function ChapterTablePanel({
     (seg) => !seg.video_url && seg.prompt_state !== "stale",
   ).length
 
-  /** 确认后按段号顺序逐段提交：单段失败只影响该段，不整批回滚（与预检清单文案一致） */
+  /** 确认后按段号顺序逐段触发出片包下载：单段下载失败只影响该段，不中断其余段 */
   const handleConfirmVideoBatch = React.useCallback(
     async (segmentIds: number[]) => {
       // 导出免费：确认 = 逐段触发参考图包下载（ZIP，含一键复制提示词）。
