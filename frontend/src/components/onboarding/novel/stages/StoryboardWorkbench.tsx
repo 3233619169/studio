@@ -106,7 +106,7 @@ export function StoryboardWorkbench({
     overrideConfirmSegId,
     reelOpen,
     videoBatchOpen,
-    videoBatchBusy,
+
     editingCardSeg,
     setStoryboardViewMode,
     setFocusSegmentId,
@@ -203,7 +203,7 @@ export function StoryboardWorkbench({
           ) : null}
           {videoBatchSelectableCount > 0 ? (
             <Button size="xs" variant="outline" onClick={() => setVideoBatchOpen(true)} className="h-8 gap-1 rounded-lg border-border-strong bg-secondary px-3 text-ui-label text-foreground has-[>svg]:px-3">
-              <ShieldCheck className="size-3" />批量生成 ({videoBatchSelectableCount})
+              <Download className="size-3" />批量导出出片包 ({videoBatchSelectableCount})
             </Button>
           ) : null}
           {canvasStoryboardShown ? (
@@ -396,7 +396,7 @@ export function StoryboardWorkbench({
       />
 
       <StoryboardReelDialog open={reelOpen} onOpenChange={setReelOpen} segments={reelSegments} chapterLabel={`第 ${currentEp} 章`} />
-      <VideoBatchDialog open={videoBatchOpen} onOpenChange={setVideoBatchOpen} candidates={videoBatchCandidates} busy={videoBatchBusy} onConfirm={(segmentIds) => void onConfirmVideoBatch(segmentIds)} />
+      <VideoBatchDialog open={videoBatchOpen} onOpenChange={setVideoBatchOpen} candidates={videoBatchCandidates} onConfirm={(segmentIds) => void onConfirmVideoBatch(segmentIds)} />
 
       <Dialog open={reconfirmRegenOpen} onOpenChange={setReconfirmRegenOpen}>
         <DialogContent className="max-w-md">

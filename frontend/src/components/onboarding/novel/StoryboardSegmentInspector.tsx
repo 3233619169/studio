@@ -1,5 +1,5 @@
 import * as React from "react"
-import { ArrowUpRight, Check, Copy, Download, Image as ImageIcon, Play, RefreshCw, Save, Upload } from "lucide-react"
+import { ArrowUpRight, Check, Copy, Download, Image as ImageIcon, RefreshCw, Save, Upload } from "lucide-react"
 
 import type { H3SegmentPayload } from "@/api/streaming"
 import { Badge } from "@/components/ui/badge"
@@ -23,15 +23,12 @@ export interface StoryboardSegmentInspectorProps {
   chapterStale?: boolean
   running?: boolean
   modelLabel?: string
-  isGenerating?: boolean
-  canGenerate?: boolean
   missingAssetCount?: number
   onPromptChange: (value: string) => void
   onSavePrompt: () => void
   onCopyPrompt: () => void
   onDownloadRefs: () => void
   onSelectRef?: (code: string) => void
-  onGenerate?: () => void
   onUpload?: (file: File) => void
   onGoAssets?: () => void
   onOpenConfig?: () => void
@@ -47,15 +44,12 @@ export function StoryboardSegmentInspector({
   isCopied,
   isRegenerating,
   modelLabel,
-  isGenerating = false,
-  canGenerate = true,
   missingAssetCount = 0,
   onPromptChange,
   onSavePrompt,
   onCopyPrompt,
   onDownloadRefs,
   onSelectRef,
-  onGenerate,
   onUpload,
   onGoAssets,
   onOpenConfig,
@@ -64,8 +58,8 @@ export function StoryboardSegmentInspector({
   const refs = segment.ref_images || []
   const isModified = prompt !== basePrompt
   const seconds = segment.duration_sec || 0
-  const status = isGenerating ? "生成中" : segment.video_url ? "已成片" : segment.prompt_state === "stale" ? "待重编" : "待生成"
-  const statusDot = isGenerating ? "bg-info animate-pulse" : segment.video_url ? "bg-success" : segment.prompt_state === "stale" ? "bg-destructive" : "bg-warning"
+  const status = segment.video_url ? "已成片" : segment.prompt_state === "stale" ? "待重编" : "待生成"
+  const statusDot = segment.video_url ? "bg-success" : segment.prompt_state === "stale" ? "bg-destructive" : "bg-warning"
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-sidebar">
@@ -156,10 +150,21 @@ export function StoryboardSegmentInspector({
             <button type="button" onClick={onGoAssets} className="shrink-0 font-medium hover:underline">去补齐 →</button>
           </div>
         ) : null}
+        {/* 真实出片路径：下载参考图包 + 复制提示词 → 外部网页生成 → 上传成片回填。
+            后端 generate-segment-video 是诚实 fail-fast 桩，UI 不假装能 API 直出。 */}
+        <p className="text-ui-micro leading-relaxed text-muted-foreground">
+          参考图包 + 提示词 → 到即梦/H3 网页生成 → 上传成片回填
+        </p>
         <div className="flex items-center gap-2">
-          <Button size="sm" onClick={onGenerate} disabled={!canGenerate || isGenerating || !segment.full_prompt} className="h-10 flex-1 gap-1.5 rounded-lg bg-cta text-cta-foreground hover:bg-cta-hover font-semibold">
-            {isGenerating ? <Spinner className="size-3.5" /> : <Play className="size-3.5 fill-current" />}
-            {isGenerating ? "生成中…" : "生成本段视频"}
+          <Button
+            size="sm"
+            onClick={onDownloadRefs}
+            disabled={refs.length === 0}
+            aria-label="导出出片包"
+            className="h-10 flex-1 gap-1.5 rounded-lg bg-cta text-cta-foreground hover:bg-cta-hover font-semibold"
+          >
+            <Download className="size-4" />
+            导出出片包
           </Button>
           <Button size="icon-sm" variant="outline" onClick={() => uploadRef.current?.click()} disabled={!onUpload} aria-label="上传本地视频" title="上传本地视频" className="size-10 rounded-lg border-border-strong bg-secondary">
             <Upload className="size-4" />

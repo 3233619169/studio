@@ -1068,9 +1068,7 @@ export const api = {
   probeComfyUI(url?: string) {
     return probeComfyUI(url)
   },
-  generateSegmentVideo(body: Record<string, unknown>) {
-    return post<any>('/api/audio-video/generate-segment-video', body)
-  },
+
   getTasks(kind?: string, signal?: AbortSignal) {
     return get<StudioTaskListResponse>('/api/tasks/list', {
       params: { query: { kind } },

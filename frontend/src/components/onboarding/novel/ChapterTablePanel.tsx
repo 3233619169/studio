@@ -48,7 +48,7 @@ import { ScriptStageContent } from "@/components/onboarding/novel/stages/ScriptS
 import { sceneSpanOf, type ScriptSourceMap } from "@/lib/scriptSourceMap"
 import { StoryboardWorkbench } from "@/components/onboarding/novel/stages/StoryboardWorkbench"
 import {
-  videoJobKey,
+
   type StoryboardCardDraft,
   type StoryboardShotItem,
 } from "@/components/onboarding/novel/stages/storyboardWorkbenchTypes"
@@ -600,7 +600,7 @@ export function ChapterTablePanel({
   )
 
   // 同步当前钻取章节的最新状态与元数据。
-  // 必须早于下方 generateSegmentVideo（其依赖 currentEp）：块级 const 用在声明之前会触发 TDZ。
+
   const currentDetailChapter = React.useMemo(() => {
     if (!detailChapter) return null
     return chapters.find((c) => c.num === detailChapter.num) ?? detailChapter
@@ -720,9 +720,7 @@ export function ChapterTablePanel({
 
   const [copiedSegment, setCopiedSegment] = React.useState<number | null>(null)
   const [copiedSeedance, setCopiedSeedance] = React.useState<number | null>(null)
-  const [videoJobs, setVideoJobs] = React.useState<
-    Record<string, { status: "submitting" | "queued" | "done" | "error"; url?: string; message?: string }>
-  >({})
+
   // 项目画幅：提示词「格式」行与手工提交设置共用；切换后强制重编译当章
   const [projectFormat, setProjectFormat] = React.useState<{ ratio: string; resolution: string }>({
     ratio: "16:9",
@@ -778,7 +776,7 @@ export function ChapterTablePanel({
   const mutationAbortRef = React.useRef(new Map<string, AbortController>())
   const cardDraftRef = React.useRef<StoryboardCardDraft | null>(cardDraft)
   const editingCardSegRef = React.useRef<number | null>(editingCardSeg)
-  const videoTimers = React.useRef<Record<string, number>>({})
+
 
   React.useLayoutEffect(() => {
     cardDraftRef.current = cardDraft
@@ -830,98 +828,6 @@ export function ChapterTablePanel({
     }
   }, [project, currentEp])
 
-  React.useEffect(() => () => {
-    Object.values(videoTimers.current).forEach((timer) => window.clearTimeout(timer))
-  }, [])
-
-  const pollVideoTask = React.useCallback(
-    async (chapter: number, segId: number, taskId: string, targetFile: string, attempt = 0) => {
-      const jobKey = videoJobKey(chapter, segId)
-      if (attempt > 120) {
-        setVideoJobs((prev) => ({ ...prev, [jobKey]: { status: "error", message: "等待出片超时，请到任务台账查看" } }))
-        return
-      }
-      try {
-        const data = await api.getTasksForProject(project)
-        const task = data.tasks?.find((item) => item.id === taskId)
-        if (task?.status === "done") {
-          const target = String(task.meta?.target || targetFile || "")
-          const url = `/deliver/videos/${target.split(/[\\/]/).pop()}`
-          setVideoJobs((prev) => ({ ...prev, [jobKey]: { status: "done", url } }))
-          return
-        }
-        if (task?.status === "error" || task?.status === "cancelled") {
-          setVideoJobs((prev) => ({
-            ...prev,
-            [jobKey]: { status: "error", message: task.error || task.note || "出片失败" },
-          }))
-          return
-        }
-      } catch {
-        // 台账查询失败不终止渲染，下一轮继续
-      }
-      videoTimers.current[jobKey] = window.setTimeout(
-        () => void pollVideoTask(chapter, segId, taskId, targetFile, attempt + 1),
-        3000,
-      )
-    },
-    [project],
-  )
-
-  const generateSegmentVideo = React.useCallback(
-    async (seg: H3SegmentPayload, format: "h3" | "seedance" = "h3") => {
-      const chapter = currentEp
-      if (!isCurrentChapterScope(project, chapter) || !segmentMatchesChapter(seg, chapter)) {
-        toast.error("这段分镜不属于当前章节，无法出片")
-        return
-      }
-      const jobKey = videoJobKey(chapter, seg.segment_id)
-      if (seg.prompt_state === "stale") {
-        setVideoJobs((prev) => ({
-          ...prev,
-          [jobKey]: {
-            status: "error",
-            message: seg.prompt_note || "提示词已过期，先重新编译并通过质量门",
-          },
-        }))
-        return
-      }
-      const prompt = format === "seedance" && seg.seedance_prompt ? seg.seedance_prompt : seg.full_prompt
-      setVideoJobs((prev) => ({ ...prev, [jobKey]: { status: "submitting" } }))
-      try {
-        const res = await api.generateSegmentVideo({
-          project,
-          chapter,
-          segment_id: seg.segment_id,
-          prompt,
-          engine: "comfyui",
-        })
-        if (!res?.ok) {
-          setVideoJobs((prev) => ({
-            ...prev,
-            [jobKey]: { status: "error", message: res?.error || "出片请求被拒绝" },
-          }))
-          return
-        }
-        setVideoJobs((prev) => ({
-          ...prev,
-          [jobKey]: { status: "queued", message: res.message || `任务 ${res.task_id || ""}` },
-        }))
-        if (res.task_id) {
-          void pollVideoTask(chapter, seg.segment_id, String(res.task_id), String(res.target_file || ""))
-        }
-      } catch (error) {
-        setVideoJobs((prev) => ({
-          ...prev,
-          [jobKey]: {
-            status: "error",
-            message: error instanceof Error ? error.message : "出片请求失败",
-          },
-        }))
-      }
-    },
-    [currentEp, isCurrentChapterScope, pollVideoTask, project],
-  )
 
   const loadSegments = React.useCallback(
     async (ep: number) => {
@@ -1045,7 +951,7 @@ export function ChapterTablePanel({
     [chapterNumberOf, runningChapter, scriptStatus, scriptCache],
   )
 
-  // 同步当前钻取章节的最新状态与元数据（定义已前移到 generateSegmentVideo 之前）
+  // 同步当前钻取章节的最新状态与元数据（定义须早于下游依赖）
   const chapterUnmapped = Boolean(
     currentDetailChapter && plan && plan.chapters.length > 0 && !plannedChapter,
   )
@@ -1986,18 +1892,7 @@ export function ChapterTablePanel({
     () => storyboardSegments.find((seg) => seg.segment_id === focusSegmentId) ?? storyboardSegments[0] ?? null,
     [storyboardSegments, focusSegmentId],
   )
-  const dockSegment = focusedSegment
-  const dockJob = dockSegment
-    ? videoJobs[videoJobKey(dockSegment.chapter || currentEp, dockSegment.segment_id)]
-    : undefined
-  const dockStatusLabel =
-    dockJob?.status === "submitting"
-      ? "提交中"
-      : dockJob?.status === "queued"
-        ? "排队中"
-        : dockSegment?.video_url
-          ? "成片已回填"
-          : "待出片"
+
   /** 右检查器：选中段的编译产物 / 绑定素材 / 提示词（与画布共用同一份状态） */
   const inspectorIsSeedance = promptTrackOf(videoModel) === "seedance"
   const inspectorBasePrompt = focusedSegment
@@ -2056,7 +1951,7 @@ export function ChapterTablePanel({
 
   /** 批量出片：只把「未出片且提示词已编译」的段放进默认清单，stale 段禁勾并注明原因 */
   const [videoBatchOpen, setVideoBatchOpen] = React.useState(false)
-  const [videoBatchBusy, setVideoBatchBusy] = React.useState(false)
+
   const videoBatchCandidates = React.useMemo(
     () =>
       storyboardSegments.map((seg) => ({
@@ -2076,19 +1971,23 @@ export function ChapterTablePanel({
   /** 确认后按段号顺序逐段提交：单段失败只影响该段，不整批回滚（与预检清单文案一致） */
   const handleConfirmVideoBatch = React.useCallback(
     async (segmentIds: number[]) => {
-      setVideoBatchBusy(true)
-      try {
-        for (const segmentId of segmentIds) {
-          const target = storyboardSegments.find((seg) => seg.segment_id === segmentId)
-          if (!target) continue
-          await generateSegmentVideo(target, promptTrackOf(videoModel))
-        }
-      } finally {
-        setVideoBatchBusy(false)
-        setVideoBatchOpen(false)
+      // 导出免费：确认 = 逐段触发参考图包下载（ZIP，含一键复制提示词）。
+      // 间隔 ≥300ms 链式 setTimeout，避免浏览器把连续 window.open 当弹窗拦截。
+      const exportOne = (segId: number, delay: number) => {
+        window.setTimeout(() => {
+          const url = api.exportSegmentAssetsUrl(currentEp, segId, project)
+          window.open(url, "_blank")
+          toast.success(`第 ${segId} 段出片包已开始下载`)
+        }, delay)
       }
+      let delay = 0
+      for (const segmentId of segmentIds) {
+        exportOne(segmentId, delay)
+        delay += 300
+      }
+      setVideoBatchOpen(false)
     },
-    [storyboardSegments, generateSegmentVideo, inspectorIsSeedance],
+    [currentEp, project],
   )
 
   /** 检查器用到的资产口径：与资产卡一致（有图=已出图；提示词就绪=有母图提示词且非基线）。
@@ -2417,8 +2316,7 @@ export function ChapterTablePanel({
             chapterStale={storyboardView?.stale}
             running={isCurrentChapterStoryboardRunning}
             modelLabel={videoModelLabel}
-            isGenerating={dockJob?.status === "submitting" || dockJob?.status === "queued"}
-            canGenerate={!disabled && dockSegment?.prompt_state !== "stale"}
+
             missingAssetCount={(focusedSegment.ref_images ?? []).filter((ref) => !ref.image_url).length}
             onPromptChange={(value) =>
               setEditingPrompt((prev) => ({ ...prev, [focusedSegment.segment_id]: value }))
@@ -2435,9 +2333,7 @@ export function ChapterTablePanel({
               setDetailTab("assets")
               setInspectorOpen(true)
             }}
-            onGenerate={() => {
-              if (focusedSegment) void generateSegmentVideo(focusedSegment, promptTrackOf(videoModel))
-            }}
+
             onUpload={(file) => {
               if (focusedSegment) void handleUploadSegmentVideo(focusedSegment.segment_id, file)
             }}
@@ -2951,7 +2847,7 @@ export function ChapterTablePanel({
                   onRegenerateAllStoryboard: handleRegenerateAllStoryboard,
                   onStartEditSegmentCard: startEditSegmentCard,
                   onSaveSegmentCard: handleSaveSegmentCard,
-                  onGenerateSegmentVideo: generateSegmentVideo,
+
                   onConfirmVideoBatch: handleConfirmVideoBatch,
                   onRefreshAssets: () => {
                     setForceCanvasEp(null)
@@ -2993,7 +2889,7 @@ export function ChapterTablePanel({
                   overrideConfirmSegId,
                   reelOpen,
                   videoBatchOpen,
-                  videoBatchBusy,
+
                   setStoryboardViewMode,
                   setFocusSegmentId,
                   setEditingCardSeg,

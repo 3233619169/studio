@@ -37,8 +37,6 @@ export interface StoryboardCardDraft {
   }>
 }
 
-/** 段号只在章内唯一，跨章任务态必须带章号隔离。 */
-export const videoJobKey = (chapter: number, segId: number) => `${chapter}:${segId}`
 
 export interface StoryboardWorkbenchConfig {
   videoModel: VideoModel
@@ -91,7 +89,7 @@ export interface StoryboardWorkbenchActions {
   onRegenerateAllStoryboard: (ep: number) => void
   onStartEditSegmentCard: (seg: H3SegmentPayload) => void
   onSaveSegmentCard: (segId: number, force?: boolean) => Promise<void>
-  onGenerateSegmentVideo: (seg: H3SegmentPayload, format: "h3" | "seedance") => Promise<void>
+  /** 批量导出出片包：确认 = 按段号顺序逐段触发参考图包下载（导出免费，无付费执行态） */
   onConfirmVideoBatch: (segmentIds: number[]) => Promise<void>
   onRefreshAssets: () => void
   onOpenSegment: (segmentId: number) => void
@@ -122,7 +120,7 @@ export interface StoryboardWorkbenchState {
   overrideConfirmSegId: number | null
   reelOpen: boolean
   videoBatchOpen: boolean
-  videoBatchBusy: boolean
+
   setStoryboardViewMode: React.Dispatch<React.SetStateAction<"segments" | "shots" | "board">>
   setFocusSegmentId: React.Dispatch<React.SetStateAction<number | null>>
   setEditingCardSeg: React.Dispatch<React.SetStateAction<number | null>>

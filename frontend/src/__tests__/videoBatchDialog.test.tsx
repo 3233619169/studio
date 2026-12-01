@@ -7,10 +7,10 @@ import {
 } from "@/components/onboarding/novel/stages/VideoBatchDialog"
 
 /**
- * 批量出片预检契约（Wave 2 · 付费动作前置校验）：
+ * 批量导出出片包预检契约（Wave 2 · 付费动作前置校验）：
  * 1) `prompt_state === "stale"` 的段必须在清单里禁勾，并写明为什么；
  * 2) 默认只勾「未出片且提示词就绪」的段，已有成片的段默认不勾；
- * 3) 确认只回传被勾选的段，且按段号升序（执行端据此顺序串行提交）。
+ * 3) 确认只回传被勾选的段，且按段号升序（执行端据此顺序逐段触发出片包下载）。
  */
 
 const CANDIDATES: VideoBatchCandidate[] = [
@@ -56,7 +56,7 @@ describe("VideoBatchDialog 批量出片预检", () => {
   test("确认只执行勾选的段，且按段号升序回传", () => {
     const onConfirm = setup()
 
-    // 先加勾段 3（重出一版），此时应为 [1, 3]
+    // 先加勾段 3（重导一份包），此时应为 [1, 3]
     fireEvent.click(screen.getByRole("checkbox", { name: "段 3" }))
     expect(screen.getByText(/已选 2 段/)).toBeTruthy()
 
@@ -64,7 +64,7 @@ describe("VideoBatchDialog 批量出片预检", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "段 1" }))
     expect(screen.getByText(/已选 1 段/)).toBeTruthy()
 
-    fireEvent.click(screen.getByRole("button", { name: /确认出片/ }))
+    fireEvent.click(screen.getByRole("button", { name: /逐段下载出片包/ }))
     expect(onConfirm).toHaveBeenCalledTimes(1)
     expect(onConfirm.mock.calls[0][0]).toEqual([3])
   })
@@ -74,7 +74,7 @@ describe("VideoBatchDialog 批量出片预检", () => {
 
     fireEvent.click(screen.getByRole("checkbox", { name: "全选可出片段" }))
     expect(screen.getByText(/已选 2 段/)).toBeTruthy()
-    fireEvent.click(screen.getByRole("button", { name: /确认出片/ }))
+    fireEvent.click(screen.getByRole("button", { name: /逐段下载出片包/ }))
     expect(onConfirm.mock.calls[0][0]).toEqual([1, 3])
     expect((screen.getByRole("checkbox", { name: "段 2" }) as HTMLButtonElement).disabled).toBe(true)
   })
@@ -83,7 +83,7 @@ describe("VideoBatchDialog 批量出片预检", () => {
     setup()
 
     fireEvent.click(screen.getByRole("checkbox", { name: "段 1" }))
-    const confirm = screen.getByRole("button", { name: /确认出片/ }) as HTMLButtonElement
+    const confirm = screen.getByRole("button", { name: /逐段下载出片包/ }) as HTMLButtonElement
     expect(confirm.disabled).toBe(true)
     expect(screen.getByText(/已选 0 段/)).toBeTruthy()
   })
