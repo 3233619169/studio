@@ -44,14 +44,10 @@ function formatDuration(seconds: number): string {
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`
 }
 
-function firstFrameOf(segment: NonNullable<StoryboardWorkbenchProps["data"]["focusedSegment"]>): string {
-  for (const shot of segment.shots ?? []) {
-    for (const key of ["frame_url", "frame", "image_url", "thumbnail_url"] as const) {
-      const value = (shot as unknown as Record<string, unknown>)[key]
-      if (typeof value === "string" && value) return value
-    }
-  }
-  return ""
+/** ref_images 投影里 role=first_frame 的槽位图 URL；没有返回空串 */
+function firstFrameRefUrl(segment: { ref_images?: ReadonlyArray<{ role?: string; image_url?: string }> } | null): string {
+  const ref = segment?.ref_images?.find((image) => image.role === "first_frame" && image.image_url)
+  return ref?.image_url || ""
 }
 
 export function StoryboardWorkbench({
@@ -124,7 +120,7 @@ export function StoryboardWorkbench({
   const totalSeconds = segments.reduce((sum, segment) => sum + (segment.duration_sec || 0), 0)
   const videoBatchSelectableCount = segments.filter((segment) => !segment.video_url && segment.prompt_state !== "stale").length
   const focusedIndex = focusedSegment ? segments.findIndex((segment) => segment.segment_id === focusedSegment.segment_id) : -1
-  const focusedFrame = focusedSegment ? firstFrameOf(focusedSegment) : ""
+  const focusedFrame = focusedSegment ? firstFrameRefUrl(focusedSegment) : ""
   // 编辑分镜卡只对真源段（shots 带中文 size 字段）开放；legacy 英文解析段不给编辑入口
   const hasCardSource = focusedSegment
     ? Boolean(focusedSegment.shots && focusedSegment.shots.length > 0 && (focusedSegment.shots[0] as any).size !== undefined)
@@ -353,7 +349,7 @@ export function StoryboardWorkbench({
             prompt_state: segment.prompt_state,
             video_url: segment.video_url,
             summary: segment.summary,
-            frame_url: firstFrameOf(segment),
+            frame_url: segment.video_url ? "" : firstFrameRefUrl(segment),
           }))}
           activeId={focusedSegment.segment_id}
           onJump={onFocusSegment}

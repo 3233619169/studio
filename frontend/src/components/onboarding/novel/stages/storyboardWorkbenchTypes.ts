@@ -85,6 +85,8 @@ export interface StoryboardWorkbenchActions {
   onCopySeedancePrompt: (seg: H3SegmentPayload) => Promise<void>
   onDownloadSegmentAssets: (segId: number) => void
   onUploadSegmentVideo: (segId: number, file: File) => Promise<void>
+  /** 首尾帧上传：kind 即 role，frame_key 绑定 (currentEp, segId)；媒体变化后由 asset_deps 判鲜自动联动 */
+  onUploadSegmentFrame: (segId: number, kind: "first_frame" | "last_frame", file: File) => Promise<void>
   onRegenerateSingleSegment: (segId: number) => Promise<void>
   onRegenerateAllStoryboard: (ep: number) => void
   onStartEditSegmentCard: (seg: H3SegmentPayload) => void

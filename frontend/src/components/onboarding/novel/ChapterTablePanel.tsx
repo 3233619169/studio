@@ -1098,6 +1098,7 @@ export function ChapterTablePanel({
     [currentEp, project, loadSegments]
   )
 
+
   React.useEffect(() => {
     if (detailTab === "storyboard" && currentEp) {
       void loadSegments(currentEp)
@@ -1705,6 +1706,45 @@ export function ChapterTablePanel({
     void refreshLocalAssets(currentEp, false)
     onRefreshAssetList?.(currentEp)
   }, [currentEp, onRefreshAssetList, refreshLocalAssets])
+
+  /**
+   * 分镜段首/尾帧上传（first_last 供给闭环）：
+   * Fail-Before-Spend——解析不到段内唯一主体 look 时不发请求；媒体落库后
+   * 刷新资产缓存与分镜段（提交一的 asset_deps 判鲜会让本章提示词自动待重编）。
+   */
+  const handleUploadSegmentFrame = React.useCallback(
+    async (segId: number, kind: "first_frame" | "last_frame", file: File) => {
+      if (!file || !currentEp) return
+      const target = storyboardSegments.find((segment) => segment.segment_id === segId)
+      if (!target || !segmentMatchesChapter(target, currentEp)) {
+        toast.error("当前章节没有这段分镜，无法上传首尾帧")
+        return
+      }
+      const subjectLookUids = (target.subjects ?? [])
+        .map((subject) => subject.look_uid || "")
+        .filter(Boolean)
+      if (subjectLookUids.length !== 1) {
+        toast.error("本段主体没有唯一的已选造型 (look_uid)，先在分镜卡里确认默认造型再上传首尾帧")
+        return
+      }
+      const lookUid = subjectLookUids[0]
+      try {
+        toast.info(`正在上传第 ${segId} 段${kind === "first_frame" ? "首帧" : "尾帧"}...`)
+        await api.uploadAssetMedia(project, {
+          file,
+          lookUid,
+          role: kind,
+          frameKey: { chapter: currentEp, segment: segId, kind },
+        })
+        toast.success(`第 ${currentEp} 章第 ${segId} 段${kind === "first_frame" ? "首帧" : "尾帧"}已上传`)
+        refreshAssetStage()
+        void loadSegments(currentEp)
+      } catch (err: unknown) {
+        toast.error(err instanceof Error ? err.message : "首尾帧上传异常")
+      }
+    },
+    [currentEp, project, storyboardSegments, refreshAssetStage, loadSegments]
+  )
 
   // 每次进入资产 tab 时使用 SWR 策略：有缓存先渲染，静默拉取最新提示词与资产覆盖
   React.useEffect(() => {
@@ -2906,6 +2946,7 @@ export function ChapterTablePanel({
                   onCopySeedancePrompt: copySeedancePrompt,
                   onDownloadSegmentAssets: handleDownloadSegmentAssets,
                   onUploadSegmentVideo: handleUploadSegmentVideo,
+                  onUploadSegmentFrame: handleUploadSegmentFrame,
                   onRegenerateSingleSegment: handleRegenerateSingleSegment,
                   onRegenerateAllStoryboard: handleRegenerateAllStoryboard,
                   onStartEditSegmentCard: startEditSegmentCard,

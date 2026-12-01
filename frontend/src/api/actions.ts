@@ -749,13 +749,23 @@ export const api = {
   },
   async uploadAssetMedia(
     project: string,
-    input: { file: File; lookUid: string; role: MediaRole; providerPolicy?: string },
+    input: {
+      file: File
+      lookUid: string
+      role: MediaRole
+      providerPolicy?: string
+      /** 分镜段首/尾帧绑定键：有值时随上传表单透传给后端 frame_key */
+      frameKey?: { chapter: number; segment: number; kind: "first_frame" | "last_frame" }
+    },
   ) {
     const body = new FormData()
     body.append('file', input.file)
     body.append('look_uid', input.lookUid)
     body.append('role', input.role)
     body.append('provider_policy', input.providerPolicy || 'unknown')
+    if (input.frameKey) {
+      body.append('frame_key', JSON.stringify(input.frameKey))
+    }
     if (project) {
       body.append('project', project)
       body.append('drama', project)

@@ -28,7 +28,7 @@ export interface StoryboardSegmentCardProps {
   segmentIndex: number
   config: Pick<StoryboardWorkbenchConfig, "videoModelRule">
   data: Pick<StoryboardWorkbenchData, "segments" | "assetItems" | "looks" | "mediaIndex">
-  actions: Pick<StoryboardWorkbenchActions, "onSaveSegmentCard">
+  actions: Pick<StoryboardWorkbenchActions, "onSaveSegmentCard" | "onUploadSegmentFrame">
   state: Pick<
     StoryboardWorkbenchState,
     | "cardDraft"
@@ -50,7 +50,7 @@ export function StoryboardSegmentCard({
   segmentIndex,
   config: { videoModelRule },
   data: { segments: storyboardSegments, assetItems, looks, mediaIndex },
-  actions: { onSaveSegmentCard: handleSaveSegmentCard },
+  actions: { onSaveSegmentCard: handleSaveSegmentCard, onUploadSegmentFrame },
   state: { cardDraft, cardCastingErrors, savingCard, setCardDraft, setEditingCardSeg },
 }: StoryboardSegmentCardProps) {
   if (!cardDraft) return null
@@ -155,6 +155,9 @@ export function StoryboardSegmentCard({
           onFrameModeChange={(nextMode) =>
             setCardDraft({ ...cardDraft, frame_mode: nextMode })
           }
+          onUploadFrame={(kind, file) => {
+            void onUploadSegmentFrame(seg.segment_id, kind, file)
+          }}
         />
       ) : null}
 

@@ -1213,6 +1213,18 @@ describe("分镜卡双轨改造：中文审阅层 + 编译提示词层（即梦�
     expect(source).toContain("回到编译稿")
   })
 
+  test("首尾帧上传闭环：handleUploadSegmentFrame 绑定本段 frame_key，Fail-Before-Spend", () => {
+    const source = panelSource()
+    expect(source).toContain("handleUploadSegmentFrame")
+    // frame_key 传本段 (currentEp, segId, kind)；尾帧上传也用本段 segId（上一段复用由后端 ref_plan 处理）
+    expect(source).toContain("frameKey: { chapter: currentEp, segment: segId, kind }")
+    // 解析不到段内唯一主体 look 时不发请求（口径同 resolveAssetImageTarget 的 Fail-Before-Spend）
+    expect(source).toContain("subjectLookUids.length !== 1")
+    // 上传成功后刷新资产缓存与分镜段（asset_deps 判鲜自动联动提示词徽标）
+    expect(source).toContain("refreshAssetStage()")
+    expect(source).toContain("void loadSegments(currentEp)")
+  })
+
   test("保存分镜卡 → 真源更新 + 自动重编译；命中手改稿先确认再 force", () => {
     const source = panelSource()
     expect(source).toContain("api.updateSegmentCard")

@@ -37,6 +37,8 @@ export interface SegmentSubjectsCastingBarProps {
   errorFindings?: CastingErrorFinding[]
   onSubjectsChange: (next: SubjectSlotModel[]) => void
   onFrameModeChange: (next: "reference" | "first_last") => void
+  /** 首尾帧上传：kind 即 role（first_frame / last_frame），绑定本段 frame_key */
+  onUploadFrame?: (kind: "first_frame" | "last_frame", file: File) => void
 }
 
 /** 取一条可用媒体：拒绝/缺文件的都不算，避免把坏图当头像冒充 */
@@ -93,6 +95,7 @@ export function SegmentSubjectsCastingBar({
   errorFindings = [],
   onSubjectsChange,
   onFrameModeChange,
+  onUploadFrame,
 }: SegmentSubjectsCastingBarProps) {
   // hooks 必须在任何提前 return 之前：空 subjects 直接 return null 时，
   // 下次有 subjects 就会多调用一个 useMemo，React 会报 hooks 数量变化。
@@ -156,11 +159,11 @@ export function SegmentSubjectsCastingBar({
           aria-label="首尾帧双槽位"
           className="flex flex-wrap items-center gap-2 rounded-md border border-info/30 bg-info/5 px-2 py-1.5"
         >
-          <FrameSlot label="首帧" en="First Frame" url={frameSlots.first} />
+          <FrameSlot label="首帧" en="First Frame" url={frameSlots.first} kind="first_frame" onUploadFrame={onUploadFrame} />
           <span aria-hidden className="h-px w-6 bg-info/40" />
-          <FrameSlot label="尾帧" en="Last Frame" url={frameSlots.last} />
+          <FrameSlot label="尾帧" en="Last Frame" url={frameSlots.last} kind="last_frame" onUploadFrame={onUploadFrame} />
           <span className="min-w-0 flex-1 text-ui-micro leading-relaxed text-muted-foreground">
-            按首/尾帧参考编译：槽 1 主体进首帧，末槽主体进尾帧；中间镜头仍按参考图约束。
+            尾帧可选：优先用上一段已过审尾帧（frame_key 绑定上一段），没有则单首帧出片；中间镜头仍按参考图约束。
           </span>
         </div>
       ) : null}
@@ -264,8 +267,21 @@ export function SegmentSubjectsCastingBar({
   )
 }
 
-/** 首/尾帧槽位：有真帧就铺图，没有就留虚线空槽，并明确写「未备图」 */
-function FrameSlot({ label, en, url }: { label: string; en: string; url: string | null }) {
+/** 首/尾帧槽位：有真帧就铺图（带替换入口），空槽给上传按钮——不假装已备好 */
+function FrameSlot({
+  label,
+  en,
+  url,
+  kind,
+  onUploadFrame,
+}: {
+  label: string
+  en: string
+  url: string | null
+  kind: "first_frame" | "last_frame"
+  onUploadFrame?: (kind: "first_frame" | "last_frame", file: File) => void
+}) {
+  const inputRef = React.useRef<HTMLInputElement>(null)
   return (
     <span className="flex items-center gap-1.5">
       <span
@@ -281,7 +297,31 @@ function FrameSlot({ label, en, url }: { label: string; en: string; url: string 
       </span>
       <span className="flex flex-col leading-tight">
         <span className="text-foreground font-medium">{label}</span>
-        <span className="font-mono text-ui-micro text-muted-foreground">{url ? en : `${en} · 未备图`}</span>
+        {onUploadFrame ? (
+          <>
+            <input
+              ref={inputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              aria-label={`上传${label}`}
+              onChange={(event) => {
+                const file = event.target.files?.[0]
+                if (file) onUploadFrame(kind, file)
+                event.target.value = ""
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => inputRef.current?.click()}
+              className="font-mono text-ui-micro text-info-strong hover:underline"
+            >
+              {url ? `${en} · 替换` : `上传${label}`}
+            </button>
+          </>
+        ) : (
+          <span className="font-mono text-ui-micro text-muted-foreground">{url ? en : `${en} · 未备图`}</span>
+        )}
       </span>
     </span>
   )
