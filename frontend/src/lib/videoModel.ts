@@ -33,6 +33,15 @@ export const VIDEO_MODEL_OPTIONS: readonly {
 const VIDEO_MODEL_VALUES: readonly VideoModel[] = ["seedance25", "seedance20", "h3"]
 
 /**
+ * 出片模型 → 提示词轨（C-FRONTEND-VIDEO-MODEL@3）。
+ * seedance20 / seedance25 都走 Seedance 中文协议轨（@图片N / @ImageN），
+ * h3 走 H3 英文协议轨；与后端 update-segment-prompt 的 track 语义一致。
+ */
+export function promptTrackOf(model: VideoModel): "h3" | "seedance" {
+  return model === "h3" ? "h3" : "seedance"
+}
+
+/**
  * 把后端 / 本地存储里的值归一为三档之一。
  * 只接受「去空白 + 转小写后精确等于枚举」；`Seedance-2.5` / `2.5` / `s25` 一律归默认。
  */

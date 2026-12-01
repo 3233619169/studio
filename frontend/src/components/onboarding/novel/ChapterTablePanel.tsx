@@ -86,6 +86,7 @@ import {
   validateSegmentDurations,
   type VideoModel,
   SEGMENT_NOTICE_TITLES,
+  promptTrackOf,
   splitSegmentNotices,
 } from "@/lib/videoModel"
 import type { PromptStatus, PromptsPreflightResponse } from "@/api/streaming"
@@ -1153,7 +1154,7 @@ export function ChapterTablePanel({
     async (segId: number, text: string) => {
       const ep = currentEp
       const projectPath = project
-      const track = videoModel === "seedance20" ? "seedance" : "h3"
+      const track = promptTrackOf(videoModel)
       const target = storyboardSegments.find((segment) => segment.segment_id === segId)
       if (ep <= 0 || !target || !segmentMatchesChapter(target, ep)) {
         toast.error("当前章节没有这段分镜，无法保存提示词")
@@ -1958,7 +1959,7 @@ export function ChapterTablePanel({
           ? "成片已回填"
           : "待出片"
   /** 右检查器：选中段的编译产物 / 绑定素材 / 提示词（与画布共用同一份状态） */
-  const inspectorIsSeedance = videoModel === "seedance20"
+  const inspectorIsSeedance = promptTrackOf(videoModel) === "seedance"
   const inspectorBasePrompt = focusedSegment
     ? inspectorIsSeedance && focusedSegment.seedance_prompt
       ? focusedSegment.seedance_prompt
@@ -2040,7 +2041,7 @@ export function ChapterTablePanel({
         for (const segmentId of segmentIds) {
           const target = storyboardSegments.find((seg) => seg.segment_id === segmentId)
           if (!target) continue
-          await generateSegmentVideo(target, inspectorIsSeedance ? "seedance" : "h3")
+          await generateSegmentVideo(target, promptTrackOf(videoModel))
         }
       } finally {
         setVideoBatchBusy(false)
@@ -2395,7 +2396,7 @@ export function ChapterTablePanel({
               setInspectorOpen(true)
             }}
             onGenerate={() => {
-              if (focusedSegment) void generateSegmentVideo(focusedSegment, inspectorIsSeedance ? "seedance" : "h3")
+              if (focusedSegment) void generateSegmentVideo(focusedSegment, promptTrackOf(videoModel))
             }}
             onUpload={(file) => {
               if (focusedSegment) void handleUploadSegmentVideo(focusedSegment.segment_id, file)

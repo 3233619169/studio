@@ -36,6 +36,7 @@ import { StoryboardSegmentCard } from "@/components/onboarding/novel/stages/Stor
 import { StoryboardShotList } from "@/components/onboarding/novel/stages/StoryboardShotList"
 import { VideoBatchDialog } from "@/components/onboarding/novel/stages/VideoBatchDialog"
 import { cn } from "@/lib/utils"
+import { promptTrackOf } from "@/lib/videoModel"
 import type { StoryboardWorkbenchProps } from "@/components/onboarding/novel/stages/storyboardWorkbenchTypes"
 
 function formatDuration(seconds: number): string {
@@ -128,7 +129,7 @@ export function StoryboardWorkbench({
   const hasCardSource = focusedSegment
     ? Boolean(focusedSegment.shots && focusedSegment.shots.length > 0 && (focusedSegment.shots[0] as any).size !== undefined)
     : false
-  const isSeedance = videoModelLabel.toLowerCase().includes("seedance")
+  const isSeedance = promptTrackOf(config.videoModel) === "seedance"
   const copied = focusedSegment ? (isSeedance ? copiedSeedance : copiedSegment) === focusedSegment.segment_id : false
 
   const reelSegments = React.useMemo(

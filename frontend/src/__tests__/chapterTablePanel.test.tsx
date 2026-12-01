@@ -1206,8 +1206,8 @@ describe("分镜卡双轨改造：中文审阅层 + 编译提示词层（即梦�
     // 提示词已迁入右检查器：手改稿徽章与草稿差异判据在那里
     expect(inspector).toContain("const isModified = prompt !== basePrompt")
     expect(inspector).toContain("手改稿")
-    // 保存提示词按出片模型分轨（Seedance 中文协议 / H3 英文协议），并在发起时冻结
-    expect(source).toContain(`const track = videoModel === "seedance20" ? "seedance" : "h3"`)
+    // 保存提示词按出片模型分轨（promptTrackOf：seedance25/20 中文协议 / h3 英文协议），并在发起时冻结
+    expect(source).toContain(`const track = promptTrackOf(videoModel)`)
     expect(source).toContain("track,")
     // 手改稿清空 = 回到编译稿
     expect(source).toContain("回到编译稿")

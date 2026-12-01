@@ -532,6 +532,11 @@ def segments_from_storyboard_json(project_dir: str, chapter: int) -> List[Dict[s
         manifest_status == "missing" and not canonical_ready
     )
 
+    from studio_core import project_meta
+
+    # 项目实际出片模型只读一次：段级 ref_plan 与 build_ref_plan 共用同一份
+    target_model = str(project_meta.read(project_dir).get("video_model") or "seedance25")
+
     compiled_h3: Dict[int, str] = {}
     compiled_sd: Dict[int, str] = {}
     if not prompts_outdated:
@@ -551,7 +556,7 @@ def segments_from_storyboard_json(project_dir: str, chapter: int) -> List[Dict[s
                 )
                 sd_body, _sd_issues = compile_seedance_segment(
                     seg, asset_map, project_dir, style_zh=style_zh, fmt=fmt,
-                    ref_plan=resolve_segment_ref_plan(project_dir, chapter, int(seg_id or 1), "seedance20", data=data),
+                    ref_plan=resolve_segment_ref_plan(project_dir, chapter, int(seg_id or 1), target_model, data=data),
                     chapter=chapter,
                 )
                 if h3_body:
@@ -563,9 +568,6 @@ def segments_from_storyboard_json(project_dir: str, chapter: int) -> List[Dict[s
 
     reg = asset_store.load_registry(project_dir, strict=False)
     media_idx = asset_media.index(project_dir)
-    from studio_core import project_meta
-
-    target_model = str(project_meta.read(project_dir).get("video_model") or "seedance25")
     segments_out: List[Dict[str, Any]] = []
     for seg in data.get("segments", []):
         seg_id = seg.get("segment_id", 0)

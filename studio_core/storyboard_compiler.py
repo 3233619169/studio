@@ -2856,18 +2856,29 @@ def compile_chapter_text(data: Dict[str, Any], project_dir: str) -> Tuple[str, L
     return "\n".join(out).rstrip() + "\n", issues
 
 
-def compile_chapter_seedance(data: Dict[str, Any], project_dir: str) -> str:  # project_dir 已在参数中
-    """整章 Seedance 2.0 中文协议全文（段头 + 参考图 + 提示词）。"""
+def compile_chapter_seedance(
+    data: Dict[str, Any],
+    project_dir: str,
+    ref_plans: Optional[Dict[int, Dict[str, Any]]] = None,
+) -> str:  # project_dir 已在参数中
+    """整章 Seedance 2.0 中文协议全文（段头 + 参考图 + 提示词）。
+
+    `ref_plans`：段号 → 参考槽计划（调用方预取 `resolve_segment_ref_plan` 结果）；
+    不传或该段缺计划时行为与旧版逐字一致。
+    """
     _require_valid_storyboard_source(data, project_dir)
     asset_map = asset_entry_map(project_dir)
     style_zh = resolve_video_style_zh(project_dir) or _SEEDANCE_STYLE_FALLBACK
     fmt = resolve_project_format(project_dir)
     out: List[str] = [f"第 {data.get('chapter', 1)} 章 · Seedance 2.0 提示词（Studio 中文分镜卡编译产物）", ""]
     for seg in data.get("segments", []):
+        seg_id = int(seg.get("segment_id") or 1)
+        ref_plan = (ref_plans or {}).get(seg_id)
         out.append(f"## 段 {seg.get('segment_id')} · {int(seg.get('duration_sec') or 0)}s")
         out.append("")
         out.append(compile_seedance_segment(
             seg, asset_map, project_dir, style_zh=style_zh, fmt=fmt,
+            ref_plan=ref_plan,
             chapter=int(data.get("chapter") or 1))[0])
         out.append("")
         out.append("---")

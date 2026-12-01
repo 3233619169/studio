@@ -8,6 +8,7 @@ import {
   SEGMENT_NOTICE_TITLES,
   VIDEO_MODEL_OPTIONS,
   normalizeVideoModel,
+  promptTrackOf,
   segmentEditRuleHint,
   segmentNoticesByEp,
   segmentRuleHint,
@@ -453,5 +454,18 @@ describe("reduceFlow · 重出与灰栏替换", () => {
     )
     const cleared = reduceFlow(done, { type: "storyboard_warnings", chapter: 1, warnings: [] })
     expect(Object.prototype.hasOwnProperty.call(cleared.storyboardWarnings, 1)).toBe(false)
+  })
+})
+describe("promptTrackOf · 出片模型 → 提示词轨（C-FRONTEND-VIDEO-MODEL@3）", () => {
+  it("三档模型映射：seedance25/seedance20 走中文协议轨，h3 走英文协议轨", () => {
+    expect(promptTrackOf("seedance25")).toBe("seedance")
+    expect(promptTrackOf("seedance20")).toBe("seedance")
+    expect(promptTrackOf("h3")).toBe("h3")
+  })
+
+  it("返回值与后端 update-segment-prompt 的 track 枚举一致（仅 h3 / seedance 两轨）", () => {
+    for (const model of VIDEO_MODEL_OPTIONS.map((option) => option.value)) {
+      expect(["h3", "seedance"]).toContain(promptTrackOf(model))
+    }
   })
 })

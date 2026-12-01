@@ -1151,3 +1151,53 @@ def test_build_fallback_storyboard_json_seg_id_offset():
     assert [s["segment_id"] for s in base["segments"]] == [1]
     assert [s["segment_id"] for s in shifted["segments"]] == [4]
 
+_SEG25_SOURCE_SEG = {
+    "segment_id": 1,
+    "duration_sec": 25,
+    "summary_cn": "陆沉在大厅拔剑立誓。",
+    "summary_en": "lu chen draws his sword and vows.",
+    "subjects": [
+        {"slot": 1, "look_id": "CHR-001", "name": "陆沉"},
+        {"slot": 2, "look_id": "SCN-001", "name": "陆家大厅"},
+    ],
+    "shots": [
+        {"no": 1, "size": "中景", "move": "缓推", "dur_sec": 13,
+         "action_cn": "陆沉缓缓拔剑。", "action_en": "A medium shot of <Subject 1>. The camera pushes in.",
+         "dialogue": []},
+        {"no": 2, "size": "近景", "move": "固定机位", "dur_sec": 12,
+         "action_cn": "他的眼神冷厉。", "action_en": "A close shot of <Subject 1>. The camera holds a static shot.",
+         "dialogue": [{"speaker": "陆沉", "mode": "media", "media": "电话",
+                       "emotion": "急促", "line": "你到底在哪里？"}]},
+    ],
+    "soundscape_cn": "风声", "soundscape_en": "wind",
+    "music_cn": "鼓点", "music_en": "drums",
+    "compile_issues": [],
+    "prompt_override": None,
+    "seedance_override": None,
+}
+
+_SEG25_REF_PLAN = {
+    "schema": "ref-plan@2",
+    "route": "reference",
+    "slots": [
+        {"slot": 1, "look_uid": "LK-TEST-1", "name": "陆沉", "role": "full_body"},
+        {"slot": 2, "look_uid": "LK-TEST-2", "name": "陆家大厅", "role": "location"},
+    ],
+}
+
+
+def test_compile_chapter_seedance_accepts_prebuilt_ref_plans(tmp_seedance25_project):
+    """2.5 项目整章编译传入预取 ref_plans：产物按计划槽位绑定参考图（@图片N）；不传时行为不变。"""
+    from studio_core.storyboard_compiler import compile_chapter_seedance
+
+    data = {"version": 1, "chapter": 1, "style_en": "test style",
+            "segments": [dict(_SEG25_SOURCE_SEG)]}
+
+    text = compile_chapter_seedance(data, tmp_seedance25_project, ref_plans={1: _SEG25_REF_PLAN})
+    assert "## 段 1 · 25s" in text
+    assert "@图片1" in text and "陆沉" in text
+    assert "@图片2" in text and "陆家大厅" in text
+
+    legacy = compile_chapter_seedance(data, tmp_seedance25_project)
+    assert "## 段 1 · 25s" in legacy
+

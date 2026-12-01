@@ -11,7 +11,11 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from studio_core import asset_codes, asset_store, fsio, source_manifest, video_model
 from studio_core.asset_manager import list_assets
-from studio_core.compilers import ensure_chapter_ref_plans, find_prompt_file
+from studio_core.compilers import (
+    ensure_chapter_ref_plans,
+    find_prompt_file,
+    resolve_segment_ref_plan,
+)
 from studio_core.shot_planner import SHOT_MAX, SHOT_MIN, plan_groups
 from studio_core.storyboard_compiler import (
     STORYBOARD_VERSION,
@@ -768,7 +772,17 @@ def compile_candidate(
             notes.extend("WARN: " + issue.removeprefix("ERROR: ") for issue in delivery_issues)
             return data, "", "", split_issues + notes, []
     h3_text, compile_issues = compile_chapter_text(data, target_dir)
-    seedance_text = compile_chapter_seedance(data, target_dir)
+    # 逐段预取参考槽计划（项目实际出片模型），整章一次传入 Seedance 编译
+    seedance_target_model = video_model.read_video_model(target_dir)
+    seedance_ref_plans = {
+        int(seg.get("segment_id") or 1): resolve_segment_ref_plan(
+            target_dir, int(data.get("chapter") or 1), int(seg.get("segment_id") or 1),
+            seedance_target_model, data=data,
+        )
+        for seg in data.get("segments", [])
+        if isinstance(seg, dict)
+    }
+    seedance_text = compile_chapter_seedance(data, target_dir, ref_plans=seedance_ref_plans)
     validate_issues = validate_compiled_text(h3_text, project_dir=target_dir)
     seedance_issues = [
         ("ERROR", issue.removeprefix("ERROR: "))
