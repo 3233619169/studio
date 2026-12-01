@@ -4,8 +4,8 @@
 
 锁顺序规范（§14）：严格先获取/释放 `registry` 锁，再获取/释放 `media` 锁；绝不嵌套持锁。
 `apply_merge_cast` 对所有 `slot_eligible` role（包括 appearance、state_view、full_body_proportion、
-three_quarter、back、side、first_frame、last_frame、location、location_reverse、prop_form、crowd_uniform）
-统一置 `stale` 并清 `hero_media_id`，失败时保留 `merge_media_pending` 由 AR7 阻断。
+three_quarter、back、side、first_frame、last_frame、location、location_reverse、location_high、
+prop_form、crowd_uniform）统一置 `stale` 并清 `hero_media_id`，失败时保留 `merge_media_pending` 由 AR7 阻断。
 """
 
 from __future__ import annotations

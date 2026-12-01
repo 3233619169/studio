@@ -415,7 +415,7 @@ describe("AssetInspectorDetail 动作入口", () => {
     })
     expect(OPTIONAL_VIEW_ROLES_BY_KIND).toEqual({
       character: ["side"],
-      scene: [],
+      scene: ["location_high"],
       prop: [],
       group: [],
     })
@@ -504,7 +504,7 @@ describe("AssetInspectorDetail 动作入口", () => {
     const view = render(<AssetInspectorDetail {...props} />)
 
     fireEvent.click(screen.getByRole("button", { name: /^全身背面/ }))
-    expect(screen.getByText(/背面生成需先补齐「全身正面」前置视角；AI 生成前请先补齐前置视角，外部手工生图可直接上传/)).toBeTruthy()
+    expect(screen.getByText(/全身视角生成需先补齐「全身正面」前置视角；AI 生成前请先补齐前置视角，外部手工生图可直接上传/)).toBeTruthy()
     expect(screen.getByRole("button", { name: "AI 生成" })).toBeDisabled()
     expect(screen.getByRole("button", { name: "上传替换" })).toBeEnabled()
 
@@ -523,7 +523,7 @@ describe("AssetInspectorDetail 动作入口", () => {
         }}
       />,
     )
-    expect(screen.getByText(/背面生成需先补齐「半身母图」前置视角；AI 生成前请先补齐前置视角，外部手工生图可直接上传/)).toBeTruthy()
+    expect(screen.getByText(/全身视角生成需先补齐「半身母图」前置视角；AI 生成前请先补齐前置视角，外部手工生图可直接上传/)).toBeTruthy()
     expect(screen.getByRole("button", { name: "AI 生成" })).toBeDisabled()
 
     view.rerender(

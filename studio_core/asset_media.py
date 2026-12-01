@@ -87,6 +87,7 @@ SLOT_ELIGIBLE_DEFAULT: Dict[str, bool] = {
     "state_view": True,
     "location": True,
     "location_reverse": True,
+    "location_high": True,
     "full_body_proportion": True,
     "three_quarter": True,
     "back": True,
@@ -111,7 +112,7 @@ ROLE_ALLOWED_BY_KIND: Dict[str, frozenset[str]] = {
             "master_sheet",
         )
     ),
-    "scene": frozenset(("location", "location_reverse", "first_frame", "last_frame", "master_sheet")),
+    "scene": frozenset(("location", "location_reverse", "location_high", "first_frame", "last_frame", "master_sheet")),
     "prop": frozenset(("prop_form", "first_frame", "last_frame", "master_sheet")),
     "group": frozenset(("crowd_uniform", "state_view", "first_frame", "last_frame", "master_sheet")),
     "voice": frozenset(),
@@ -1701,6 +1702,7 @@ _REF_NAME_BY_ROLE: Dict[str, str] = {
     "three_quarter": "THREE_QUARTER",
     "back": "BACK",
     "location_reverse": "LOCATION_REVERSE",
+    "location_high": "LOCATION_HIGH",
     "state_view": "STATE_VIEW",
     "first_frame": "FIRST_FRAME",
     "last_frame": "LAST_FRAME",
@@ -2417,6 +2419,21 @@ def build_ref_plan(
                     source="approved",
                     evict_prio=3.0,
                     drop_reason="over budget: S2 optional location_reverse",
+                )
+        if needs_obj.high and ident.kind == "scene":
+            hi_entry = _approved_role_entry(idx, lk.uid, "location_high")
+            if hi_entry:
+                _add_candidate(
+                    subject_num=subj_no,
+                    look_obj=lk,
+                    ident_obj=ident,
+                    ref_label="LOCATION_HIGH",
+                    role="location_high",
+                    lineage=None,
+                    entry=hi_entry,
+                    source="approved",
+                    evict_prio=3.0,
+                    drop_reason="over budget: S2 optional location_high",
                 )
         if needs_obj.state_view and ident.kind in ("character", "group"):
             sv = _approved_role_entry(idx, lk.uid, "state_view")

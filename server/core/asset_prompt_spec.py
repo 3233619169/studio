@@ -159,9 +159,13 @@ def sections_for(project_dir: str, code: str = "") -> List[Dict[str, Any]]:
                                                 {"r2_view": "full_body / three_quarter / back"}),
                     "meta": {"code": code, "kind": kind, "video_ready": False, "asset_only": False}})
     elif kind == "scene":
-        out.append({"title": "S2 单图（只在反打/高机位追加）",
+        out.append({"title": "S2 反打单图（只在 180 度反打镜头追加）",
                     "body": render_asset_prompt(project_dir, code, name, kind, "asset_s2_prompt",
-                                                {"s2_view": "reverse / top"}),
+                                                {"s2_view": "reverse（180 度反打）"}),
+                    "meta": {"code": code, "kind": kind, "video_ready": False, "asset_only": False}})
+        out.append({"title": "S2 俯瞰单图（只在高机位镜头追加）",
+                    "body": render_asset_prompt(project_dir, code, name, kind, "asset_s2_prompt",
+                                                {"s2_view": "top（高位全景俯瞰）"}),
                     "meta": {"code": code, "kind": kind, "video_ready": False, "asset_only": False}})
     out.append({"title": "资产 QA 工具图（四格/三视图/九宫格 · asset_only，绝不进视频包）",
                 "body": render_asset_prompt(project_dir, code, name, kind, "asset_qa_tool_prompt",

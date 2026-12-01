@@ -33,6 +33,11 @@ from studio_core.asset_facts import (
     has_negative_soup,
     sanitize_readable_text,
 )
+from studio_core.scene_layout import (
+    SceneLayout,
+    high_angle_delta_sentences,
+    reverse_delta_sentences,
+)
 
 PROFILES: Dict[str, Dict[str, Any]] = {
     "generic": {"key": "generic", "max_chars": 420, "view_max": 340, "ref_style": "zh", "segments": False},
@@ -222,21 +227,50 @@ def _ref_clause(facts: AssetFacts, profile: str, ref_code: str, role: str = "身
     )
 
 
+def _ref_clause_full_body(facts: AssetFacts, profile: str) -> str:
+    """全身衍生视角（side/back）双参考声明：半身母图锁脸，正面全身锁服制与鞋履。
+
+    半身母图里没有下半身，单参考时模型只能编造裤装/鞋履——这是 side/back
+    与 back 同源的信息量缺口，统一用双参考补齐（image_runner 同步强制双图）。
+    """
+    p = _profile(profile)
+    if p["ref_style"] in ("en", "image"):
+        return (
+            f"Image 1 ({facts.code} appearance) locks face and hairstyle; "
+            f"Image 2 ({facts.code} full body) locks full costume, hem length and shoes. "
+            "Keep identity, hairstyle and costume unchanged; change only the camera position."
+        )
+    return (
+        f"以图 1（{facts.code} 母图）锁脸与发型、图 2（{facts.code} 正面全身）锁服制与鞋履，只改变相机机位。"
+    )
+
+
 def _ref_roles(facts: AssetFacts, role: str) -> List[Dict[str, Any]]:
     if role in ("appearance", "location", "prop_form", "crowd_uniform"):
         return []
     if facts.kind == "character":
-        return [{
+        refs = [{
             "image": f"{facts.code}/appearance",
             "role": "face+hair+costume",
             "must_keep": [x for x in (facts.get("bone"), facts.get("hair"), facts.get("primary_color")) if x],
         }]
+        if role in ("side", "back"):
+            refs.append({
+                "image": f"{facts.code}/full_body_proportion",
+                "role": "full costume+hem+shoes",
+                "must_keep": [x for x in (facts.get("layer"), facts.get("primary_color")) if x],
+            })
+        return refs
     if facts.kind == "scene":
         parent = facts.parent_code or facts.code
+        layout = facts.scene_layout
+        keep = [x for x in (facts.get("coord"), facts.get("fixed_objects")) if x]
+        if layout is not None and layout.camera_facing:
+            keep.append(f"母版主视角朝{layout.camera_facing}")
         return [{
             "image": f"{parent}/location",
             "role": "space+fixed_objects",
-            "must_keep": [x for x in (facts.get("coord"), facts.get("fixed_objects")) if x],
+            "must_keep": keep,
         }]
     if facts.kind == "prop":
         return [{
@@ -377,33 +411,35 @@ def compile_character(facts: AssetFacts, role: str = "appearance", profile: str 
         refs = _ref_roles(facts, role)
     elif role == "three_quarter":
         text = _join([
-            "3:4 竖版 3/4 侧身半身，头部与肩线转向画面左前方 30–45 度，脸部仍占画面上三分之一。",
+            "3:4 竖版 3/4 侧机位半身：相机绕人物向左移 30–45 度，人物保持母图站姿不转身，脸部仍占画面上三分之一。",
             style_view + "。",
             lead,
             _ref_clause(facts, profile, facts.code),
-            "只改变机位与朝向；面部骨相、眉形、眼型、瞳色、鼻唇、发型与服制不变。",
+            "这是相机机位变化，不是让人物转动；面部骨相、眉形、眼型、瞳色、鼻唇、发型与服制不变。",
             _ensure_end(costume_rule),
             _tail_character("three_quarter"),
         ], " ")
         refs = _ref_roles(facts, role)
     elif role == "side":
         text = _join([
-            "3:4 竖版正侧 90 度全身，鼻尖、下颌与耳廓轮廓完整入画。",
+            "3:4 竖版正侧 90 度全身：相机绕人物移到正侧面，人物不转身，鼻尖、下颌与耳廓轮廓完整入画。",
             style_view + "。",
             lead,
-            _ref_clause(facts, profile, facts.code),
-            "只改变机位为正侧；保持鼻梁高度、下颌线、耳廓形状、束发与服制不变。",
+            _ref_clause_full_body(facts, profile),
+            "保持鼻梁高度、下颌线、耳廓形状、束发与服制不变。",
+            "不要求正脸完整可见，允许发丝与肩线自然遮挡；禁止镜像或左右特征互换。",
             _ensure_end(costume_rule),
             _tail_character("side"),
         ], " ")
         refs = _ref_roles(facts, role)
     elif role == "back":
         text = _join([
-            "3:4 竖版背面全身，后脑、肩背与衣摆完整入画，不出现面部。",
+            "3:4 竖版背面全身：相机绕人物移到正后方，人物不转身，后脑、肩背与衣摆完整入画，不出现面部。",
             style_view + "。",
             lead,
-            _ref_clause(facts, profile, facts.code),
-            "只改变机位为背面；保持束发、发带、衣背磨损与服制主色不变。",
+            _ref_clause_full_body(facts, profile),
+            "保持束发、发带、衣背磨损与服制主色不变。",
+            "允许后脑与肩背自然遮挡；禁止把头转向镜头或把正面五官复制到背面。",
             _ensure_end(costume_rule),
             _tail_character("back"),
         ], " ")
@@ -517,12 +553,23 @@ def compile_scene(facts: AssetFacts, role: str = "location", profile: str = "gen
         text = _join([p for p in parts if p], " ")
     elif role == "location_reverse":
         parent = facts.parent_code or facts.code
+        layout = facts.scene_layout or SceneLayout()
         text = _join([
             "16:9 横版场景反打机位。",
             style + "。",
             _ref_clause_scene(facts, profile, parent),
-            "只改变机位高度与朝向，画面仍无人、无人体。",
-            "16:9 横构图，深景深，边缘到边缘清晰，明亮均匀曝光；零文字、零标签、零水印。",
+            *reverse_delta_sentences(layout),
+            "画面仍无人、无人体；16:9 横构图，深景深，边缘到边缘清晰，明亮均匀曝光；零文字、零标签、零水印。",
+        ], " ")
+    elif role == "location_high":
+        parent = facts.parent_code or facts.code
+        layout = facts.scene_layout or SceneLayout()
+        text = _join([
+            "16:9 横版场景高位全景机位。",
+            style + "。",
+            _ref_clause_scene(facts, profile, parent),
+            *high_angle_delta_sentences(layout),
+            "画面仍无人、无人体；16:9 横构图，深景深，边缘到边缘清晰，明亮均匀曝光；零文字、零标签、零水印。",
         ], " ")
     elif role == "master_sheet":
         text = _join([
@@ -728,9 +775,17 @@ def audit_prompt(text: str, kind: str, role: str = "") -> List[str]:
         )
         if re.search(r"(少年|少女|人物|人影)", people_text):
             issues.append("场景含人物")
-    needs_ref = role in ("full_body_proportion", "three_quarter", "side", "back", "state_view", "location_reverse")
+    needs_ref = role in ("full_body_proportion", "three_quarter", "side", "back", "state_view",
+                         "location_reverse", "location_high")
     if needs_ref and "参考" not in text and "Image 1" not in text and "图 1" not in text:
         issues.append("缺参考图声明")
+    # 反打/俯瞰必须是几何机位指令，不能只是「换个角度」的祈使句（镜像根因防线）
+    if role == "location_reverse" and not re.search(r"180\s*度|180 degrees", text):
+        issues.append("反打缺 180 度公转语义")
+    if role in ("location_reverse", "location_high") and not re.search(r"镜像|mirror", text, re.I):
+        issues.append("机位图缺反镜像约束")
+    if role == "location_high" and re.search(r"180\s*度反打|正对面", text):
+        issues.append("俯瞰机位混入反打语义")
     return list(dict.fromkeys(issues))
 
 
@@ -748,7 +803,7 @@ def compile_pack(facts: AssetFacts, role: str, profile: str = "generic") -> Prom
 
 ROLE_SETS: Dict[str, Tuple[str, ...]] = {
     "character": ("appearance", "full_body_proportion", "three_quarter", "side", "back", "state_view", "master_sheet"),
-    "scene": ("location", "location_reverse", "master_sheet"),
+    "scene": ("location", "location_reverse", "location_high", "master_sheet"),
     "prop": ("prop_form", "master_sheet"),
     "group": ("crowd_uniform", "state_view", "master_sheet"),
 }

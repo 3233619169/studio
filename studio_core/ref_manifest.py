@@ -29,7 +29,7 @@ VIDEO_MODEL_LABELS = {
     "seedance25_flash": "Seedance 2.5 Flash",
 }
 ROLES = {
-    "appearance", "state_view", "location", "location_reverse",
+    "appearance", "state_view", "location", "location_reverse", "location_high",
     "full_body_proportion", "three_quarter", "back", "side",
     "prop_form", "crowd_uniform", "first_frame", "last_frame", "master_sheet",
 }

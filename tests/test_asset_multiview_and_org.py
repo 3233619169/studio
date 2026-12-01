@@ -144,8 +144,10 @@ def test_neutral_master_cleanup_and_transient_state_routing(tmp_path):
     assert "3:4 状态变体单图（1536×2048）" in locks.view_prompts["state_view"]
     back = locks.view_prompts["back"]
     assert back.startswith("3:4 竖版背面全身")
-    assert "以图 1（CHR-001 母图）为唯一身份参考" in back
-    assert "只改变机位为背面" in back
+    assert "以图 1（CHR-001 母图）锁脸与发型" in back
+    assert "图 2（CHR-001 正面全身）锁服制与鞋履" in back
+    assert "相机绕人物移到正后方" in back
+    assert "禁止把头转向镜头或把正面五官复制到背面" in back
     assert "服装主色以「灰」为唯一准绳" in back
     assert "纯白背景（#FFFFFF）" in back
     assert "不出现面部" in back
@@ -256,7 +258,7 @@ def test_all_views_persist_and_single_view_update_does_not_pollute_master(tmp_pa
     char_views = reg.identities["ENT-CHR-001"].prompt_locks.view_prompts
     scene_views = reg.identities["ENT-SCN-001"].prompt_locks.view_prompts
     assert set(char_views) == {"appearance", "full_body_proportion", "three_quarter", "side", "back", "state_view", "master_sheet"}
-    assert set(scene_views) == {"location", "location_reverse", "master_sheet"}
+    assert set(scene_views) == {"location", "location_reverse", "location_high", "master_sheet"}
     assert set(asset_prompt.build_view_prompts_for_prop("道具主图", "青铜", "一尺", "缺口")) == {"prop_form", "master_sheet"}
     assert set(asset_prompt.build_view_prompts_for_group("群像板", "群像单幅", "灰布")) == {"crowd_uniform", "state_view", "master_sheet"}
     old_master = reg.identities["ENT-CHR-001"].prompt_locks.master_prompt
@@ -444,7 +446,7 @@ def test_image_runner_uses_view_size_hero_reference_and_blocks_missing_hero(tmp_
     blocked = _run_image(project, uids["CHR-002"], "back", tmp_path)
     assert blocked["ok"] is False
     assert blocked["error"] == (
-        "生成背面全身（back）前需同时存在「母图 · 半身锁脸（appearance）」与「全身正面（full_body_proportion）」，"
+        "生成全身衍生视角（back）前需同时存在「母图 · 半身锁脸（appearance）」与「全身正面（full_body_proportion）」，"
         "防止服化道正反穿帮；请先补齐全身正面或外部手工图生图上传"
     )
     assert len(calls) == before

@@ -90,7 +90,7 @@ _NEGATIVE_SOUP_RE = re.compile(
 )
 _REQUIRED_VIEW_ROLES = {
     "character": ("appearance", "full_body_proportion", "three_quarter", "side", "back", "state_view", "master_sheet"),
-    "scene": ("location", "location_reverse", "master_sheet"),
+    "scene": ("location", "location_reverse", "location_high", "master_sheet"),
     "prop": ("prop_form", "master_sheet"),
     "group": ("crowd_uniform", "state_view", "master_sheet"),
 }
@@ -119,7 +119,10 @@ def validate_view_prompt_quality(kind: str, role: str, text: str) -> Tuple[bool,
         "side": (("90度", "90°", "正侧", "侧面"), ("纯白",)),
         "back": (("背面", "背影"), ("发", "肩", "腰", "摆"), ("纯白",)),
         "location": (("16:9",), ("深景深",), ("无人",)),
-        "location_reverse": (("16:9",), ("深景深",), ("无人",), ("反打", "180度", "180°", "高角", "俯瞰", "对面视角")),
+        "location_reverse": (("16:9",), ("深景深",), ("无人",), ("反打", "180度", "180°", "对面视角"),
+                             ("镜像", "翻转")),
+        "location_high": (("16:9",), ("深景深",), ("无人",), ("俯瞰", "俯拍", "高位", "高角"),
+                          ("镜像", "翻转")),
         "prop_form": (("1:1",),),
     }
     if role in checks:
@@ -175,6 +178,7 @@ _ROLE_SIZE_BY_KIND: Dict[Tuple[str, str], str] = {
     ("character", "master_sheet"): "2048x2048",
     ("scene", "location"): "2048x1152",
     ("scene", "location_reverse"): "2048x1152",
+    ("scene", "location_high"): "2048x1152",
     ("scene", "master_sheet"): "2048x1152",
     ("prop", "prop_form"): "1024x1024",
     ("prop", "master_sheet"): "1024x1024",
@@ -454,18 +458,31 @@ def build_view_prompts_for_scene(
             additions.append("零文字零符号")
         if additions:
             location = location.rstrip("；。") + "；" + "；".join(additions)
+    from studio_core import scene_layout as _sl
+
+    layout = _sl.parse_layout_text(coord)
+    layout.anchors = _sl.anchors_from_objects_text(fixed_obj)
     deterministic_reverse = (
-        f"{prefix}{name}，16:9 场景 180 度反打机位/高位全景机位生成提示词，不是负向词；"
-        "从原主视角对面观察，空间轴线与远景入口做对称倒置，原东侧固定物转至西侧、原前景入口转为反打背景；"
-        f"地面材质保持{ground}，固定物件相对关系保持{fixed_obj}；前景、中景、远景层次完整，"
+        f"{prefix}{name}，16:9 场景 180 度反打机位生成提示词，不是负向词；"
+        + "".join(_sl.reverse_delta_sentences(layout))
+        + f"地面材质保持{ground}，固定物件世界位置保持{fixed_obj}；前景、中景、远景层次完整，"
         "柔和轮廓边光分离建筑体块，深景深，边缘到边缘清晰，明亮均匀曝光；画面绝对无人，零文字零符号。"
     )
     reverse = _clean_explicit_view_prompt(row.get("location_reverse_prompt") or row.get("reverse_prompt"))
     if not validate_view_prompt_quality("scene", "location_reverse", reverse)[0]:
         reverse = deterministic_reverse
+    deterministic_high = (
+        f"{prefix}{name}，16:9 场景高位全景俯瞰机位生成提示词，不是负向词；"
+        + "".join(_sl.high_angle_delta_sentences(layout))
+        + f"地面材质保持{ground}，固定物件平面关系保持{fixed_obj}；"
+        "深景深，边缘到边缘清晰，明亮均匀曝光；画面绝对无人，零文字零符号。"
+    )
+    high = _clean_explicit_view_prompt(row.get("location_high_prompt"))
+    if not validate_view_prompt_quality("scene", "location_high", high)[0]:
+        high = deterministic_high
     deterministic_sheet = (
-        f"{prefix}{name}，16:9 五宫格空间设定板（asset_only：只做资产审校不投视频）；"
-        "左侧占画幅三分之二放置无剖面高角全景，右侧占三分之一纵向排布东南西北四向机位预览；"
+        f"{prefix}{name}，1:1 2×2 场景结构设定板（asset_only：只做资产审校不投视频）；"
+        "四格分别为俯视坐标系、主视、反打机位、固定物件微距；"
         f"所有格子共享同一轴线、地面材质与固定物件坐标：{coord}；{fixed_obj}；"
         "各视角只切换观察方向，不增删建筑结构；深景深，边缘到边缘清晰，明亮均匀曝光；"
         "画面绝对无人，不画矮墙剖面，不画格线，零文字零标注。"
@@ -473,7 +490,7 @@ def build_view_prompts_for_scene(
     sheet = _clean_explicit_view_prompt(row.get("scene_sheet_prompt"))
     if not validate_view_prompt_quality("scene", "master_sheet", sheet)[0]:
         sheet = deterministic_sheet
-    return {"location": location, "location_reverse": reverse, "master_sheet": sheet}
+    return {"location": location, "location_reverse": reverse, "location_high": high, "master_sheet": sheet}
 
 
 def build_view_prompts_for_prop(
@@ -652,6 +669,10 @@ def _extract_locks_from_row_and_block(
             five_value("坐标系"), five_value("地面"), five_value("固定物件"),
             check_assets_lock.section(rendered_block, "空间句"), row,
         )
+        from studio_core import scene_layout as _sl
+
+        layout = _sl.parse_layout_text(five_value("坐标系"))
+        layout.anchors = _sl.anchors_from_objects_text(five_value("固定物件"))
         return {
             "face": ("\n".join(rendered_block[:rendered_block.find("\n### ")].splitlines()[1:]).strip()
                      if "\n### " in rendered_block else _preamble(rendered_block))
@@ -661,6 +682,7 @@ def _extract_locks_from_row_and_block(
             "master_prompt": views["location"],
             "four_panel_prompt": views["master_sheet"],
             "view_prompts": views,
+            "scene_layout": layout.to_json(),
             "fact_status": "confirmed",
         }
     if kind == "prop":
@@ -1163,12 +1185,7 @@ def prompt_state(project: str, code: str, name: str, kind: str) -> Dict[str, Any
                     matched_look.design_text,
                     str(getattr(matched_look, "master_prompt", "") or ""),
                 )
-                roles = {
-                    "character": ("appearance", "full_body_proportion", "three_quarter", "side", "back", "state_view", "master_sheet"),
-                    "scene": ("location", "location_reverse", "master_sheet"),
-                    "prop": ("prop_form", "master_sheet"),
-                    "group": ("crowd_uniform", "state_view", "master_sheet"),
-                }.get(kind, ())
+                roles = _REQUIRED_VIEW_ROLES.get(kind, ())
                 views = {role: resolve_view_prompt(reg, code, look_uid=matched_look.uid, role=role, project=project) for role in roles}
                 compile_fields = _prompt_compile_fields(parent_ident.prompt_locks)
                 variant_state = "ready" if composed else "pending"
@@ -1218,12 +1235,7 @@ def prompt_state(project: str, code: str, name: str, kind: str) -> Dict[str, Any
             master = ""
         if kind == "character" and ident.prompt_locks:
             master = _ensure_costume_color_rule(master, ident.prompt_locks.outfit_form)
-        roles = {
-            "character": ("appearance", "full_body_proportion", "three_quarter", "side", "back", "state_view", "master_sheet"),
-            "scene": ("location", "location_reverse", "master_sheet"),
-            "prop": ("prop_form", "master_sheet"),
-            "group": ("crowd_uniform", "state_view", "master_sheet"),
-        }.get(kind, ())
+        roles = _REQUIRED_VIEW_ROLES.get(kind, ())
         views = {role: resolve_view_prompt(reg, code, role=role, project=project) for role in roles}
         if state == "failed":
             views = {}
@@ -2004,7 +2016,8 @@ def _render_scene(code: str, name: str, block: str, row: Dict[str, Any]
     if five_table_str:
         parts.append(five_table_str)
     parts.append("### 母图提示词（16:9 · 2048×1152 · 场景母版 · 无人）\n\n```text\n%s\n```" % master_clean)
-    parts.append("### S2 单图提示词（16:9 · 2048×1152 · 反打/俯瞰 · 有该机位镜头才加）\n\n```text\n%s\n```" % s2_prompt)
+    parts.append("### S2 反打单图提示词（16:9 · 2048×1152 · 180 度反打 · 有该机位镜头才加）\n\n```text\n%s\n```" % s2_prompt)
+    parts.append("### S2 俯瞰单图提示词（16:9 · 2048×1152 · 高位全景 · 有该机位镜头才加）\n\n```text\n%s\n```" % scene_views["location_high"])
     parts.append("### H3 空间句（英文，一句：空间结构与固定物件）\n%s" % space)
 
     rendered = "\n\n".join(parts) + "\n"
@@ -2335,6 +2348,7 @@ class ScenePromptRowSchema(BaseModel):
     fixed_objects: str
     master_prompt: str
     location_reverse_prompt: str
+    location_high_prompt: str = ""
     scene_sheet_prompt: str
     space: str
 

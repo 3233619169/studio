@@ -3314,7 +3314,7 @@ export const PRIMARY_VIEW_ROLES_BY_KIND = {
 /** 仅在有明确特征需求时展开的可选视角。 */
 export const OPTIONAL_VIEW_ROLES_BY_KIND = {
   character: ["side"],
-  scene: [],
+  scene: ["location_high"],
   prop: [],
   group: [],
 } as const satisfies Record<AssetListItem["kind"], readonly MediaRole[]>
@@ -3330,7 +3330,7 @@ export const UPSTREAM_SHEET_ROLES_BY_KIND = {
 /** 旧导出兼容：历史调用方仍可读取完整角色集合。 */
 export const VIEW_ROLES_BY_KIND = {
   character: ["appearance", "full_body_proportion", "three_quarter", "side", "back", "state_view", "master_sheet"],
-  scene: ["location", "location_reverse", "master_sheet"],
+  scene: ["location", "location_reverse", "location_high", "master_sheet"],
   prop: ["prop_form", "master_sheet"],
   group: ["crowd_uniform", "state_view", "master_sheet"],
 } as const satisfies Record<AssetListItem["kind"], readonly MediaRole[]>
@@ -3344,7 +3344,8 @@ export const ROLE_LABEL_MAP: Record<MediaRole, string> = {
   back: "全身背面",
   state_view: "状态/战损视图",
   location: "场景母版",
-  location_reverse: "反打/俯瞰",
+  location_reverse: "180° 反打",
+  location_high: "高位俯瞰",
   prop_form: "道具主图",
   crowd_uniform: "群像制式",
   master_sheet: "多格设定母板",
@@ -3362,6 +3363,7 @@ export const ROLE_ASPECT_RATIO: Record<MediaRole, string> = {
   state_view: "3:4",
   location: "16:9",
   location_reverse: "16:9",
+  location_high: "16:9",
   prop_form: "1:1",
   crowd_uniform: "16:9",
   master_sheet: "—",
@@ -3374,11 +3376,12 @@ export const ROLE_ASPECT_HINT: Record<MediaRole, string> = {
   appearance: "3:4 · 半身锁脸 · 独立主图",
   full_body_proportion: "3:4 · 垫半身母图生成",
   three_quarter: "3:4 · 垫母图生成",
-  side: "3:4 · 仅不对称特征（刀疤/独眼罩/异色瞳/单侧发饰）",
+  side: "3:4 · 串联垫半身 + 全身正面 · 仅不对称特征（刀疤/独眼罩/异色瞳/单侧发饰）",
   back: "3:4 · 串联垫半身 + 全身正面",
   state_view: "3:4 · 垫母图生成",
   location: "16:9 · 无人深景深",
-  location_reverse: "16:9 · 垫母版生成",
+  location_reverse: "16:9 · 垫母版 · 相机公转 180°，禁止镜像",
+  location_high: "16:9 · 垫母版 · 只抬俯仰角，左右不互换",
   prop_form: "1:1 · 纯白无缝底 · 单件居中无手持",
   crowd_uniform: "16:9 · 无个体脸",
   master_sheet: "仅作拆图参考，不直接用于视频生成",

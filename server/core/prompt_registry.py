@@ -470,19 +470,19 @@ class PromptRegistry:
             "id": "asset_s2_prompt",
             "name": "场景 S2 反打/俯瞰单图提示词",
             "category": "assets", "category_name": "角色与资产设定",
-            "description": "母版不足以覆盖反打/高机位时追加一张 S2 单图；固定物件与母版逐字一致。",
+            "description": "母版不足以覆盖反打/高机位时按机位各追加一张 S2 单图；固定物件世界位置与母版逐字一致，反打与俯瞰分开生成。",
             "recommended_model": "FLUX.1-dev / Seedream, Temperature 0.7",
             "system_prompt": asset_prompt_templates.ASSET_S2_SYSTEM_PROMPT,
             "user_template": (
                 "场景：【{{asset_code}} {{asset_name}}】\n母版空间：{{asset_desc}}\n"
                 "本图机位：{{s2_view}}\n"
-                "规格：16:9，2048×1152；绝对无人；深景深；固定物件位置与母版逐字一致；只输出提示词正文。"
+                "规格：16:9，2048×1152；绝对无人；深景深；固定物件世界位置与母版逐字一致；只输出提示词正文。"
             ),
             "variables": [
                 {"name": "asset_code", "label": "资产编号", "required": True, "example": "SCN-001"},
                 {"name": "asset_name", "label": "资产名称", "required": True, "example": "紫竹林"},
                 {"name": "asset_desc", "label": "母版空间句", "required": True, "example": "紫竹林，竹节..."},
-                {"name": "s2_view", "label": "S2 机位", "required": True, "example": "reverse / top"},
+                {"name": "s2_view", "label": "S2 机位", "required": True, "example": "reverse（180 度反打）或 top（高位俯瞰），一次只写一种"},
             ],
         }
 

@@ -260,8 +260,22 @@ def build_locks(facts: AssetFacts, packs: Dict[str, kernel.PromptPack], old: Pro
         locks.outfit_form = packs["location"].text
         locks.master_prompt = packs["location"].text
         locks.four_panel_prompt = packs["master_sheet"].text
-        locks.view_prompts = _view_map(packs, ("location", "location_reverse", "master_sheet"))
+        locks.view_prompts = _view_map(packs, ("location", "location_reverse", "location_high", "master_sheet"))
+        if facts.scene_layout is not None:
+            locks.scene_layout = facts.scene_layout.model_copy(deep=True)
         texts = [locks.master_prompt, locks.four_panel_prompt, *locks.view_prompts.values()]
+        # 布局缺口的轻缺口规则（与角色 build 同类）：朝向与带方位锚点二者有其一，
+        # 反打/俯瞰就仍有可执行的几何断言（对侧机位或逐件左右互换）+ 反镜像约束，
+        # 可出图不阻断；两者全缺才保留 needs_facts 阻断，防止纯「换角度」祈使句进付费生图。
+        layout = facts.scene_layout
+        has_facing = bool(layout and layout.camera_facing)
+        has_anchor_pos = bool(layout and any(a.position for a in layout.anchors))
+        if has_facing != has_anchor_pos:
+            locks.needs_facts = [
+                x for x in locks.needs_facts if x not in ("母版主视角朝向", "固定物件方位")
+            ]
+            if not locks.needs_facts and not locks.issues:
+                locks.fact_status = old.fact_status
     elif facts.kind == "prop":
         locks.face = _prop_face(facts, locks.face)
         locks.outfit_detail = _prop_detail(facts)

@@ -31,10 +31,10 @@ import sys
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Literal, Optional, Sequence
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
-from studio_core import asset_codes, asset_names, asset_store, check_script  # noqa: E402
+from studio_core import asset_codes, asset_names, asset_store, check_script, scene_layout  # noqa: E402
 from studio_core.contracts import (  # noqa: E402
     AssetBatchMutationResponse,
     AssetExtractProposalSchema,
@@ -141,6 +141,13 @@ class ExtractedCharacterSchema(BaseModel):
     marks: List[ExtractedMarkSchema]
 
 
+class ExtractedSceneAnchorSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+    position: str = ""
+
+
 class ExtractedSceneSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -150,8 +157,26 @@ class ExtractedSceneSchema(BaseModel):
     time_of_day: str = ""
     lighting: str
     spatial_layout: str = ""
-    fixed_objects_hint: List[str] = Field(default_factory=list)
+    camera_facing: str = ""
+    entrance_direction: str = ""
+    fixed_objects_hint: List[ExtractedSceneAnchorSchema] = Field(default_factory=list)
     mood: str
+
+    @field_validator("camera_facing", "entrance_direction")
+    @classmethod
+    def _check_compass(cls, v: str) -> str:
+        t = str(v or "").strip()
+        if t and t not in scene_layout.COMPASS_DIRS:
+            raise ValueError(f"camera_facing/entrance_direction 须为八方位之一: {v!r}")
+        return t
+
+    @field_validator("fixed_objects_hint", mode="before")
+    @classmethod
+    def _coerce_legacy_strings(cls, v: Any) -> Any:
+        # 兼容旧模型输出的纯字符串列表：升级为 {name, position:""}，方位由确定性解析补。
+        if isinstance(v, list):
+            return [{"name": item} if isinstance(item, str) else item for item in v]
+        return v
 
 
 class ExtractedPropSchema(BaseModel):
@@ -419,10 +444,11 @@ def merge_chunk_extractions(chunk_results: List[Dict[str, Any]]) -> Dict[str, An
                 if kind == "scene":
                     _fill_empty(target, item, (
                         "sub_zone", "time_of_day", "lighting", "mood", "spatial_layout",
+                        "camera_facing", "entrance_direction",
                     ))
-                    target["fixed_objects_hint"] = list(dict.fromkeys(
-                        list(target.get("fixed_objects_hint") or []) + list(item.get("fixed_objects_hint") or [])
-                    ))
+                    target["fixed_objects_hint"] = _merge_scene_anchors(
+                        target.get("fixed_objects_hint"), item.get("fixed_objects_hint")
+                    )
                 else:
                     _fill_empty(target, item, (
                         "prop_type", "material", "craftsmanship_and_shape", "scale_cm", "unique_mark",
@@ -936,6 +962,16 @@ def _clean_candidates(raw: Any, kind: str) -> List[Dict[str, Any]]:
         elif kind == "scene":
             canonical, sub_zone = _canonical_scene_parts(name, str(entry.get("sub_zone") or ""))
             fixed = entry.get("fixed_objects_hint")
+            anchors: List[Dict[str, str]] = []
+            if isinstance(fixed, list):
+                for x in fixed:
+                    if isinstance(x, dict):
+                        anchor_name = str(x.get("name") or "").strip()
+                        anchor_pos = str(x.get("position") or "").strip()
+                    else:
+                        anchor_name, anchor_pos = str(x or "").strip(), ""
+                    if anchor_name:
+                        anchors.append({"name": anchor_name, "position": anchor_pos})
             out.append({
                 "name": canonical,
                 "canonical_location": str(entry.get("canonical_location") or canonical),
@@ -943,7 +979,9 @@ def _clean_candidates(raw: Any, kind: str) -> List[Dict[str, Any]]:
                 "time_of_day": str(entry.get("time_of_day") or ""),
                 "lighting": str(entry.get("lighting") or ""),
                 "spatial_layout": str(entry.get("spatial_layout") or ""),
-                "fixed_objects_hint": [str(x).strip() for x in fixed if str(x).strip()] if isinstance(fixed, list) else [],
+                "camera_facing": str(entry.get("camera_facing") or "").strip(),
+                "entrance_direction": str(entry.get("entrance_direction") or "").strip(),
+                "fixed_objects_hint": anchors,
                 "mood": str(entry.get("mood") or ""),
             })
         else:
@@ -957,6 +995,29 @@ def _clean_candidates(raw: Any, kind: str) -> List[Dict[str, Any]]:
                 "unique_mark": str(entry.get("unique_mark") or ""),
             })
     return out
+
+
+def _merge_scene_anchors(base: Any, extra: Any) -> List[Dict[str, str]]:
+    """固定物件锚点按归一名去重合并；已有方位不覆盖，空方位由后来者补。"""
+    index: Dict[str, Dict[str, str]] = {}
+    ordered: List[Dict[str, str]] = []
+    for item in list(base or []) + list(extra or []):
+        if isinstance(item, dict):
+            name = str(item.get("name") or "").strip()
+            position = str(item.get("position") or "").strip()
+        else:
+            name, position = str(item or "").strip(), ""
+        if not name:
+            continue
+        key = norm_name(name)
+        if key in index:
+            if not index[key]["position"] and position:
+                index[key]["position"] = position
+            continue
+        anchor = {"name": name, "position": position}
+        index[key] = anchor
+        ordered.append(anchor)
+    return ordered
 
 
 def _fill_empty(target: Dict[str, Any], source: Dict[str, Any], keys: Sequence[str]) -> None:
@@ -1020,7 +1081,8 @@ def merge_candidates(rule: Dict[str, Any], model: Dict[str, Any]) -> Dict[str, A
                 "role_tag", "cast", "aliases", "voice", "age_hint", "gender", "height_hint",
                 "hair_canonical", "appearance_canonical", "costume_canonical",
             ),
-            "scene": ("canonical_location", "sub_zone", "time_of_day", "lighting", "mood", "spatial_layout"),
+            "scene": ("canonical_location", "sub_zone", "time_of_day", "lighting", "mood", "spatial_layout",
+                      "camera_facing", "entrance_direction"),
             "prop": ("prop_type", "material", "craftsmanship_and_shape", "scale_cm", "unique_mark"),
         }[kind]
         appended_cores = set()
@@ -1040,9 +1102,9 @@ def merge_candidates(rule: Dict[str, Any], model: Dict[str, Any]) -> Dict[str, A
                     _merge_traits_into(index[core], item)
                     _merge_marks_into(index[core], item)
                 elif kind == "scene":
-                    index[core]["fixed_objects_hint"] = list(dict.fromkeys(
-                        list(index[core].get("fixed_objects_hint") or []) + list(item.get("fixed_objects_hint") or [])
-                    ))
+                    index[core]["fixed_objects_hint"] = _merge_scene_anchors(
+                        index[core].get("fixed_objects_hint"), item.get("fixed_objects_hint")
+                    )
                 continue
             if core in appended_cores:
                 continue
@@ -1130,7 +1192,11 @@ def _candidate_description(kind: str, candidate: Dict[str, Any]) -> str:
         parts = [
             str(candidate.get("spatial_layout") or "").strip(),
             str(candidate.get("lighting") or "").strip(),
-            "、".join(str(x).strip() for x in (candidate.get("fixed_objects_hint") or []) if str(x).strip()),
+            "、".join(
+                str(x.get("name") if isinstance(x, dict) else x).strip()
+                for x in (candidate.get("fixed_objects_hint") or [])
+                if str(x.get("name") if isinstance(x, dict) else x).strip()
+            ),
             str(candidate.get("mood") or "").strip(),
         ]
         return "；".join(part for part in parts if part)
@@ -1415,6 +1481,21 @@ def apply_extracted_assets(
         if changed:
             ops.append({"op": "update_identity", "entity_id": eid, "patch": {"prompt_locks": patch}})
 
+    def _emit_scene_layout(eid: str, layout_json: Optional[Dict[str, Any]]) -> None:
+        """场景结构化布局落盘：confirmed 锁不覆盖；已有字段只补空，绝不重建。"""
+        if not layout_json:
+            return
+        ident0 = reg.identities.get(eid)
+        pl = ident0.prompt_locks if ident0 else None
+        if pl is not None and pl.fact_status == "confirmed":
+            return
+        incoming = scene_layout.SceneLayout.model_validate(layout_json)
+        merged = scene_layout.merge_layout(pl.scene_layout if pl else None, incoming)
+        if pl is not None and pl.scene_layout == merged:
+            return
+        patch = {**(pl.model_dump() if pl else {}), "scene_layout": merged.to_json()}
+        ops.append({"op": "update_identity", "entity_id": eid, "patch": {"prompt_locks": patch}})
+
 
     def _emit_trait_ops(eid: str, traits: List[Dict[str, Any]], chapter_no: int) -> None:
         labels = batch_trait_labels.setdefault(eid, set())
@@ -1565,6 +1646,7 @@ def apply_extracted_assets(
                 "traits": _clean_trait_items(item.get("traits")) if kind == "character" else [],
                 "marks": _clean_mark_items(item.get("marks")) if kind == "character" else [],
                 "affiliation": _normalize_affiliation(item.get("affiliation")) if kind == "character" else None,
+                "scene_layout": scene_layout.layout_from_extraction(item).to_json() if kind == "scene" else None,
             })
             batch_kinds.setdefault(normalized, set()).add(kind)
 
@@ -1736,6 +1818,8 @@ def apply_extracted_assets(
                 _emit_mark_ops(target_eid, candidate["marks"], target_chapter)
             elif kind == "prop":
                 _emit_prompt_lock_fields(target_eid, {"prop_kind": candidate.get("prop_kind", "")})
+            elif kind == "scene":
+                _emit_scene_layout(target_eid, candidate.get("scene_layout"))
 
             # 场景子空间：父场景下生成 look，不再新发 SCN 号。
             if kind == "scene" and normalized != canonical_norm:
@@ -1811,6 +1895,8 @@ def apply_extracted_assets(
             }
         elif kind == "prop" and candidate.get("prop_kind"):
             add_identity_payload["prompt_locks"] = {"prop_kind": candidate["prop_kind"]}
+        elif kind == "scene" and candidate.get("scene_layout"):
+            add_identity_payload["prompt_locks"] = {"scene_layout": candidate["scene_layout"]}
         ops.append(add_identity_payload)
         ops.append({
             "op": "add_look",

@@ -19,6 +19,12 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from studio_core.drama_format import norm_name
+from studio_core.scene_layout import (
+    SceneLayout,
+    anchors_from_objects_text,
+    merge_layout,
+    parse_layout_text,
+)
 
 # ─────────────────────────── 基础模型 ───────────────────────────
 
@@ -81,6 +87,7 @@ class AssetFacts:
     design_text: str = ""
     prop_kind: str = ""
     extra: Dict[str, str] = field(default_factory=dict)
+    scene_layout: Optional[SceneLayout] = None
 
     def get(self, key: str, default: str = "") -> str:
         fact = self.facts.get(key)
@@ -116,6 +123,7 @@ class AssetFacts:
             "style_en": self.style_en,
             "must_keep": list(self.must_keep),
             "extra": dict(self.extra),
+            "scene_layout": self.scene_layout.to_json() if self.scene_layout else None,
         }
 
 
@@ -719,6 +727,22 @@ def _parse_identity(identity: Any, registry: Any, kind: str, design_text: str) -
         english = str(getattr(locks, "outfit_detail", "") or "")
         if english and re.search(r"[A-Za-z]{5,}", english):
             facts.extra["english_space"] = english.strip()
+        # 结构化布局：显式 scene_layout 优先；旧快照从坐标系/固定物件文本确定性回填，
+        # 不猜罗盘朝向——解析不出来就保持空，由布局门禁提示补写。
+        stored_layout = getattr(locks, "scene_layout", None)
+        layout = stored_layout.model_copy(deep=True) if stored_layout else SceneLayout()
+        if not layout.layout_text:
+            layout.layout_text = coord
+        text_parsed = parse_layout_text(coord)
+        layout = merge_layout(layout, text_parsed)
+        if not layout.anchors:
+            layout.anchors = anchors_from_objects_text("、".join(objects))
+        else:
+            known = {norm_name(a.name) for a in layout.anchors}
+            for anchor in anchors_from_objects_text("、".join(objects)):
+                if norm_name(anchor.name) not in known:
+                    layout.anchors.append(anchor)
+        facts.scene_layout = layout
         variant = _scene_variant(facts.name)[1]
         if variant:
             facts.variant = variant
@@ -815,10 +839,13 @@ def _merge_facts(target: AssetFacts, source: AssetFacts) -> None:
         target.design_text = source.design_text
     for key, value in source.extra.items():
         target.extra.setdefault(key, value)
+    if source.scene_layout is not None:
+        target.scene_layout = merge_layout(target.scene_layout, source.scene_layout)
 
 
 def _replace_facts(target: AssetFacts, source: AssetFacts) -> None:
     """同类型同名/变体：采用更完整的一份事实，但保留自身名称与变体标记。"""
+    own_layout = target.scene_layout
     target.facts = dict(source.facts)
     target.states = list(source.states)
     target.english_lock = source.english_lock
@@ -827,6 +854,8 @@ def _replace_facts(target: AssetFacts, source: AssetFacts) -> None:
     target.extra.update(source.extra)
     target.prop_kind = source.prop_kind or target.prop_kind
     target.group_count = source.group_count or target.group_count
+    # 自身显式布局字段优先，父/别名候选只补空
+    target.scene_layout = merge_layout(own_layout, source.scene_layout)
 
 
 def _recompute_missing(facts: AssetFacts) -> None:
@@ -856,6 +885,12 @@ def _recompute_missing(facts: AssetFacts) -> None:
         objs = _split_objects(facts.get("fixed_objects"))
         if len(objs) < 2:
             missing.append("固定物件不足 2 件")
+        # 布局门禁：反打/俯瞰要几何编译，缺主视角朝向或缺带方位锚点时提示补写。
+        layout = facts.scene_layout
+        if layout is None or not layout.camera_facing:
+            missing.append("母版主视角朝向")
+        if layout is None or not any(a.position for a in layout.anchors):
+            missing.append("固定物件方位")
     elif facts.kind == "prop":
         for key, label in (("material", "材质与颜色"), ("size", "尺寸参照"), ("unique", "唯一识别点")):
             if not facts.get(key):

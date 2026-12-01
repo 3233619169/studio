@@ -472,7 +472,7 @@ describe("RefPlanPreview 造型详情预览", () => {
     expect(screen.queryByText("视角 · 状态/战损视图")).toBeNull()
   })
 
-  test("场景多视图参考只保留反打/俯瞰空槽", () => {
+  test("场景多视图参考保留 180° 反打与高位俯瞰两个正交空槽", () => {
     const sceneIdentity: RegistryIdentity = {
       ...IDENTITY,
       base_code: "SCN-001",
@@ -490,7 +490,8 @@ describe("RefPlanPreview 造型详情预览", () => {
     )
 
     const refs = screen.getByRole("region", { name: "多视图参考" })
-    expect(within(refs).getByText("视角 · 反打/俯瞰")).toBeTruthy()
+    expect(within(refs).getByText("视角 · 180° 反打")).toBeTruthy()
+    expect(within(refs).getByText("视角 · 高位俯瞰")).toBeTruthy()
     expect(within(refs).queryByText("视角 · 全身正面")).toBeNull()
     expect(within(refs).queryByText("视角 · 特征侧颜")).toBeNull()
     expect(within(refs).queryByText("视角 · 全身背面")).toBeNull()
@@ -567,7 +568,8 @@ describe("RefPlanPreview 造型详情预览", () => {
       back: "全身背面",
       state_view: "状态/战损视图",
       location: "场景母版",
-      location_reverse: "反打/俯瞰",
+      location_reverse: "180° 反打",
+      location_high: "高位俯瞰",
       prop_form: "道具主图",
       crowd_uniform: "群像制式",
       master_sheet: "多格设定母板",

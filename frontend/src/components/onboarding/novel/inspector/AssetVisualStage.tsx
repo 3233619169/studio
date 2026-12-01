@@ -239,11 +239,11 @@ export function AssetVisualStage({
             </div>
           ) : null}
           <div className="rounded-lg border border-border bg-stage-muted px-2.5 py-1.5 text-ui-micro text-muted-foreground">
-            {selectedRole === "back" && (backMissingAppearance || backMissingFullBody) ? (
+            {(selectedRole === "back" || selectedRole === "side") && (backMissingAppearance || backMissingFullBody) ? (
               <span className="text-warning-strong">
                 {backMissingFullBody
-                  ? "背面生成需先补齐「全身正面」前置视角"
-                  : "背面生成需先补齐「半身母图」前置视角"}
+                  ? "全身视角生成需先补齐「全身正面」前置视角"
+                  : "全身视角生成需先补齐「半身母图」前置视角"}
                 ；AI 生成前请先补齐前置视角，外部手工生图可直接上传
               </span>
             ) : !hasCurrentRoleMedia && heroDownloadUrl ? (

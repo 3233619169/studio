@@ -1010,7 +1010,7 @@ export interface components {
        * Role
        * @enum {string}
        */
-      role: "appearance" | "state_view" | "location" | "location_reverse" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet";
+      role: "appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet";
       /** Sha256 */
       sha256: string;
       /**
@@ -1082,7 +1082,7 @@ export interface components {
        * Role
        * @enum {string}
        */
-      role: "appearance" | "state_view" | "location" | "location_reverse" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet";
+      role: "appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet";
     };
     /** Body_upload_asset_image_api_assets_upload_replace_post */
     Body_upload_asset_image_api_assets_upload_replace_post: {
@@ -1105,7 +1105,7 @@ export interface components {
        * Role
        * @enum {string}
        */
-      role: "appearance" | "state_view" | "location" | "location_reverse" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet";
+      role: "appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet";
     };
     /** Body_upload_novel_api_novel_upload_post */
     Body_upload_novel_api_novel_upload_post: {
@@ -1690,7 +1690,7 @@ export interface components {
        */
       provider_policy?: string;
       /** Role */
-      role?: ("appearance" | "state_view" | "location" | "location_reverse" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet") | null;
+      role?: ("appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet") | null;
       /**
        * View
        * @default master
@@ -2670,6 +2670,7 @@ export interface components {
        * @enum {string}
        */
       prop_kind?: "physical_object" | "vfx_energy_sigil" | "worn_accessory" | "";
+      scene_layout?: components["schemas"]["SceneLayout"] | null;
       /**
        * Silhouette
        * @default
@@ -2918,7 +2919,7 @@ export interface components {
        */
       reason?: string;
       /** Role */
-      role?: ("appearance" | "state_view" | "location" | "location_reverse" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet") | null;
+      role?: ("appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet") | null;
     };
     /** SaveDictionaryRequest */
     SaveDictionaryRequest: {
@@ -2992,6 +2993,42 @@ export interface components {
       slots?: {
         [key: string]: string;
       } | null;
+    };
+    /**
+     * SceneAnchor
+     * @description 一处固定物件的世界方位（罗盘或母版画面相对方位，二者取一）。
+     */
+    SceneAnchor: {
+      /** Name */
+      name: string;
+      /**
+       * Position
+       * @default
+       */
+      position?: string;
+    };
+    /**
+     * SceneLayout
+     * @description 场景空间布局结构化契约：提取、编译、门禁共用同一形状。
+     */
+    SceneLayout: {
+      /** Anchors */
+      anchors?: components["schemas"]["SceneAnchor"][];
+      /**
+       * Camera Facing
+       * @default
+       */
+      camera_facing?: string;
+      /**
+       * Entrance Direction
+       * @default
+       */
+      entrance_direction?: string;
+      /**
+       * Layout Text
+       * @default
+       */
+      layout_text?: string;
     };
     /** ScriptGateRequest */
     ScriptGateRequest: {
@@ -3654,7 +3691,7 @@ export interface components {
       /** Prompt */
       prompt?: string | null;
       /** Role */
-      role?: ("appearance" | "state_view" | "location" | "location_reverse" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet") | null;
+      role?: ("appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet") | null;
     };
     /** UpdateIdentityOp */
     UpdateIdentityOp: {

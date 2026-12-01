@@ -11,6 +11,7 @@ from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from studio_core import asset_codes
+from studio_core.scene_layout import SceneLayout
 
 
 # ─────────────── 枚举与基础类型 (§3.1, §3.5) ───────────────
@@ -48,6 +49,7 @@ MediaRole = Literal[
     "state_view",
     "location",
     "location_reverse",
+    "location_high",
     "full_body_proportion",
     "three_quarter",
     "back",
@@ -200,6 +202,8 @@ class PromptLocks(BaseModel):
     four_panel_prompt: str = ""
     view_prompts: dict[MediaRole, str] = Field(default_factory=dict)
     prop_kind: Literal["physical_object", "vfx_energy_sigil", "worn_accessory", ""] = ""
+    # 场景空间布局结构化真源：反打/俯瞰机位由它几何编译，不再靠自由文本猜。
+    scene_layout: SceneLayout | None = None
     state_cues: str = ""
     updated_at: str = ""
     source_lock_hash: str | None = None
@@ -511,6 +515,7 @@ class RefNeeds(BaseModel):
     side: bool = False
     back: bool = False
     reverse: bool = False
+    high: bool = False
     state_view: bool = False
 
 

@@ -95,7 +95,9 @@ def _resolve_reference_data_uris(project_dir: str, look_uid: str, role: str, kin
         return []
     hero_role = asset_prompt.hero_role_for_kind(kind)
 
-    if kind == "character" and role == "back":
+    if kind == "character" and role in ("back", "side"):
+        # 全身衍生视角统一双参考：半身母图锁脸，正面全身锁服制/衣摆/鞋履。
+        # 半身图没有下半身，单参考时模型只能编造裤装与鞋——与 back 同源的信息量缺口。
         appearance = _first_reference_data_uri(
             project_dir, idx, [look_uid, lk.face_ref_uid, lk.parent_uid], "appearance",
         )
@@ -164,9 +166,9 @@ async def run_asset_image(ctx: JobContext) -> Dict[str, Any]:
         lk is not None and lk.variant_type != "base"
     )
     ref_uris = _resolve_reference_data_uris(project_dir, look_uid, role, kind)
-    if kind == "character" and role == "back" and len(ref_uris) < 2:
+    if kind == "character" and role in ("back", "side") and len(ref_uris) < 2:
         return ctx.fail(
-            "生成背面全身（back）前需同时存在「母图 · 半身锁脸（appearance）」与「全身正面（full_body_proportion）」，"
+            f"生成全身衍生视角（{role}）前需同时存在「母图 · 半身锁脸（appearance）」与「全身正面（full_body_proportion）」，"
             "防止服化道正反穿帮；请先补齐全身正面或外部手工图生图上传",
             stage="asset_image", look_uid=look_uid, role=role,
         )

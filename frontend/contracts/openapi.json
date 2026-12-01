@@ -573,6 +573,7 @@
                   "state_view",
                   "location",
                   "location_reverse",
+                  "location_high",
                   "full_body_proportion",
                   "three_quarter",
                   "back",
@@ -700,6 +701,7 @@
               "state_view",
               "location",
               "location_reverse",
+              "location_high",
               "full_body_proportion",
               "three_quarter",
               "back",
@@ -917,6 +919,7 @@
               "state_view",
               "location",
               "location_reverse",
+              "location_high",
               "full_body_proportion",
               "three_quarter",
               "back",
@@ -994,6 +997,7 @@
               "state_view",
               "location",
               "location_reverse",
+              "location_high",
               "full_body_proportion",
               "three_quarter",
               "back",
@@ -2441,6 +2445,7 @@
                   "state_view",
                   "location",
                   "location_reverse",
+                  "location_high",
                   "full_body_proportion",
                   "three_quarter",
                   "back",
@@ -3797,6 +3802,7 @@
                 "state_view",
                 "location",
                 "location_reverse",
+                "location_high",
                 "full_body_proportion",
                 "three_quarter",
                 "back",
@@ -4675,6 +4681,16 @@
             "title": "Prop Kind",
             "type": "string"
           },
+          "scene_layout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SceneLayout"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "silhouette": {
             "default": "",
             "title": "Silhouette",
@@ -4711,6 +4727,7 @@
                 "state_view",
                 "location",
                 "location_reverse",
+                "location_high",
                 "full_body_proportion",
                 "three_quarter",
                 "back",
@@ -5331,6 +5348,7 @@
                   "state_view",
                   "location",
                   "location_reverse",
+                  "location_high",
                   "full_body_proportion",
                   "three_quarter",
                   "back",
@@ -5587,6 +5605,57 @@
           }
         },
         "title": "SaveStyleOverrideRequest",
+        "type": "object"
+      },
+      "SceneAnchor": {
+        "additionalProperties": false,
+        "description": "一处固定物件的世界方位（罗盘或母版画面相对方位，二者取一）。",
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "position": {
+            "default": "",
+            "title": "Position",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SceneAnchor",
+        "type": "object"
+      },
+      "SceneLayout": {
+        "additionalProperties": false,
+        "description": "场景空间布局结构化契约：提取、编译、门禁共用同一形状。",
+        "properties": {
+          "anchors": {
+            "items": {
+              "$ref": "#/components/schemas/SceneAnchor"
+            },
+            "title": "Anchors",
+            "type": "array"
+          },
+          "camera_facing": {
+            "default": "",
+            "title": "Camera Facing",
+            "type": "string"
+          },
+          "entrance_direction": {
+            "default": "",
+            "title": "Entrance Direction",
+            "type": "string"
+          },
+          "layout_text": {
+            "default": "",
+            "title": "Layout Text",
+            "type": "string"
+          }
+        },
+        "title": "SceneLayout",
         "type": "object"
       },
       "ScriptGateRequest": {
@@ -7142,6 +7211,7 @@
                   "state_view",
                   "location",
                   "location_reverse",
+                  "location_high",
                   "full_body_proportion",
                   "three_quarter",
                   "back",

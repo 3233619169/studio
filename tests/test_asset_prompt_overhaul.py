@@ -162,7 +162,9 @@ def test_chunk_merge_keeps_organization_affiliation_and_new_fields():
     assert merged["organizations"][0]["rank_uniforms"][0]["palette"] == "粗布灰衣"
     assert merged["characters"][0]["affiliation"]["rank"] == "杂役弟子"
     assert merged["characters"][0]["transient_states"] == ["掌心沾泥"]
-    assert merged["scenes"][0]["fixed_objects_hint"] == ["东门", "西柱"]
+    assert merged["scenes"][0]["fixed_objects_hint"] == [
+        {"name": "东门", "position": ""}, {"name": "西柱", "position": ""},
+    ]
     assert merged["props"][0]["craftsmanship_and_shape"] == "环形符纹"
 
 

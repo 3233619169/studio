@@ -17,7 +17,7 @@ export interface AssetPromptTabProps {
   saving: boolean
   onDraftChange: (value: string) => void
   onSave: () => void
-  /** selectedRole === "back" 时由总装配传入的两列前置参考卡（缺失项展示占位提示）。 */
+  /** 全身衍生视角（back/side）由总装配传入的两列前置参考卡（缺失项展示占位提示）。 */
   backReferences?: Array<{ label: string; url: string; missingHint: string }>
   pixelQaImages: Array<{ role: MediaRole; mediaId: string; url: string }>
   exportFilenameBase: string
@@ -162,7 +162,7 @@ export function AssetPromptTab({
       />
       {backReferences && backReferences.length > 0 ? (
         <section className="space-y-2 rounded-md border border-border bg-stage-muted p-2.5" aria-label="背面生成前置参考">
-          <h4 className="text-ui-micro font-medium text-foreground">背面生成前置参考</h4>
+          <h4 className="text-ui-micro font-medium text-foreground">全身视角生成前置参考</h4>
           <div className="grid grid-cols-2 gap-2">
             {backReferences.map(({ label, url, missingHint }) => (
               <figure key={label} className="min-w-0 space-y-1 rounded border border-border bg-background p-1.5">

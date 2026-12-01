@@ -240,11 +240,15 @@ def _render_scene_block(ident: Identity, looks: Sequence[Look]) -> str:
         lines.append("```")
         lines.append("")
     if (pl.view_prompts or {}).get("location_reverse", "").strip():
-        lines.append("### S2 反打/俯瞰提示词")
+        lines.append("### S2 反打提示词（180 度）")
         lines.append(pl.view_prompts["location_reverse"].strip())
         lines.append("")
+    if (pl.view_prompts or {}).get("location_high", "").strip():
+        lines.append("### S2 俯瞰提示词（高位全景）")
+        lines.append(pl.view_prompts["location_high"].strip())
+        lines.append("")
     if (pl.view_prompts or {}).get("master_sheet", "").strip():
-        lines.append("### 五宫格提示词（asset_only）")
+        lines.append("### 四格设定板提示词（asset_only）")
         lines.append(pl.view_prompts["master_sheet"].strip())
         lines.append("")
     space_txt = pl.outfit_detail.strip() or pl.silhouette.strip()

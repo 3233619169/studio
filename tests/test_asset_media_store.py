@@ -327,7 +327,7 @@ def test_ref_manifest_v2_roles_retired_save_and_no_approve_cli(tmp_path):
     assert "master_sheet" in ref_manifest.ROLES
     assert "frame" not in ref_manifest.ROLES
     assert "state" not in ref_manifest.ROLES
-    assert len(ref_manifest.ROLES) == 13
+    assert len(ref_manifest.ROLES) == 14
 
     with pytest.raises(RuntimeError):
         ref_manifest.save_manifest(str(tmp_path), {})

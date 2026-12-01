@@ -106,15 +106,17 @@ export function AssetInspectorDetail({
   const heroPreviewUrl = heroEntry?.file ? mediaObjectUrl(heroEntry.file, project) : (asset.image_url || "")
   const appearanceReference = selectReferenceEntry(activeRoleMap.appearance ?? [])
   const fullBodyReference = selectReferenceEntry(activeRoleMap.full_body_proportion ?? [])
-  const backMissingAppearance = selectedRole === "back" && !appearanceReference
-  const backMissingFullBody = selectedRole === "back" && !fullBodyReference
+  // 全身衍生视角（back/side）统一双参考前置：半身锁脸 + 全身正面锁服制与鞋履
+  const needsFullBodyRefs = selectedRole === "back" || selectedRole === "side"
+  const backMissingAppearance = needsFullBodyRefs && !appearanceReference
+  const backMissingFullBody = needsFullBodyRefs && !fullBodyReference
   const generateDisabled = isGenerating || !canRun || !promptReady || backMissingAppearance || backMissingFullBody
   const previewUrl = activeMediaEntry?.file ? mediaObjectUrl(activeMediaEntry.file, project) : selectedRole === heroRole ? heroPreviewUrl : ""
   const slotLabel = ROLE_LABEL_MAP[selectedRole]
   const hasExistingMedia = Boolean(activeMediaEntry) || (selectedRole === heroRole && Boolean(asset.image_url))
   const pixelQaRoles: readonly MediaRole[] = asset.kind === "character"
     ? ["appearance", "full_body_proportion", "back", "side"]
-    : asset.kind === "scene" ? ["location", "location_reverse"] : []
+    : asset.kind === "scene" ? ["location", "location_reverse", "location_high"] : []
   const seenPixelQaMedia = new Set<string>()
   const pixelQaImages = pixelQaRoles.flatMap((role) => {
     const entry = selectReferenceEntry(activeRoleMap[role] ?? [])
@@ -250,7 +252,7 @@ export function AssetInspectorDetail({
         <AssetPromptTab
           assetName={asset.name} slotLabel={slotLabel} draft={draft} editable={editable}
           dirty={dirty} saving={saving} onDraftChange={handleDraftChange} onSave={() => void persistPrompt()}
-          backReferences={selectedRole === "back" ? backReferences : undefined}
+          backReferences={needsFullBodyRefs ? backReferences : undefined}
           pixelQaImages={pixelQaImages} exportFilenameBase={`${asset.code}-${activeLook?.uid ?? "look"}`}
         />
       </TabsContent>

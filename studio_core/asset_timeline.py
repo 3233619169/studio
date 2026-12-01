@@ -48,8 +48,13 @@ _MOTION_STANCE_RE = re.compile(
 _SIDE_ACTION_RE = re.compile(r"侧身|侧脸|侧对|斜侧")
 _SIDE_MOVE_RE = re.compile(r"横移|环绕")
 _BACK_ACTION_RE = re.compile(r"背对|背影|转身离去|走向深处")
-_REVERSE_SUB_AREAS = frozenset(("反打", "越轴", "俯瞰"))
-_REVERSE_MOVE_RE = re.compile(r"越轴|俯拍|环绕")
+# 反打与俯瞰是正交机位：反打=水平公转 180°，俯瞰=只抬俯仰角。分开推导，各自成槽。
+_REVERSE_SUB_AREAS = frozenset(("反打", "越轴"))
+_HIGH_SUB_AREAS = frozenset(("俯瞰", "俯拍", "高位"))
+_REVERSE_MOVE_RE = re.compile(r"越轴|环绕")
+_HIGH_MOVE_RE = re.compile(r"俯拍|俯瞰|升降|升起")
+_REVERSE_ANGLE_RE = re.compile(r"反打|过肩")
+_HIGH_ANGLE_RE = re.compile(r"俯拍|俯视|高机位")
 _STATE_VIEW_ACTION_RE = re.compile(r"伤口|血|绷带|伤痕|狼狈|疲惫")
 
 
@@ -643,16 +648,20 @@ def derive_ref_needs(
     side = False
     back = False
     reverse = False
+    high = False
     state_action = False
 
     sub_area = str(seg.get("sub_area") or "").strip()
     if has_scene and sub_area in _REVERSE_SUB_AREAS:
         reverse = True
+    if has_scene and sub_area in _HIGH_SUB_AREAS:
+        high = True
 
     for sh in shots:
         size = str(sh.get("size") or "").strip()
         move = str(sh.get("move") or "").strip()
         action = str(sh.get("action_cn") or "").strip()
+        angle = str(sh.get("angle") or "").strip()
 
         if has_char_or_group and (size in _FULL_SIZES or _FULL_ACTION_RE.search(action)):
             full = True
@@ -666,8 +675,10 @@ def derive_ref_needs(
             side = True
         if _BACK_ACTION_RE.search(action):
             back = True
-        if has_scene and _REVERSE_MOVE_RE.search(move):
+        if has_scene and (_REVERSE_MOVE_RE.search(move) or _REVERSE_ANGLE_RE.search(angle)):
             reverse = True
+        if has_scene and (_HIGH_MOVE_RE.search(move) or _HIGH_ANGLE_RE.search(angle)):
+            high = True
         if _STATE_VIEW_ACTION_RE.search(action):
             state_action = True
 
@@ -680,7 +691,7 @@ def derive_ref_needs(
                 state_view = True
                 break
 
-    return RefNeeds(full=full, side=side, back=back, reverse=reverse, state_view=state_view)
+    return RefNeeds(full=full, side=side, back=back, reverse=reverse, high=high, state_view=state_view)
 
 
 def format_storyboard_assets_context(

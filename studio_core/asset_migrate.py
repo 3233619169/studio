@@ -195,7 +195,10 @@ def _map_v1_role(raw_role: str, raw_id: str, kind: str, *, is_asset_only: bool =
         return "full_body_proportion"
     if rid in ("R2-BACK", "BACK") or role == "back":
         return "back"
-    if rid in ("S2-REVERSE", "S2-TOP", "REVERSE", "TOP") or role in ("location_reverse", "reverse"):
+    # 历史 S2-TOP/TOP 是俯瞰机位，归位到独立 location_high 槽；反打与俯瞰不再混槽。
+    if rid in ("S2-TOP", "TOP") or role in ("location_high", "top"):
+        return "location_high"
+    if rid in ("S2-REVERSE", "REVERSE") or role in ("location_reverse", "reverse"):
         return "location_reverse"
     if rid in ("STATE", "S1_STATE") or role in ("state", "state_view"):
         return "state_view"
