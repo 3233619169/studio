@@ -684,16 +684,17 @@ def save_source(
     model: Optional[str] = None,
     *,
     stage: str = "delivery",
-    refresh_paths: Optional[list[str]] = None,
+    commit_manifest: bool = False,
 ) -> str:
+    """真源落盘。默认不提交 source_manifest（草稿保存需保留旧清单让交付门禁判 stale）；
+    手改稿保存（override 轨）传 commit_manifest=True，与 publish_artifacts 同口径提交清单。"""
     path = storyboard_path(target_dir, chapter)
     payload = _source_payload(target_dir, chapter, data, model, stage)
-    with fsio.transaction(target_dir):
+    with fsio.transaction(target_dir) as tx:
         fsio.write_atomic(path, json.dumps(payload, ensure_ascii=False, indent=1))
-        for refresh_path in refresh_paths or []:
-            if os.path.isfile(refresh_path):
-                # Re-publishing identical bytes refreshes mtime inside the same rollback boundary.
-                fsio.write_atomic(refresh_path, fsio.read_text(refresh_path))
+        if commit_manifest:
+            tx.flush()
+            source_manifest.write(target_dir, chapter, "storyboard")
     return path
 
 

@@ -15,7 +15,7 @@ from server.api_contract import contract_router
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from studio_core import asset_codes, asset_store, asset_validate, video_model
+from studio_core import asset_codes, asset_store, asset_validate, source_manifest, video_model
 from studio_core.contracts import ShotCastOverride, SubjectSlotModel
 from studio_core.asset_manager import list_assets, package_segment_reference_images
 from studio_core.compilers import (
@@ -275,6 +275,31 @@ async def get_prompts_status(
     }
 
 
+_CHANGED_NOTE_PATTERNS: Tuple[Tuple[str, str], ...] = (
+    ("storyboard/ch-", "分镜卡已更新"),
+    ("scripts/ch-", "剧本正稿已更新"),
+    ("03-画风锁.md", "画风锁已变更"),
+    ("project_meta", "出片模型/画幅等参数已变更"),
+    ("asset_deps", "资产外观锁/参考图已变更"),
+    ("prompts/ch-", "编译产物被外部改动"),
+)
+
+
+def _changed_note(changed: List[str]) -> str:
+    """manifest 变化键 → 人话徽标文案；未识别键原样展示，同类去重保序。"""
+    notes: List[str] = []
+    for key in changed or []:
+        for pat, text in _CHANGED_NOTE_PATTERNS:
+            if pat in key:
+                if text not in notes:
+                    notes.append(text)
+                break
+        else:
+            if key not in notes:
+                notes.append(key)
+    return "；".join(notes)
+
+
 def _chapter_source_state(target_dir: str, chapter: int) -> Dict[str, Any]:
     """分镜链路真值状态：真源 JSON / 剧本 / 编译产物三个文件的存在性与新鲜度。
 
@@ -305,9 +330,13 @@ def _chapter_source_state(target_dir: str, chapter: int) -> Dict[str, Any]:
         canonical = os.path.join(target_dir, "prompts", f"ch-{chapter:03d}.md")
         prompts_file = canonical if os.path.isfile(canonical) and os.path.getsize(canonical) > 0 else None
     prompts_exists = prompts_file is not None and os.path.isfile(prompts_file) and os.path.getsize(prompts_file) > 0
-    prompts_outdated = bool(
-        has_source and prompts_exists and
-        os.stat(source_path).st_mtime_ns > os.stat(prompts_file).st_mtime_ns)
+    # 判鲜统一走 source_manifest v2（内容哈希 + asset_deps），mtime 字段仅作展示元数据；
+    # manifest 无记录的存量项目（legacy）维持现状：canonical 产物在时不算过时，不强迫重编。
+    manifest_changed: List[str] = []
+    prompts_outdated = False
+    if has_source and prompts_exists:
+        manifest_status, manifest_changed = source_manifest.status(target_dir, chapter)
+        prompts_outdated = manifest_status == "stale"
     source_data = load_storyboard(target_dir, chapter) if has_source else None
     segments = segments_from_storyboard_json(target_dir, chapter) if has_source else []
     duration_errors = storyboard_duration_issues(source_data, target_dir) if source_data else []
@@ -328,9 +357,12 @@ def _chapter_source_state(target_dir: str, chapter: int) -> Dict[str, Any]:
         parsed_ok = any(s.get("full_prompt") for s in parsed)
     prompts_status = "stale" if source_errors or prompts_outdated else (
         "ok" if (prompts_exists and parsed_ok) else "missing")
-    prompts_note = ("分镜真源未通过业务门禁：" + "；".join(source_errors) if source_errors else (
-        "分镜真源已更新，出片提示词待重新编译" if prompts_outdated else (
-            "编译产物可解析" if prompts_status == "ok" else "编译产物缺失或不可解析")))
+    if source_errors:
+        prompts_note = "分镜真源未通过业务门禁：" + "；".join(source_errors)
+    elif prompts_outdated:
+        prompts_note = _changed_note(manifest_changed) or "分镜真源已更新，出片提示词待重新编译"
+    else:
+        prompts_note = "编译产物可解析" if prompts_status == "ok" else "编译产物缺失或不可解析"
     return {
         "source_path": source_path if has_source else "",
         "has_source": has_source,
@@ -667,21 +699,10 @@ async def update_segment_prompt(req: UpdateSegmentPromptRequest):
             seg["prompt_override" if track == "h3" else "seedance_override"] = prompt
             message = f"第 {req.chapter} 章第 {req.segment_id} 段手改稿已保存（与分镜卡不同步）"
         try:
-            source_path = storyboard_path(target_dir, req.chapter)
-            prompts_path = os.path.join(target_dir, "prompts", f"ch-{req.chapter:03d}.md")
-            refresh_paths = []
-            prompts_were_current = bool(
-                os.path.isfile(prompts_path) and
-                os.stat(source_path).st_mtime_ns <= os.stat(prompts_path).st_mtime_ns
-            )
-            if prompts_were_current:
-                refresh_paths = [
-                    prompts_path,
-                    os.path.join(target_dir, "prompts", f"ch-{req.chapter:03d}.seedance.md"),
-                    os.path.join(target_dir, "h3", f"h3-prompts-ch{req.chapter}.md"),
-                ]
+            # 手改稿保存即提交源清单（commit_manifest）：提示词视图以 override 优先，
+            # 无需 mtime 字节重写来伪装产物新鲜，manifest 判鲜口径下该章直接回到 fresh。
             storyboard_service.save_source(
-                target_dir, req.chapter, data, stage="authoring", refresh_paths=refresh_paths
+                target_dir, req.chapter, data, stage="authoring", commit_manifest=True
             )
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc))

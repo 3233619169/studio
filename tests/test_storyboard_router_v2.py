@@ -565,3 +565,160 @@ async def test_media_dialogue_edit_preserves_closed_mouth_state(tmp_project, mon
     assert "says through the radio speaker" in prompt
     assert "while their lips remain completely closed." in prompt
 
+def _seed_chapter_assets(tmp_project: str) -> None:
+    """为 regenerate 的 CHR-001 主体注册 entity，让真源 subjects 命中 registry。"""
+    from studio_core import asset_store
+
+    asset_store.ensure_empty_v2(tmp_project)
+    asset_store.mutate_batch(tmp_project, expected_revision=0, ops=[
+        {"op": "add_identity", "entity_id": "ENT-CHR-001", "base_code": "CHR-001",
+         "kind": "character", "canonical_name": "陆沉"},
+        {"op": "add_look", "entity_id": "ENT-CHR-001", "variant_type": "base",
+         "label": "常服", "from": {"chapter": 1}, "design_text": "黑袍长剑"},
+    ])
+
+
+async def _regen_fresh_project(tmp_project, monkeypatch) -> None:
+    """mock LLM 落真源 → fresh 起点。
+
+    发布轨（publish_artifacts）已提交 manifest；草稿轨（资产门禁 WARN）不发布产物，
+    手动补 canonical 与 manifest 基线，两种场景统一收敛到 fresh。
+    """
+    from studio_core import source_manifest
+    from server.core import structured_llm
+
+    async def mock_run_text(*args, **kwargs):
+        return MOCK_SEG_CARD
+
+    monkeypatch.setattr(structured_llm, "run_agent_text", mock_run_text)
+    res = await regenerate_segment(RegenerateSegmentRequest(ep=1, segment_id=1, project=tmp_project))
+    assert res["ok"] is True, res.get("issues") or res.get("error")
+    prompts_dir = os.path.join(tmp_project, "prompts")
+    canonical = os.path.join(prompts_dir, "ch-001.md")
+    if not os.path.isfile(canonical):
+        os.makedirs(prompts_dir, exist_ok=True)
+        with open(canonical, "w", encoding="utf-8") as f:
+            f.write("compiled h3 prompt\n")
+        with open(os.path.join(prompts_dir, "ch-001.seedance.md"), "w", encoding="utf-8") as f:
+            f.write("compiled seedance\n")
+        source_manifest.write(tmp_project, 1, "storyboard")
+
+
+def _style_lock_path(tmp_project: str) -> str:
+    return os.path.join(tmp_project, "03-画风锁.md")
+
+
+STYLE_LOCK_TEXT = "# 画风锁\n\n## STYLE 块\n\n```\nStylized ink-wash CG, muted grey-blue.\n```\n"
+
+
+@pytest.mark.anyio
+async def test_prompts_freshness_follows_source_manifest(tmp_project, monkeypatch):
+    """判鲜统一 source_manifest v2：画风锁/资产变化 stale、手改稿 fresh、mtime 洗白失效。"""
+    from server.routers.storyboard import _chapter_source_state
+
+    with open(_style_lock_path(tmp_project), "w", encoding="utf-8") as f:
+        f.write(STYLE_LOCK_TEXT)
+
+    await _regen_fresh_project(tmp_project, monkeypatch)
+
+    # 基线 fresh
+    state = _chapter_source_state(tmp_project, 1)
+    assert state["prompts_status"] == "ok", state["prompts_note"]
+
+    # 改画风锁 STYLE 块 → stale，note 指向画风锁
+    with open(_style_lock_path(tmp_project), "a", encoding="utf-8") as f:
+        f.write("\n<!-- style touched -->\n")
+    state = _chapter_source_state(tmp_project, 1)
+    assert state["prompts_status"] == "stale"
+    assert "画风锁" in state["prompts_note"]
+
+    # 保存段卡（重编译）→ 回到 fresh
+    res = await update_segment_card(UpdateSegmentCardRequest(
+        ep=1, segment_id=1,
+        shots=[UpdateSegmentCardShot(no=1, dur_sec=5), UpdateSegmentCardShot(no=2, dur_sec=5),
+               UpdateSegmentCardShot(no=3, dur_sec=5)],
+        project=tmp_project,
+    ))
+    assert res["ok"] is True and res["recompiled"] is True
+    state = _chapter_source_state(tmp_project, 1)
+    assert state["prompts_status"] == "ok", state["prompts_note"]
+
+
+@pytest.mark.anyio
+async def test_prompts_stale_when_registry_prompt_locks_change(tmp_project, monkeypatch):
+    from studio_core import asset_store
+    from server.routers.storyboard import _chapter_source_state
+
+    with open(_style_lock_path(tmp_project), "w", encoding="utf-8") as f:
+        f.write(STYLE_LOCK_TEXT)
+    _seed_chapter_assets(tmp_project)
+    await _regen_fresh_project(tmp_project, monkeypatch)
+
+    reg = asset_store.load_registry(tmp_project, strict=True)
+    assert reg.identities["ENT-CHR-001"] in reg.identities.values()
+    asset_store.mutate_batch(tmp_project, expected_revision=reg.revision, ops=[
+        {"op": "update_identity", "entity_id": "ENT-CHR-001",
+         "patch": {"prompt_locks": {"hair": "年龄锚：18 岁\n发型锚：银白长发，束金环"}}},
+    ])
+
+    state = _chapter_source_state(tmp_project, 1)
+    assert state["prompts_status"] == "stale", state["prompts_note"]
+    assert "资产" in state["prompts_note"]
+
+
+@pytest.mark.anyio
+async def test_override_save_and_byte_rewrite_stay_fresh(tmp_project, monkeypatch):
+    """手改稿保存后判 fresh；等字节重写真源（mtime 变、内容不变）不再洗成 stale。"""
+    from server.routers.storyboard import _chapter_source_state
+
+    with open(_style_lock_path(tmp_project), "w", encoding="utf-8") as f:
+        f.write(STYLE_LOCK_TEXT)
+
+    await _regen_fresh_project(tmp_project, monkeypatch)
+
+    override = "## 段 1 · 15s\n\n手改稿内容"
+    ov_res = await update_segment_prompt(UpdateSegmentPromptRequest(
+        ep=1, segment_id=1, prompt=override, project=tmp_project))
+    assert ov_res["ok"] is True
+    seg = next(s for s in ov_res["segments"] if s["segment_id"] == 1)
+    assert seg["prompt_state"] == "modified"
+    state = _chapter_source_state(tmp_project, 1)
+    assert state["prompts_status"] == "ok", state["prompts_note"]
+
+    # 等字节重写 storyboard JSON（mtime 变、内容不变）→ 内容哈希不变，仍 fresh
+    source_path = os.path.join(tmp_project, "storyboard", "ch-001.json")
+    with open(source_path, "r", encoding="utf-8") as f:
+        same_bytes = f.read()
+    bumped = os.path.getmtime(source_path) + 120
+    with open(source_path, "w", encoding="utf-8") as f:
+        f.write(same_bytes)
+    os.utime(source_path, (bumped, bumped))
+    state = _chapter_source_state(tmp_project, 1)
+    assert state["prompts_status"] == "ok", state["prompts_note"]
+
+    # 清除手改稿 → 回到编译稿，仍 fresh
+    clear_res = await update_segment_prompt(UpdateSegmentPromptRequest(
+        ep=1, segment_id=1, prompt="", project=tmp_project))
+    assert clear_res["ok"] is True
+    state = _chapter_source_state(tmp_project, 1)
+    assert state["prompts_status"] == "ok", state["prompts_note"]
+
+
+@pytest.mark.anyio
+async def test_prompts_status_endpoint_reports_manifest_stale(tmp_project, monkeypatch):
+    """prompts-status 端点同一口径：画风锁变更 → stale；legacy 无真源项目行为不变。"""
+    from server.routers.storyboard import get_prompts_status
+
+    with open(_style_lock_path(tmp_project), "w", encoding="utf-8") as f:
+        f.write(STYLE_LOCK_TEXT)
+
+    await _regen_fresh_project(tmp_project, monkeypatch)
+
+    res = await get_prompts_status(chapter=1, project=tmp_project)
+    assert res["statuses"][0]["prompts_status"] == "ok"
+
+    with open(_style_lock_path(tmp_project), "a", encoding="utf-8") as f:
+        f.write("\n<!-- touched -->\n")
+    res = await get_prompts_status(chapter=1, project=tmp_project)
+    assert res["statuses"][0]["prompts_status"] == "stale"
+

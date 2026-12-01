@@ -13,7 +13,7 @@ import os
 import re
 from typing import Any, Dict, List, Optional
 
-from studio_core import asset_media, asset_store, asset_timeline, build_seedance
+from studio_core import asset_media, asset_store, asset_timeline, build_seedance, source_manifest
 from studio_core.asset_manager import list_assets
 from studio_core.contracts import RefPlan, RefPlanModel
 from studio_core.storyboard_compiler import (
@@ -524,11 +524,12 @@ def segments_from_storyboard_json(project_dir: str, chapter: int) -> List[Dict[s
 
     asset_map = asset_entry_map(project_dir)
     canonical = os.path.join(project_dir, "prompts", f"ch-{chapter:03d}.md")
-    source_path = os.path.join(project_dir, "storyboard", f"ch-{chapter:03d}.json")
-    prompts_outdated = bool(
-        (not os.path.isfile(canonical))
-        or os.path.getsize(canonical) == 0
-        or (os.path.isfile(source_path) and os.stat(source_path).st_mtime_ns > os.stat(canonical).st_mtime_ns)
+    # 判鲜统一走 source_manifest v2（内容哈希 + asset_deps），mtime 不再参与判定；
+    # manifest 无记录的存量项目只在 canonical 产物也缺失时才视为待编译（legacy 兜底）。
+    manifest_status, _manifest_changed = source_manifest.status(project_dir, chapter)
+    canonical_ready = os.path.isfile(canonical) and os.path.getsize(canonical) > 0
+    prompts_outdated = manifest_status == "stale" or (
+        manifest_status == "missing" and not canonical_ready
     )
 
     compiled_h3: Dict[int, str] = {}
