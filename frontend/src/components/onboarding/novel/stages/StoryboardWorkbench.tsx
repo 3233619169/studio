@@ -5,16 +5,18 @@ import {
   Clapperboard,
   Copy,
   Download,
+  Eye,
   Film,
   Pencil,
   RefreshCw,
-  Settings2,
+  RotateCcw,
   ShieldCheck,
   Square,
   Volume2,
 } from "lucide-react"
 
 import { ChapterScriptLiveCanvas } from "@/components/onboarding/novel/ChapterScriptLiveCanvas"
+import { StoryboardParamsControls } from "@/components/onboarding/novel/StoryboardParamsControls"
 import { StoryboardBoard } from "@/components/onboarding/novel/StoryboardBoard"
 import { StoryboardFilmStrip } from "@/components/onboarding/novel/StoryboardFilmStrip"
 import { ConfirmDialog } from "@/components/onboarding/novel/ConfirmDialog"
@@ -30,7 +32,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
-import { StoryboardConfigDialog } from "@/components/onboarding/novel/stages/StoryboardConfigDialog"
 import { StoryboardReelDialog } from "@/components/onboarding/novel/stages/StoryboardReelDialog"
 import { StoryboardSegmentCard } from "@/components/onboarding/novel/stages/StoryboardSegmentCard"
 import { StoryboardShotList } from "@/components/onboarding/novel/stages/StoryboardShotList"
@@ -101,7 +102,6 @@ export function StoryboardWorkbench({
     storyboardViewMode,
     copiedSegment,
     copiedSeedance,
-    configDialogOpen,
     reconfirmRegenOpen,
     overrideConfirmSegId,
     reelOpen,
@@ -110,7 +110,6 @@ export function StoryboardWorkbench({
     editingCardSeg,
     setStoryboardViewMode,
     setFocusSegmentId,
-    setConfigDialogOpen,
     setReconfirmRegenOpen,
     setOverrideConfirmSegId,
     setReelOpen,
@@ -127,6 +126,17 @@ export function StoryboardWorkbench({
     : false
   const isSeedance = promptTrackOf(config.videoModel) === "seedance"
   const copied = focusedSegment ? (isSeedance ? copiedSeedance : copiedSegment) === focusedSegment.segment_id : false
+  /** 「重新分镜」入口：已有分镜才出现；跑批中或本章剧本正在写时禁用 */
+  const hasStoryboard = Boolean(onStartStoryboard) && (segments.length > 0 || shots.length > 0)
+  const regenerateDisabled = isCurrentChapterStoryboardRunning || runningChapter === currentEp
+  /** 推演画布手动入口：有流式正文或有落账结果才挂出 */
+  const canViewCanvas =
+    currentEp !== null &&
+    (isCurrentChapterStoryboardRunning ||
+      currentStoryboardStatus === "done" ||
+      currentStoryboardStatus === "failed" ||
+      segments.length > 0 ||
+      shots.length > 0)
 
   const reelSegments = React.useMemo(
     () => segments.map((segment) => {
@@ -193,13 +203,26 @@ export function StoryboardWorkbench({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          <Button size="xs" variant="outline" onClick={() => setConfigDialogOpen(true)} className="h-8 gap-1 rounded-lg border-border-strong bg-secondary px-3 text-ui-label text-foreground has-[>svg]:px-3">
-            <Settings2 className="size-3" />{projectFormat.ratio} · {projectFormat.resolution}
-          </Button>
           {(staleSegments.length > 0 || promptPreflight[currentEp]?.prompts_note) && onEnsurePrompts ? (
             <Button size="xs" variant="ghost" disabled={promptBusy[currentEp] === true || isCurrentChapterStoryboardRunning} onClick={() => onEnsurePrompts(currentEp)} className="h-7 gap-1 text-ui-micro">
               <RefreshCw className={cn("size-3 text-info-strong", promptBusy[currentEp] === true && "animate-spin")} />补齐提示词
             </Button>
+          ) : null}
+          {/* 重新分镜紧挨补齐提示词：两者都是「让提示词/分镜重新落账」的入口 */}
+          {hasStoryboard ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={regenerateDisabled}
+              onClick={() => setReconfirmRegenOpen(true)}
+              title="基于当前剧本正稿与资产库重新拆解中文分镜卡"
+              className="h-7 gap-1 text-ui-micro"
+            >
+              <RotateCcw className="size-3 text-info-strong" />重新分镜
+            </Button>
+          ) : null}
+          {canViewCanvas && !canvasStoryboardShown ? (
+            <Button size="xs" variant="ghost" onClick={onShowCanvas} className="h-7 gap-1 text-ui-micro"><Eye className="size-3" />查看推演</Button>
           ) : null}
           {videoBatchSelectableCount > 0 ? (
             <Button size="xs" variant="outline" onClick={() => setVideoBatchOpen(true)} className="h-8 gap-1 rounded-lg border-border-strong bg-secondary px-3 text-ui-label text-foreground has-[>svg]:px-3">
@@ -334,6 +357,20 @@ export function StoryboardWorkbench({
           {data.promptNotices[currentEp]?.length ? (
             <p className="text-ui-label max-w-lg text-muted-foreground">{data.promptNotices[currentEp]?.join(" · ")}</p>
           ) : null}
+          {/* 生成前空态同样给出行内参数：弹窗撤掉后，首拆前仍要能定模型与画幅 */}
+          <div className="mt-2 flex w-full max-w-md flex-col gap-1.5">
+            <StoryboardParamsControls
+              videoModel={config.videoModel}
+              videoModelLocked={config.videoModelLocked}
+              videoModelHint={config.videoModelHint}
+              onVideoModelChange={config.onVideoModelChange}
+              format={projectFormat}
+              formatSaving={config.formatSaving}
+              onFormatChange={onFormatChange}
+              locked={isCurrentChapterStoryboardRunning}
+            />
+            <span className="text-ui-micro text-muted-foreground">生成前设定：模型、画幅与分辨率决定提示词编译与出片参数</span>
+          </div>
           {onStartStoryboard ? <Button size="sm" onClick={() => { onShowCanvas(); onStartStoryboard(currentEp) }} className="mt-2 h-10 gap-1.5 rounded-lg bg-cta px-5 text-ui-body font-semibold text-cta-foreground shadow-sm hover:bg-cta-hover"><Clapperboard className="size-3.5" />一键生成分镜与提示词</Button> : null}
         </div>
       )}
@@ -375,25 +412,6 @@ export function StoryboardWorkbench({
           </DialogContent>
         </Dialog>
       ) : null}
-
-      <StoryboardConfigDialog
-        open={configDialogOpen}
-        onOpenChange={setConfigDialogOpen}
-        videoModel={config.videoModel}
-        videoModelLocked={config.videoModelLocked}
-        videoModelHint={config.videoModelHint}
-        onVideoModelChange={config.onVideoModelChange}
-        format={projectFormat}
-        formatSaving={config.formatSaving}
-        onFormatChange={onFormatChange}
-        running={isCurrentChapterStoryboardRunning}
-        hasStoryboard={Boolean(onStartStoryboard) && (segments.length > 0 || shots.length > 0)}
-        regenerateDisabled={isCurrentChapterStoryboardRunning || runningChapter === currentEp}
-        canViewCanvas={currentEp !== null && (isCurrentChapterStoryboardRunning || currentStoryboardStatus === "done" || currentStoryboardStatus === "failed" || segments.length > 0 || shots.length > 0)}
-        canvasShown={canvasStoryboardShown}
-        onRequestRegenerate={() => { setConfigDialogOpen(false); setReconfirmRegenOpen(true) }}
-        onToggleCanvas={() => { setConfigDialogOpen(false); if (canvasStoryboardShown) onHideCanvas(); else onShowCanvas() }}
-      />
 
       <StoryboardReelDialog open={reelOpen} onOpenChange={setReelOpen} segments={reelSegments} chapterLabel={`第 ${currentEp} 章`} />
       <VideoBatchDialog open={videoBatchOpen} onOpenChange={setVideoBatchOpen} candidates={videoBatchCandidates} onConfirm={(segmentIds) => void onConfirmVideoBatch(segmentIds)} />

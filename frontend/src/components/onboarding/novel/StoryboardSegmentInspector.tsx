@@ -2,10 +2,12 @@ import * as React from "react"
 import { ArrowUpRight, Check, Copy, Download, Image as ImageIcon, RefreshCw, Save, Upload } from "lucide-react"
 
 import type { H3SegmentPayload } from "@/api/streaming"
+import { StoryboardParamsControls } from "@/components/onboarding/novel/StoryboardParamsControls"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
+import type { VideoModel } from "@/lib/videoModel"
 
 export interface StoryboardSegmentInspectorProps {
   segment: H3SegmentPayload
@@ -22,7 +24,13 @@ export interface StoryboardSegmentInspectorProps {
   model?: string
   chapterStale?: boolean
   running?: boolean
-  modelLabel?: string
+  /** 出片模型：生成参数区内直接下拉切换 */
+  videoModel: VideoModel
+  videoModelLocked?: boolean
+  videoModelHint?: string
+  formatSaving?: boolean
+  onVideoModelChange?: (value: VideoModel) => void
+  onFormatChange: (ratio: string, resolution: string) => void
   missingAssetCount?: number
   onPromptChange: (value: string) => void
   onSavePrompt: () => void
@@ -31,7 +39,6 @@ export interface StoryboardSegmentInspectorProps {
   onSelectRef?: (code: string) => void
   onUpload?: (file: File) => void
   onGoAssets?: () => void
-  onOpenConfig?: () => void
 }
 
 export function StoryboardSegmentInspector({
@@ -43,7 +50,13 @@ export function StoryboardSegmentInspector({
   isSaving,
   isCopied,
   isRegenerating,
-  modelLabel,
+  videoModel,
+  videoModelLocked = false,
+  videoModelHint,
+  formatSaving = false,
+  onVideoModelChange,
+  onFormatChange,
+  running = false,
   missingAssetCount = 0,
   onPromptChange,
   onSavePrompt,
@@ -52,7 +65,6 @@ export function StoryboardSegmentInspector({
   onSelectRef,
   onUpload,
   onGoAssets,
-  onOpenConfig,
 }: StoryboardSegmentInspectorProps) {
   const uploadRef = React.useRef<HTMLInputElement>(null)
   const refs = segment.ref_images || []
@@ -103,14 +115,18 @@ export function StoryboardSegmentInspector({
 
         <section className="space-y-2">
           <h3 className="text-ui-label font-semibold text-foreground">生成参数</h3>
-          {/* 首列给模型名 1.6 倍弹性宽度，其余列按内容自适应：
-              等宽四分会把「Seedance 2.0」截成 Seedan... */}
-          <div className="grid grid-cols-[minmax(0,1.6fr)_auto_auto_auto] gap-1.5">
-            <button type="button" onClick={onOpenConfig} className="h-8 truncate rounded-lg border border-border-strong bg-secondary px-2 text-left text-ui-micro font-medium text-body-ink hover:border-input">{modelLabel || "图生视频"}</button>
-            <span className="flex h-8 items-center justify-center rounded-lg border border-border-strong bg-secondary px-2.5 font-mono text-ui-micro font-medium text-body-ink">{ratio}</span>
-            <span className="flex h-8 items-center justify-center rounded-lg border border-border-strong bg-secondary px-2.5 font-mono text-ui-micro font-medium text-body-ink">{resolution}</span>
-            <span className="flex h-8 items-center justify-center rounded-lg border border-border-strong bg-secondary px-2.5 font-mono text-ui-micro font-medium text-body-ink">{seconds}s</span>
-          </div>
+          {/* 模型 / 画幅 / 分辨率就地下拉：不再走「分镜参数与重规划」弹窗 */}
+          <StoryboardParamsControls
+            videoModel={videoModel}
+            videoModelLocked={videoModelLocked}
+            videoModelHint={videoModelHint}
+            onVideoModelChange={onVideoModelChange}
+            format={{ ratio, resolution }}
+            formatSaving={formatSaving}
+            onFormatChange={onFormatChange}
+            locked={running}
+            seconds={seconds}
+          />
         </section>
 
         <section className="flex min-h-[180px] flex-1 flex-col gap-2">

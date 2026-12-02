@@ -1284,6 +1284,30 @@ describe("分镜卡双轨改造：中文审阅层 + 编译提示词层（即梦�
     expect(source).toContain("prevStoryboardRunningRef")
   })
 
+  test("生成参数就地下拉：设置弹窗已移除，重新分镜紧邻补齐提示词", () => {
+    const inspector = readFileSync(
+      path.resolve(import.meta.dirname, "../components/onboarding/novel/StoryboardSegmentInspector.tsx"),
+      "utf8",
+    )
+    // 右侧检查器的生成参数直接渲染三个下拉，不再有「打开参数弹窗」入口
+    expect(inspector).toContain("StoryboardParamsControls")
+    expect(inspector).not.toContain("onOpenConfig")
+
+    const workbench = readFileSync(
+      path.resolve(import.meta.dirname, "../components/onboarding/novel/stages/StoryboardWorkbench.tsx"),
+      "utf8",
+    )
+    // 参数弹窗整体下线：组件引用与「分镜参数与重规划」标题都不得残留
+    expect(workbench).not.toContain("StoryboardConfigDialog")
+    expect(workbench).not.toContain("分镜参数与重规划")
+    // 重新分镜紧跟在补齐提示词之后（同一工具条、同一组提示词落账入口）；
+    // 组件上方的设计注释里也提到「重新分镜」，取最后一次出现即按钮本体
+    const ensureIdx = workbench.indexOf("补齐提示词")
+    const regenIdx = workbench.lastIndexOf("重新分镜")
+    expect(ensureIdx).toBeGreaterThan(-1)
+    expect(regenIdx).toBeGreaterThan(ensureIdx)
+  })
+
   test("固定15秒编辑门禁：非尾段不合目标不保存，尾段按平台区间放行", async () => {
     const shots = [4, 4, 4].map((duration, index) => ({
       local_id: index + 1,

@@ -727,7 +727,7 @@ export function ChapterTablePanel({
     resolution: "720p",
   })
   const [formatSaving, setFormatSaving] = React.useState(false)
-  /** 顶栏参数摘要只显示当前模型的短名，详细项收进弹窗 */
+  /** 出片模型短名：批量生成 / 分段工坊的摘要文案共用；参数编辑已就地下拉到检查器 */
   const videoModelLabel = React.useMemo(
     () => VIDEO_MODEL_OPTIONS.find((opt) => opt.value === videoModel)?.label ?? videoModel,
     [videoModel],
@@ -755,8 +755,6 @@ export function ChapterTablePanel({
   const [storyboardSegments, setStoryboardSegments] = React.useState<H3SegmentPayload[]>([])
   const [storyboardLoading, setStoryboardLoading] = React.useState(false)
   const [reconfirmRegenOpen, setReconfirmRegenOpen] = React.useState(false)
-  /** 分镜参数与重规划：三个 Select 与两个低频动作收进单一摘要弹窗，顶栏只留一枚触发钮 */
-  const [configDialogOpen, setConfigDialogOpen] = React.useState(false)
   /** 保存分镜卡命中手改稿时的二次确认：段号存这里，由 ConfirmDialog 接管（不弹原生 confirm） */
   const [overrideConfirmSegId, setOverrideConfirmSegId] = React.useState<number | null>(null)
   const [editingPrompt, setEditingPrompt] = React.useState<Record<number, string>>({})
@@ -2311,8 +2309,12 @@ export function ChapterTablePanel({
             model={storyboardView?.artifacts?.storyboard?.model}
             chapterStale={storyboardView?.stale}
             running={isCurrentChapterStoryboardRunning}
-            modelLabel={videoModelLabel}
-
+            videoModel={videoModel}
+            videoModelLocked={videoModelLocked}
+            videoModelHint={videoModelHint}
+            formatSaving={formatSaving}
+            onVideoModelChange={onVideoModelChange}
+            onFormatChange={(ratio, resolution) => void handleFormatChange(ratio, resolution)}
             missingAssetCount={(focusedSegment.ref_images ?? []).filter((ref) => !ref.image_url).length}
             onPromptChange={(value) =>
               setEditingPrompt((prev) => ({ ...prev, [focusedSegment.segment_id]: value }))
@@ -2334,7 +2336,6 @@ export function ChapterTablePanel({
               if (focusedSegment) void handleUploadSegmentVideo(focusedSegment.segment_id, file)
             }}
             onGoAssets={() => setDetailTab("assets")}
-            onOpenConfig={() => setConfigDialogOpen(true)}
             />
           </div>
         ) : detailTab === "assets" && selectedAsset ? (
@@ -2880,7 +2881,6 @@ export function ChapterTablePanel({
                   cardDraft,
                   cardCastingErrors,
                   savingCard,
-                  configDialogOpen,
                   reconfirmRegenOpen,
                   overrideConfirmSegId,
                   reelOpen,
@@ -2890,7 +2890,6 @@ export function ChapterTablePanel({
                   setFocusSegmentId,
                   setEditingCardSeg,
                   setCardDraft,
-                  setConfigDialogOpen,
                   setReconfirmRegenOpen,
                   setOverrideConfirmSegId,
                   setReelOpen,

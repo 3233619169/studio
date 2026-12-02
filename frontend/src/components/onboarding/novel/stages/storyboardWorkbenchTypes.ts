@@ -114,7 +114,6 @@ export interface StoryboardWorkbenchState {
   cardDraft: StoryboardCardDraft | null
   cardCastingErrors: CastingErrorFinding[]
   savingCard: Record<number, boolean>
-  configDialogOpen: boolean
   reconfirmRegenOpen: boolean
   overrideConfirmSegId: number | null
   reelOpen: boolean
@@ -124,7 +123,6 @@ export interface StoryboardWorkbenchState {
   setFocusSegmentId: React.Dispatch<React.SetStateAction<number | null>>
   setEditingCardSeg: React.Dispatch<React.SetStateAction<number | null>>
   setCardDraft: React.Dispatch<React.SetStateAction<StoryboardCardDraft | null>>
-  setConfigDialogOpen: React.Dispatch<React.SetStateAction<boolean>>
   setReconfirmRegenOpen: React.Dispatch<React.SetStateAction<boolean>>
   setOverrideConfirmSegId: React.Dispatch<React.SetStateAction<number | null>>
   setReelOpen: React.Dispatch<React.SetStateAction<boolean>>
