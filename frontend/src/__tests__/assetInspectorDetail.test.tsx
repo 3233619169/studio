@@ -346,6 +346,28 @@ describe("AssetInspectorDetail 动作入口", () => {
     })
   })
 
+  test("点击版本缩略图触发 onLightbox，负载为当前版本的 url/name/subtitle", () => {
+    const onLightbox = vi.fn()
+    render(
+      <AssetInspectorDetail
+        asset={makeAsset()}
+        identities={[makeIdentity()]}
+        looks={[makeLook()]}
+        mediaIndex={{ "LK-1": { appearance: [makeMedia()] } }}
+        onLightbox={onLightbox}
+      />,
+    )
+
+    openTab(/版本与引用/)
+    fireEvent.click(screen.getByRole("button", { name: "查看大图 半身母图 v1" }))
+
+    expect(onLightbox).toHaveBeenCalledWith({
+      url: "/assets/objects/appearance.png",
+      name: "叶飞",
+      subtitle: "半身母图",
+    })
+  })
+
   test("造型上下文条可切换 Look，子造型独立提示词优先且继承基线追加变化限定", () => {
     const base = makeLook({
       label: "常服",

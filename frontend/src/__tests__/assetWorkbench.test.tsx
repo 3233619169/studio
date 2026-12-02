@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 
 import { api } from "@/api/actions"
@@ -8,7 +8,7 @@ import { ProposalQueueView } from "@/components/assets/ProposalQueueView"
 import { LookEditorDialog } from "@/components/assets/LookEditorDialog"
 import { IdentityEditorDialog } from "@/components/assets/IdentityEditorDialog"
 import { ChapterTablePanel } from "@/components/onboarding/novel/ChapterTablePanel"
-import type { RegistryIdentity, RegistryLook, RegistryProposal } from "@/types"
+import type { AssetListItem, AssetMediaItemResponse, RegistryIdentity, RegistryLook, RegistryProposal } from "@/types"
 
 const IDENTITY_CHR1: RegistryIdentity = {
   entity_id: "ENT-CHR-001",
@@ -53,6 +53,115 @@ const LOOK_STATE: RegistryLook = {
 describe("Task 2.4 v2 资产工作台与分镜 casting 编辑器", () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+  })
+
+  test("资产页选中卡片后可打开大图，并在弹层内缩放、平移和按 Esc 关闭", async () => {
+    const asset: AssetListItem = {
+      code: "CHR-001",
+      kind: "character",
+      name: "叶飞",
+      aliases: [],
+      purpose: "主角",
+      description: "青衫少年",
+      first_chapter: 1,
+      chapters: [1],
+      source: "model",
+      state: "pending",
+      inherit_from_chapter: null,
+      has_image: true,
+      image_url: "/assets/ref/CHR-001.png",
+      has_prompt: true,
+      master_prompt: "青衫少年",
+    }
+    const media: AssetMediaItemResponse = {
+      look_uid: LOOK_BASE.uid,
+      role: "appearance",
+      media_id: "MED-1",
+      object_id: "OBJ-1",
+      version: 1,
+      sha256: "a".repeat(64),
+      file: "assets/objects/appearance.png",
+      status: "approved",
+      integrity: "ok",
+      video_ready: false,
+    }
+    vi.spyOn(api, "getAssetList").mockResolvedValue({ items: [asset] } as never)
+    vi.spyOn(api, "getProjectFormat").mockResolvedValue({ ok: false } as never)
+    vi.spyOn(api, "getEpisodeScript").mockResolvedValue({ ok: false } as never)
+    vi.spyOn(api, "getStoryboardView").mockResolvedValue({ ok: false } as never)
+    vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: true,
+      media: query,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() { return false },
+    }) as unknown as MediaQueryList)
+
+    render(
+      <ChapterTablePanel
+        dramaName="测试"
+        project="/p/demo"
+        chapters={[{ num: 1, title: "第一章", chars: 500, chapter: 1 }]}
+        selectedChapter={1}
+        runningChapter={null}
+        scriptStatus={{ 1: "done" }}
+        assetLists={{
+          1: {
+            items: [asset],
+            revision: 1,
+            identities: [IDENTITY_CHR1],
+            looks: [LOOK_BASE],
+            media_index: { [LOOK_BASE.uid]: { appearance: [media] } },
+          },
+        }}
+        onSelectChapter={vi.fn()}
+        onStartChapter={vi.fn()}
+        onUploadNovel={vi.fn()}
+        initialDetailChapter={1}
+        initialDetailTab="assets"
+      />,
+    )
+
+    const card = await screen.findByRole("button", { name: "查看资产 叶飞" })
+    fireEvent.click(card)
+    expect(card).toHaveAttribute("aria-pressed", "true")
+    expect(card).toHaveAttribute("data-selected", "true")
+
+    fireEvent.click(await screen.findByRole("button", { name: "放大预览" }))
+    const dialog = await screen.findByRole("dialog")
+    const image = within(dialog).getByRole("img", { name: "叶飞" })
+    const viewport = within(dialog).getByLabelText("图片缩放预览区域")
+    const content = dialog.querySelector(".react-transform-component") as HTMLElement
+    expect(within(dialog).getByRole("heading", { name: "叶飞" })).toBeTruthy()
+    expect(image).toHaveAttribute(
+      "src",
+      "/assets/objects/appearance.png?project=%2Fp%2Fdemo",
+    )
+    expect(within(dialog).getByText("100%")).toBeTruthy()
+    expect(within(dialog).getByRole("button", { name: "缩小图片" })).toBeDisabled()
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "放大图片" }))
+    await waitFor(() => expect(within(dialog).getByText("150%")).toBeTruthy())
+    await waitFor(() => expect(content.style.transform).toContain("scale(1.5)"))
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "重置缩放" }))
+    await waitFor(() => expect(within(dialog).getByText("100%")).toBeTruthy())
+    await waitFor(() => expect(content.style.transform).toContain("scale(1)"))
+
+    fireEvent.wheel(dialog, { deltaY: -200 })
+    await waitFor(() => expect(within(dialog).getByText("120%")).toBeTruthy())
+    fireEvent.wheel(viewport, { deltaY: -200 })
+    await waitFor(() => {
+      const value = Number.parseInt(dialog.querySelector('[aria-live="polite"]')?.textContent ?? "0", 10)
+      expect(value).toBeGreaterThan(120)
+    })
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "重置缩放" }))
+    fireEvent.keyDown(dialog, { key: "Escape", code: "Escape" })
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   })
 
   test("AssetRegistryTabs 渲染四 tab（身份/造型/媒体/提案）及身份 names/marks/looks 详情", () => {

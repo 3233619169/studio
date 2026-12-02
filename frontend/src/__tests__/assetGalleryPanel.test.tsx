@@ -1,5 +1,5 @@
 import * as React from "react"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 
@@ -43,6 +43,26 @@ describe("AssetGalleryPanel 统一资产工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "查看资产 叶飞" }))
     expect(onSelectAsset).toHaveBeenCalledWith(expect.objectContaining({ code: "CHR-001" }))
     expect(screen.queryByRole("button", { name: "关闭资产详情" })).toBeNull()
+  })
+
+  test("选择资产显示描边、勾选标记与无障碍选中状态，卡面不再展示提示词状态", async () => {
+    const user = userEvent.setup()
+    const secondItem = { ...ITEM, code: "CHR-002", name: "柳依依", has_prompt: false }
+    renderPanel({ items: [ITEM, secondItem] })
+
+    const firstCard = screen.getByRole("button", { name: "查看资产 叶飞" })
+    const secondCard = screen.getByRole("button", { name: "查看资产 柳依依" })
+    expect(firstCard).toHaveAttribute("aria-pressed", "false")
+    expect(screen.queryByText("提示词就绪")).toBeNull()
+    expect(screen.queryByText("待填提示词")).toBeNull()
+
+    await user.click(secondCard)
+
+    expect(secondCard).toHaveAttribute("aria-pressed", "true")
+    expect(secondCard).toHaveAttribute("data-selected", "true")
+    expect(secondCard.className).toContain("ring-cta/50")
+    expect(within(secondCard).getByLabelText("已选中")).toBeTruthy()
+    expect(firstCard).toHaveAttribute("aria-pressed", "false")
   })
 
   test("分类筛选与网格选择共用同一资产详情入口", async () => {

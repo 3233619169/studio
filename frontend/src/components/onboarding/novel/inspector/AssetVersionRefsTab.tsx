@@ -57,11 +57,19 @@ export function AssetVersionRefsTab({
               const url = mediaObjectUrl(entry.file, project)
               return (
                 <article key={entry.media_id} className="flex items-center gap-3 rounded-xl border border-border bg-card p-2.5">
-                  <img
-                    src={url}
-                    alt={`${ROLE_LABEL_MAP[role]} v${entry.version} 缩略图`}
-                    className="size-12 shrink-0 rounded-lg border border-border bg-stage object-cover"
-                  />
+                  <button
+                    type="button"
+                    aria-label={`查看大图 ${ROLE_LABEL_MAP[role]} v${entry.version}`}
+                    disabled={!onLightbox}
+                    onClick={() => onLightbox?.({ url, name: asset.name, subtitle: ROLE_LABEL_MAP[role] })}
+                    className="size-12 shrink-0 cursor-zoom-in overflow-hidden rounded-lg border border-border bg-stage focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default"
+                  >
+                    <img
+                      src={url}
+                      alt={`${ROLE_LABEL_MAP[role]} v${entry.version} 缩略图`}
+                      className="size-full object-cover transition-transform duration-200 hover:scale-105"
+                    />
+                  </button>
                   <button
                     type="button"
                     onClick={() => onSelectRole(role)}

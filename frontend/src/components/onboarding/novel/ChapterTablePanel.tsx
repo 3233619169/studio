@@ -34,6 +34,7 @@ import type { H3SegmentPayload, StoryboardView, VideoModelRule } from "@/api/str
 import { AssetGalleryPanel } from "@/components/onboarding/novel/AssetGalleryPanel"
 
 import { AssetInspectorDetail } from "@/components/onboarding/novel/AssetInspectorDetail"
+import { AssetImageLightbox, type AssetImageLightboxPayload } from "@/components/onboarding/novel/AssetImageLightbox"
 import { useAssetMediaActions } from "@/components/onboarding/novel/useAssetMediaActions"
 import { ChapterMiniOutline } from "@/components/onboarding/novel/ChapterMiniOutline"
 import { ChapterScriptLiveCanvas } from "@/components/onboarding/novel/ChapterScriptLiveCanvas"
@@ -59,7 +60,6 @@ import { StageEmpty } from "@/components/common/StageEmpty"
 import { TooltipHint } from "@/components/common/TooltipHint"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent } from "@/components/ui/dialog"
 import {
   Sheet,
   SheetContent,
@@ -744,7 +744,7 @@ export function ChapterTablePanel({
   const [focusSegmentId, setFocusSegmentId] = React.useState<number | null>(null)
   // 资产页：选中卡片 → 右检查器展开身份 / 提示词 / 引用清单
   const [selectedAssetCode, setSelectedAssetCode] = React.useState<string | null>(null)
-  const [assetLightbox, setAssetLightbox] = React.useState<{ url: string; name: string; subtitle?: string } | null>(null)
+  const [assetLightbox, setAssetLightbox] = React.useState<AssetImageLightboxPayload | null>(null)
 
   React.useEffect(() => {
     if (!project) return
@@ -2927,19 +2927,11 @@ export function ChapterTablePanel({
         </div>
       ) : null}
 
-      <Dialog open={assetLightbox !== null} onOpenChange={(open) => { if (!open) setAssetLightbox(null) }}>
-        <DialogContent className="max-w-3xl overflow-hidden p-0">
-          {assetLightbox?.url ? (
-            <div className="flex min-h-[320px] flex-col items-center justify-center gap-2 bg-stage p-4">
-              <img src={assetLightbox.url} alt={assetLightbox.name} className="max-h-[80vh] max-w-full object-contain" />
-              <div className="flex items-center gap-2">
-                <span className="text-ui-label font-medium text-foreground">{assetLightbox.name}</span>
-                {assetLightbox.subtitle ? <span className="rounded-md bg-secondary px-2 py-0.5 text-ui-micro text-body-ink">{assetLightbox.subtitle}</span> : null}
-              </div>
-            </div>
-          ) : null}
-        </DialogContent>
-      </Dialog>
+      <AssetImageLightbox
+        open={assetLightbox !== null}
+        payload={assetLightbox}
+        onOpenChange={(open) => { if (!open) setAssetLightbox(null) }}
+      />
     </div>
   )
 }
