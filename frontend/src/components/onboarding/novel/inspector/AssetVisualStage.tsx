@@ -2,7 +2,7 @@ import * as React from "react"
 import { ChevronDown, Download, ImageIcon, Maximize2 } from "lucide-react"
 
 import { mediaObjectUrl, type MediaRole } from "@/api/actions"
-import { ROLE_ASPECT_HINT, ROLE_ASPECT_RATIO, ROLE_LABEL_MAP } from "@/lib/novelFlow"
+import { ROLE_ASPECT_HINT, ROLE_ASPECT_RATIO, ROLE_LABEL_MAP } from "@/lib/novelFlow/storyboard"
 import { cn } from "@/lib/utils"
 import type { AssetListItem, AssetMediaIndex } from "@/types"
 

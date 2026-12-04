@@ -71,12 +71,10 @@ import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import type { FlowMessage, FlowRequestState, FlowPlanSummary, PlanTraceStep, ScriptOutputMode } from "@/lib/novelFlow"
-import {
-  chapterOfWork,
-  promptStateLabel,
-  type FlowChapterScriptStatus,
-} from "@/lib/novelFlow"
+import type { FlowMessage, FlowPlanSummary, FlowRequestState, PlanTraceStep, ScriptOutputMode } from "@/lib/novelFlow/types"
+import type { FlowChapterScriptStatus } from "@/lib/novelFlow/types"
+import { chapterOfWork } from "@/lib/novelFlow/plan"
+import { promptStateLabel } from "@/lib/novelFlow/shared"
 import { ChainOfThought, ChainOfThoughtStep } from "@/components/ai-elements/chain-of-thought"
 import {
   VIDEO_MODEL_OPTIONS,

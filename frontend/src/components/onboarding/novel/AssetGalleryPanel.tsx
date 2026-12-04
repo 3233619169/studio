@@ -19,14 +19,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Spinner } from "@/components/ui/spinner"
-import {
-  assetImageBatchPreviewBodyOf,
-  assetImageGenerateBodyOf,
-  heroRoleForKind,
-  resolveAssetImageTarget,
-  resolveRolePromptFromItem,
-  ROLE_LABEL_MAP,
-} from "@/lib/novelFlow"
+import { ROLE_LABEL_MAP, assetImageBatchPreviewBodyOf, assetImageGenerateBodyOf, heroRoleForKind, resolveAssetImageTarget, resolveRolePromptFromItem } from "@/lib/novelFlow/storyboard"
 import { useWorkspaceState } from "@/lib/workspaceSession"
 import { absoluteTimeLabel, relativeTimeLabel } from "@/lib/relativeTime"
 import { notify, useAssetMediaActions, type AssetMediaActions } from "@/components/onboarding/novel/useAssetMediaActions"

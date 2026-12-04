@@ -1,7 +1,7 @@
 import * as React from "react"
 
 import type { ChapterItem } from "@/types"
-import type { FlowMessage, FlowRequestState, ScriptOutputMode } from "@/lib/novelFlow"
+import type { FlowMessage, FlowRequestState, ScriptOutputMode } from "@/lib/novelFlow/types"
 import type { ScriptSourceMap } from "@/lib/scriptSourceMap"
 import { ChapterScriptLiveCanvas } from "@/components/onboarding/novel/ChapterScriptLiveCanvas"
 import { ScriptCompareView } from "@/components/onboarding/novel/ScriptCompareView"

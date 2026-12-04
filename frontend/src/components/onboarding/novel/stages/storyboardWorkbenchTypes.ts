@@ -14,7 +14,7 @@ import type {
   StoryboardViewShot,
   VideoModelRule,
 } from "@/api/streaming"
-import type { FlowMessage, FlowRequestState } from "@/lib/novelFlow"
+import type { FlowMessage, FlowRequestState } from "@/lib/novelFlow/types"
 import type { VideoModel } from "@/lib/videoModel"
 import type { CastingErrorFinding } from "@/components/storyboard/SegmentCastingEditor"
 

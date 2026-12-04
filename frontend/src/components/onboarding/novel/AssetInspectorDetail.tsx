@@ -10,10 +10,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Spinner } from "@/components/ui/spinner"
-import {
-  heroRoleForKind, OPTIONAL_VIEW_ROLES_BY_KIND, PRIMARY_VIEW_ROLES_BY_KIND,
-  resolveRolePromptFromItem, ROLE_LABEL_MAP, UPSTREAM_SHEET_ROLES_BY_KIND,
-} from "@/lib/novelFlow"
+import { OPTIONAL_VIEW_ROLES_BY_KIND, PRIMARY_VIEW_ROLES_BY_KIND, ROLE_LABEL_MAP, UPSTREAM_SHEET_ROLES_BY_KIND, heroRoleForKind, resolveRolePromptFromItem } from "@/lib/novelFlow/storyboard"
 import { absoluteTimeLabel, relativeTimeLabel } from "@/lib/relativeTime"
 import { cn } from "@/lib/utils"
 import type { AssetListItem, AssetMediaIndex, RegistryIdentity, RegistryLook, RegistryOrganization } from "@/types"

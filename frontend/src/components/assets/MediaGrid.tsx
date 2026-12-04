@@ -6,7 +6,7 @@ import { api, mediaObjectUrl, type MediaRole } from "@/api/actions"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { assetViewRolesForKind, ROLE_LABEL_MAP } from "@/lib/novelFlow"
+import { ROLE_LABEL_MAP, assetViewRolesForKind } from "@/lib/novelFlow/storyboard"
 import { absoluteTimeLabel, relativeTimeLabel } from "@/lib/relativeTime"
 import type {
   AssetMediaIndex,

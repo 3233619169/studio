@@ -4,7 +4,7 @@ import { Download, Maximize2, Star } from "lucide-react"
 import type { H3SegmentPayload } from "@/api/streaming"
 import { mediaObjectUrl, type MediaRole } from "@/api/actions"
 import { Button } from "@/components/ui/button"
-import { ROLE_ASPECT_RATIO, ROLE_LABEL_MAP } from "@/lib/novelFlow"
+import { ROLE_ASPECT_RATIO, ROLE_LABEL_MAP } from "@/lib/novelFlow/storyboard"
 import { absoluteTimeLabel, relativeTimeLabel } from "@/lib/relativeTime"
 import type { AssetListItem, AssetMediaIndex } from "@/types"
 

@@ -252,7 +252,7 @@ describe("按章生成入口不再静默拦截（C-SPLIT-GATE@2 章口径延续�
     // 整链不再自动连写剧本，也不再谎称「去资产清单」：下一步是用户自己点写剧本
     expect(PAGE_SOURCE).not.toContain("下一步：去资产清单")
     const flowLib = readFileSync(
-      path.resolve(import.meta.dirname, "../lib/novelFlow.ts"),
+      path.resolve(import.meta.dirname, "../lib/novelFlow/plan.ts"),
       "utf8",
     )
     const fnStart = flowLib.indexOf("export function planFinishedMessageOf(")

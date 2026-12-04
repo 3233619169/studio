@@ -49,13 +49,7 @@ import {
   countClearableStudioTasks,
   getStudioTaskStatusPresentation,
 } from "@/lib/studioTaskStatus"
-import {
-  taskBelongsToProject,
-  taskCancelIdOf,
-  taskStallInfoOf,
-  taskStopRequestOf,
-  taskViewTargetOf,
-} from "@/lib/novelFlow"
+import { taskBelongsToProject, taskCancelIdOf, taskStallInfoOf, taskStopRequestOf, taskViewTargetOf } from "@/lib/novelFlow/storyboard"
 import { getStreamActivity, streamRequestIdOf } from "@/lib/streamActivity"
 import type { StudioTask, StudioTaskKind, StudioTaskListResponse } from "@/types"
 

@@ -60,53 +60,13 @@ import {
   useChapterIndexQuery,
 } from "@/hooks/queries"
 
-import {
-  FLOW_SKILLS,
-  assetStatsOf,
-  attachFrameActions,
-  promptPreflightNotices,
-  chapterOfWork,
-  episodeRestoreItemsOf,
-  failureTitleOf,
-  flowEventName,
-
-  initialFlowState,
-  isPromptStatus,
-  issuesOf,
-  lockedStyleOf,
-  nextPendingEp,
-
-
-  planFinishedMessageOf,
-  planSummaryOf,
-  latestStoryboardTaskOf,
-  reduceFlow,
-  replanRequest,
-  scriptInitPayloadOf,
-  scriptOutputModeOf,
-
-  shouldApplyRestore,
-
-  storyboardBackgroundEps,
-  storyboardRestoredEpsOf,
-  storyboardTaskEpOf,
-  styleSwitchDecision,
-  taskBelongsToProject,
-  taskStopRequestOf,
-  warningsOf,
-  chapterWriteBlockedReasonOf,
-  latestTraceSteps,
-  type FlowAction,
-  type FlowChapterPreview,
-  type FlowChapterScriptStatus,
-  type FlowPlanSummary,
-  type FlowState,
-  type FlowStep,
-
-  type PromptStatus,
-  type ScriptOutputMode,
-  type StoryboardAssetStats,
-} from "@/lib/novelFlow"
+import type { FlowAction, FlowChapterPreview, FlowChapterScriptStatus, FlowPlanSummary, FlowState, FlowStep, ScriptOutputMode, StoryboardAssetStats } from "@/lib/novelFlow/types"
+import type { PromptStatus } from "@/api/streaming"
+import { chapterOfWork, chapterWriteBlockedReasonOf, episodeRestoreItemsOf, latestTraceSteps, nextPendingEp, planFinishedMessageOf, planSummaryOf, replanRequest, shouldApplyRestore } from "@/lib/novelFlow/plan"
+import { attachFrameActions, flowEventName, reduceFlow } from "@/lib/novelFlow/reduce"
+import { scriptInitPayloadOf, scriptOutputModeOf } from "@/lib/novelFlow/script"
+import { FLOW_SKILLS, failureTitleOf, initialFlowState, isPromptStatus, issuesOf, lockedStyleOf, promptPreflightNotices, styleSwitchDecision, warningsOf } from "@/lib/novelFlow/shared"
+import { assetStatsOf, latestStoryboardTaskOf, storyboardBackgroundEps, storyboardRestoredEpsOf, storyboardTaskEpOf, taskBelongsToProject, taskStopRequestOf } from "@/lib/novelFlow/storyboard"
 import type { ImportSummary } from "@/lib/novelImport"
 import { DEFAULT_SCRIPT_VIEW } from "@/lib/novelScriptView"
 import type { NovelDetailTab, NovelUiState } from "@/App"

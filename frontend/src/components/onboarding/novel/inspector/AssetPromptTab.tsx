@@ -4,7 +4,7 @@ import { Check, Copy, Download } from "lucide-react"
 import type { MediaRole } from "@/api/actions"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import { ROLE_LABEL_MAP } from "@/lib/novelFlow"
+import { ROLE_LABEL_MAP } from "@/lib/novelFlow/storyboard"
 import { cn } from "@/lib/utils"
 import type { RegistryLook } from "@/types"
 

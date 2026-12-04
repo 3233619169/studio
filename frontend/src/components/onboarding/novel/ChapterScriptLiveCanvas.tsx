@@ -6,8 +6,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import type { ChapterItem } from "@/types"
-import type { FlowMessage, FlowRequestState, ScriptOutputMode } from "@/lib/novelFlow"
-import { FLOW_SKILLS } from "@/lib/novelFlow"
+import type { FlowMessage, FlowRequestState, ScriptOutputMode } from "@/lib/novelFlow/types"
+import { FLOW_SKILLS } from "@/lib/novelFlow/shared"
 import { Check, Copy, Film, Images, Sparkles, RotateCcw } from "lucide-react"
 import {
   ChainOfThought,

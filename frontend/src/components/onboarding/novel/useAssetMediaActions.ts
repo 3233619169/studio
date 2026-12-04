@@ -3,13 +3,7 @@ import { toast } from "sonner"
 
 import { api } from "@/api/actions"
 import { connectJobSse } from "@/api/streaming"
-import {
-  assetImageGenerateBodyOf,
-  assetImagePreviewBodyOf,
-  heroRoleForKind,
-  resolveAssetImageTarget,
-  resolveRolePromptFromItem,
-} from "@/lib/novelFlow"
+import { assetImageGenerateBodyOf, assetImagePreviewBodyOf, heroRoleForKind, resolveAssetImageTarget, resolveRolePromptFromItem } from "@/lib/novelFlow/storyboard"
 import type { AssetListItem, RegistryIdentity, RegistryLook } from "@/types"
 
 type StatusNotice = { type: "success" | "error" | "info"; msg: string }
