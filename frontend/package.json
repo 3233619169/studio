@@ -13,9 +13,10 @@
     "api:check:committed": "node scripts/check-openapi.mjs --committed-only",
     "style:check": "node scripts/check-type-tokens.mjs && node scripts/check-palette-tokens.mjs",
     "lint": "oxlint",
-    "test": "vitest run",
+    "test": "vitest run --coverage && node scripts/check-coverage-ratchet.mjs",
     "test:e2e": "playwright test",
     "test:unit": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "test:unit:coverage": "vitest run --coverage",
     "test:watch": "vitest",
     "preview": "vite preview"
