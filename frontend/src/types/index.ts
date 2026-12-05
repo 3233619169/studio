@@ -513,7 +513,7 @@ export interface StudioTask {
   started_at: number
   updated_at: number
   finished_at: number | null
-  meta: Record<string, any>
+  meta: Record<string, unknown>
 }
 
 export interface StudioTaskListResponse {
@@ -691,7 +691,7 @@ export interface PromptTestRunRequest {
   prompt_id: string
   system_prompt?: string
   user_template?: string
-  variables?: Record<string, any>
+  variables?: Record<string, unknown>
   project_dir?: string
   model?: string
   temperature?: number
@@ -742,7 +742,7 @@ export interface PreviewCompiledPromptRequest {
   scene_type?: "combat" | "dialogue"
   style_card?: string
   style_group?: string
-  sample_segment?: Record<string, any>
+  sample_segment?: Record<string, unknown>
   project_dir?: string
 }
 

@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-04T23:57:32.080Z",
-  "commit": "48e3d65105c6b0b56035dd9b4096c0c0f2f9d9b7",
+  "generatedAt": "2026-12-05T01:05:35.462Z",
+  "commit": "9072a47220995914653fa8529947c1a1f6f28bc9",
   "total": {
-    "lines": 54.49,
-    "statements": 53.03,
-    "functions": 47.4,
+    "lines": 54.48,
+    "statements": 53.02,
+    "functions": 47.44,
     "branches": 50.28
   },
   "perDir": {
@@ -15,16 +15,16 @@
       "branches": 85.7
     },
     "src/api": {
-      "lines": 70.97,
-      "statements": 67.88,
-      "functions": 48.25,
-      "branches": 62.05
+      "lines": 71.04,
+      "statements": 67.87,
+      "functions": 48.65,
+      "branches": 62.02
     },
     "src/components": {
-      "lines": 47.85,
-      "statements": 46.01,
+      "lines": 47.81,
+      "statements": 45.97,
       "functions": 43.73,
-      "branches": 44.18
+      "branches": 44.16
     },
     "src/hooks": {
       "lines": 31.84,
