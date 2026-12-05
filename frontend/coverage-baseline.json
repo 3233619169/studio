@@ -1,25 +1,25 @@
 {
-  "generatedAt": "2026-12-05T01:18:22.816Z",
-  "commit": "68820aceccd50181dd30910d1250c1c0d650754d",
+  "generatedAt": "2026-12-05T01:43:09.041Z",
+  "commit": "9a6e854ef2d9ea491b67dfa3a7c3479f294a589d",
   "total": {
     "lines": {
-      "total": 9453,
-      "covered": 5150,
-      "pct": 54.48
+      "total": 9441,
+      "covered": 5139,
+      "pct": 54.43
     },
     "statements": {
-      "total": 10990,
-      "covered": 5827,
-      "pct": 53.02
+      "total": 10976,
+      "covered": 5815,
+      "pct": 52.98
     },
     "functions": {
-      "total": 2601,
-      "covered": 1234,
-      "pct": 47.44
+      "total": 2596,
+      "covered": 1230,
+      "pct": 47.38
     },
     "branches": {
-      "total": 11384,
-      "covered": 5724,
+      "total": 11382,
+      "covered": 5723,
       "pct": 50.28
     }
   },
@@ -92,24 +92,24 @@
     },
     "src/hooks": {
       "lines": {
-        "total": 358,
-        "covered": 114,
-        "pct": 31.84
+        "total": 346,
+        "covered": 103,
+        "pct": 29.77
       },
       "statements": {
-        "total": 414,
-        "covered": 127,
-        "pct": 30.68
+        "total": 400,
+        "covered": 115,
+        "pct": 28.75
       },
       "functions": {
-        "total": 88,
-        "covered": 36,
-        "pct": 40.91
+        "total": 83,
+        "covered": 32,
+        "pct": 38.55
       },
       "branches": {
-        "total": 239,
-        "covered": 54,
-        "pct": 22.59
+        "total": 237,
+        "covered": 53,
+        "pct": 22.36
       }
     },
     "src/others": {
