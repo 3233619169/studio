@@ -15,6 +15,7 @@ import { api } from "@/api/actions"
 import { isRequestRejected } from "@/api/streaming"
 import type {
   PromptsPreflightResponse,
+  VideoModelChapterNotices,
   VideoModelRule,
 } from "@/api/streaming"
 import { ApiError, describeRequestError, isAbortError } from "@/api/http"
@@ -725,10 +726,10 @@ function NovelFlowBody({
         const restoredEps = storyboardRestoredEpsOf(hub.chapter_matrix ?? [])
         const restoredShots: Record<number, string[]> = {}
         for (const raw of hub.chapter_matrix ?? []) {
-          if (raw && typeof raw === "object" && Array.isArray((raw as any).storyboard_shots)) {
-            const epNum = Number((raw as any).chapter)
+          if (raw && typeof raw === "object" && Array.isArray(raw.storyboard_shots)) {
+            const epNum = Number(raw.chapter)
             if (epNum > 0) {
-              restoredShots[epNum] = (raw as any).storyboard_shots
+              restoredShots[epNum] = raw.storyboard_shots
             }
           }
         }
@@ -823,8 +824,8 @@ function NovelFlowBody({
       .then((response) => {
         if (!alive || !response.ok) return
         setVideoModel(normalizeVideoModel(response.video_model))
-        setVideoModelRule(response.segment_rule ?? null)
-        dispatch({ type: "segment_notices_all", byEp: segmentNoticesByEp(response.episodes) })
+        setVideoModelRule((response.segment_rule as VideoModelRule | null) ?? null)
+        dispatch({ type: "segment_notices_all", byEp: segmentNoticesByEp(response.episodes as Record<string, VideoModelChapterNotices> | null | undefined) })
       })
       .catch(() => {
         // 读不到就按默认档展示：下拉仍可用，切换时后端会再判一次
@@ -1457,8 +1458,8 @@ lastStreamAtRef.current = Date.now()
           throw new Error("切换出片模型没成功，请稍后再试")
         }
         setVideoModel(normalizeVideoModel(response.video_model))
-        setVideoModelRule(response.segment_rule ?? null)
-        dispatch({ type: "segment_notices_all", byEp: segmentNoticesByEp(response.episodes) })
+        setVideoModelRule((response.segment_rule as VideoModelRule | null) ?? null)
+        dispatch({ type: "segment_notices_all", byEp: segmentNoticesByEp(response.episodes as Record<string, VideoModelChapterNotices> | null | undefined) })
         // 当前校验依赖出片模型；使旧的在途预检失效，再复用已有只读预取。
         for (const key of Object.keys(flowRef.current.storyboardStatus)) {
           const ep = Number(key)
@@ -1601,7 +1602,7 @@ lastStreamAtRef.current = Date.now()
     try {
       const result = await api.ensurePrompts(ep, project)
       if (!alive()) return
-      if (result.preflight) applyPromptPreflight(ep, result.preflight)
+      if (result.preflight) applyPromptPreflight(ep, result.preflight as PromptsPreflightResponse)
       if (result.compiled) {
         setPromptPreflightEpoch((value) => value + 1)
         // 自动编译成功：上一轮“待补全/未编译”的说明已失效，不能继续挂在卡面。
@@ -1614,7 +1615,7 @@ lastStreamAtRef.current = Date.now()
       if (!result.ok) {
         setPromptNotices((current) => ({
           ...current,
-          [ep]: [result.error || `第 ${ep} 章提示词自动编译失败`, ...(result.issues ?? [])],
+          [ep]: [(result.error as string) || `第 ${ep} 章提示词自动编译失败`, ...((result.issues as string[] | undefined) ?? [])],
         }))
       }
       // 成功/无需编译不铺卡面：状态徽标会从“正在编译”切到真实产物状态。

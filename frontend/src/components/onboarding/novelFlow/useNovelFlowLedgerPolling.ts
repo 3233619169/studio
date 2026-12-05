@@ -114,10 +114,10 @@ export function useNovelFlowLedgerPolling({
           )
           const restoredShots: Record<number, string[]> = {}
           for (const raw of hub.chapter_matrix ?? []) {
-            if (raw && typeof raw === "object" && Array.isArray((raw as any).storyboard_shots)) {
-              const epNum = Number((raw as any).chapter)
+            if (raw && typeof raw === "object" && Array.isArray(raw.storyboard_shots)) {
+              const epNum = Number(raw.chapter)
               if (epNum > 0) {
-                restoredShots[epNum] = (raw as any).storyboard_shots
+                restoredShots[epNum] = raw.storyboard_shots
               }
             }
           }

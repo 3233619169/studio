@@ -13,7 +13,7 @@ import {
   extractColorSwatches,
   TextWithColorChips,
 } from "@/components/prompts/ColorPaletteSwatch"
-import type { DramaInfo } from "@/types"
+import type { DramaInfo, PromptsListResponse } from "@/types"
 
 describe("PromptStudioPage", () => {
   const mockDrama: DramaInfo = {
@@ -55,7 +55,7 @@ describe("PromptStudioPage", () => {
       ],
       dictionaries: [],
       styles: { cards: [styleCard], groups: [], base_to_card: {} },
-    } as any)
+    } as unknown as PromptsListResponse)
   }
 
   /** 覆盖 §6.3 场景的富 stub：style/review 分类指令 + 映射表词典 + 变量契约 */
@@ -125,7 +125,7 @@ describe("PromptStudioPage", () => {
         },
       ],
       styles: { cards: [styleCard], groups: [], base_to_card: {} },
-    } as any)
+    } as unknown as PromptsListResponse)
   }
 
   test("作为独立一级页面渲染，包含透视镜触发入口与分类标签", async () => {
@@ -339,7 +339,7 @@ describe("PromptStudioPage 重构验收（design.md §6.3）", () => {
         },
       ],
       styles: { cards: [styleCard], groups: [], base_to_card: {} },
-    } as any)
+    } as unknown as PromptsListResponse)
   }
 
   test("§6.3-1 画布主标题使用 text-ui-display 24px 档，System/User 编辑井挂 bg-secondary 外井", async () => {

@@ -122,7 +122,7 @@ export function StoryboardWorkbench({
   const focusedFrame = focusedSegment ? firstFrameRefUrl(focusedSegment) : ""
   // 编辑分镜卡只对真源段（shots 带中文 size 字段）开放；legacy 英文解析段不给编辑入口
   const hasCardSource = focusedSegment
-    ? Boolean(focusedSegment.shots && focusedSegment.shots.length > 0 && (focusedSegment.shots[0] as any).size !== undefined)
+    ? Boolean(focusedSegment.shots && focusedSegment.shots.length > 0 && focusedSegment.shots[0]?.size !== undefined)
     : false
   const isSeedance = promptTrackOf(config.videoModel) === "seedance"
   const copied = focusedSegment ? (isSeedance ? copiedSeedance : copiedSegment) === focusedSegment.segment_id : false

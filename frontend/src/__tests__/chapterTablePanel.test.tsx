@@ -1192,7 +1192,7 @@ describe("分镜卡双轨改造：中文审阅层 + 编译提示词层（即梦�
     )
     expect(workbench).toContain("const hasCardSource = focusedSegment")
     // 门禁判据：真源段的 shots 带 size 字段，legacy 段只有 shot_id/text
-    expect(workbench).toContain("(focusedSegment.shots[0] as any).size !== undefined")
+    expect(workbench).toContain("focusedSegment.shots[0]?.size !== undefined")
     expect(workbench).toContain("disabled={!hasCardSource}")
     expect(workbench).toContain("编辑分镜卡")
   })

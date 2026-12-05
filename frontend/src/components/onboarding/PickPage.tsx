@@ -425,7 +425,7 @@ export function PickPage({
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <Tabs
               value={statusFilter}
-              onValueChange={(val) => setStatusFilter(val as any)}
+              onValueChange={(val) => setStatusFilter(val as "all" | PickStatusVariant)}
             >
               <TabsList className="h-8">
                 <TabsTrigger

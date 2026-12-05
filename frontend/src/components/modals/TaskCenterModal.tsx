@@ -696,7 +696,7 @@ const TaskLlmTraceSection: React.FC<{ task: StudioTask }> = ({ task }) => {
                       <span>未发起远端大模型调用（已降级为确定性规则/本地兜底完成）</span>
                     </div>
                     <div className="text-muted-foreground text-ui-label pl-5">
-                      原因：{task.meta?.degraded_reason || task.note || "未配置 API Key 或模型网关异常"}
+                      原因：{(task.meta?.degraded_reason as string | undefined) || task.note || "未配置 API Key 或模型网关异常"}
                     </div>
                   </div>
                 ) : task.kind !== "llm" ? (

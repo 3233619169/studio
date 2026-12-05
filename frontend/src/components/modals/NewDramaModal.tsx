@@ -72,7 +72,14 @@ export const NewDramaModal: React.FC<NewDramaModalProps> = ({
     toast.info("正在创建剧目…")
     try {
       // 正文先留空：后端允许空正文建剧目，章节稍后在「原著与章节」页上传
-      const res = await api.createDrama({ name, novel_text: "" })
+      const res = (await api.createDrama({ name, novel_text: "" })) as {
+        ok?: boolean
+        path?: string
+        active_path?: string
+        active?: { path?: string }
+        message?: string
+        error?: string
+      }
       const createdPath = res.path || res.active_path || res.active?.path
       if (res.ok && createdPath) {
         if (novelFile) {

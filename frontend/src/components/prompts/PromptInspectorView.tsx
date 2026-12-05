@@ -137,11 +137,11 @@ export function PromptInspectorView({
         // 资产未就绪是可执行的前置条件，由画布内的引导面板承接，不再弹红色全局错误。
         if (!blocked) toast.error(`透视预览失败: ${res.error || "未知异常"}`)
       }
-    } catch (e: any) {
+    } catch (e) {
       setPreviewData(null)
       setPreviewBlocked(false)
-      setErrorMsg(e?.name || String(e))
-      toast.error(`透视镜加载失败: ${e?.message || e}`)
+      setErrorMsg(e instanceof Error ? e.name : String(e))
+      toast.error(`透视镜加载失败: ${e instanceof Error ? e.message : String(e)}`)
     } finally {
       setLoading(false)
     }
@@ -686,7 +686,7 @@ export function PromptInspectorView({
                           </span>
                           {sec.badge ? (
                             <Badge
-                              variant={(sec.badge_variant as any) || "secondary"}
+                              variant={(sec.badge_variant as "default" | "secondary" | "outline" | "destructive" | "success" | "info" | "muted") || "secondary"}
                               size="sm"
                               className="shrink-0 font-mono text-ui-micro"
                             >

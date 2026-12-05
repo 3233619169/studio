@@ -61,8 +61,8 @@ export function usePromptStudioData(
       } else {
         toast.error("载入指令库失败")
       }
-    } catch (e: any) {
-      toast.error(`获取指令配置异常: ${e?.message || e}`)
+    } catch (e) {
+      toast.error(`获取指令配置异常: ${e instanceof Error ? e.message : String(e)}`)
     } finally {
       setLoading(false)
     }
@@ -459,8 +459,8 @@ async function runSaveAction(
     }
     toast.error("保存失败，请重试")
     return false
-  } catch (e: any) {
-    toast.error(`保存失败: ${e?.message || e}`)
+  } catch (e) {
+    toast.error(`保存失败: ${e instanceof Error ? e.message : String(e)}`)
     return false
   } finally {
     setBusy(false)
@@ -468,12 +468,12 @@ async function runSaveAction(
 }
 
 /** 三类重置共用的执行壳：确认 → 调接口 → 成功提示 + 刷新（+ 可选回填） */
-async function runResetAction(
+async function runResetAction<T extends { ok: boolean } = { ok: boolean }>(
   loadData: () => Promise<void>,
   confirmText: string,
-  call: () => Promise<{ ok: boolean }>,
+  call: () => Promise<T>,
   successMsg: string,
-  after?: (res: { ok: boolean }) => void,
+  after?: (res: T) => void,
 ): Promise<void> {
   if (!window.confirm(confirmText)) return
   try {
@@ -483,8 +483,8 @@ async function runResetAction(
       await loadData()
       after?.(res)
     }
-  } catch (e: any) {
-    toast.error(`重置失败: ${e?.message || e}`)
+  } catch (e) {
+    toast.error(`重置失败: ${e instanceof Error ? e.message : String(e)}`)
   }
 }
 
@@ -661,7 +661,7 @@ export function usePromptStudioActions(input: PromptStudioActionsInput) {
       `确定要将「${currentStyleCard.name}」恢复为系统预设默认画风吗？`,
       () => api.resetStyle(currentStyleCard.code, selectedGroupCode, activePath || undefined),
       `已恢复「${currentStyleCard.name}」为系统默认`,
-      (res: any) => {
+      (res) => {
         if (res.style) {
           setStyleDetail(res.style)
           setEditSlots(res.style.merged_slots || {})
@@ -688,8 +688,8 @@ export function usePromptStudioActions(input: PromptStudioActionsInput) {
       } else {
         toast.error("锁定画风失败")
       }
-    } catch (e: any) {
-      toast.error(`锁定画风异常: ${e?.message || e}`)
+    } catch (e) {
+      toast.error(`锁定画风异常: ${e instanceof Error ? e.message : String(e)}`)
     } finally {
       setStyleLocking(false)
     }
@@ -721,11 +721,11 @@ export function usePromptStudioActions(input: PromptStudioActionsInput) {
       setTestResult(res)
       if (res.ok) toast.success(`模型调试响应成功 (${res.duration_ms}ms)`)
       else toast.error(`模型返回失败: ${res.error || "未知异常"}`)
-    } catch (e: any) {
+    } catch (e) {
       if (controller.signal.aborted) {
         toast.error(`模型调试已中止（超过 ${Math.round(PROMPT_SANDBOX_TIMEOUT_MS / 1000)} 秒无响应或页面已离开）`)
       } else {
-        toast.error(`沙箱执行异常: ${e?.message || e}`)
+        toast.error(`沙箱执行异常: ${e instanceof Error ? e.message : String(e)}`)
       }
     } finally {
       window.clearTimeout(timeoutId)
@@ -752,8 +752,8 @@ export function usePromptStudioActions(input: PromptStudioActionsInput) {
       } else {
         toast.error(`编译失败: ${res.error || "未知错误"}`)
       }
-    } catch (e: any) {
-      toast.error(`沙箱试跑异常: ${e?.message || e}`)
+    } catch (e) {
+      toast.error(`沙箱试跑异常: ${e instanceof Error ? e.message : String(e)}`)
     } finally {
       setStyleTestRunning(false)
     }

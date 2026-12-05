@@ -204,6 +204,17 @@ export function splitShotHeader(header: string): { size: string; move: string } 
   return { size: parts[0] || "中景", move: parts[1] || "固定机位" }
 }
 
+/** 流式单段重出终态帧：字段在后端契约内均为可选，这里按前端消费面收窄。 */
+interface SegmentFinalLite {
+  ok?: boolean
+  chapter?: number
+  segments?: H3SegmentPayload[]
+  thinking?: string
+  message?: string
+  error?: string
+  recompiled?: unknown
+}
+
 /** 兼容旧响应缺 chapter 的段；一旦给了章号，就必须与请求章一致。 */
 function segmentMatchesChapter(segment: { chapter?: number }, chapter: number): boolean {
   return segment.chapter === undefined || segment.chapter === chapter
@@ -987,7 +998,11 @@ export function ChapterTablePanel({
       if (!file || !currentEp) return
       try {
         toast.info(`正在上传并导入第 ${segId} 段成片视频...`)
-        const res = await api.importSegmentVideo(project, currentEp, segId, file)
+        const res = await api.importSegmentVideo(project, currentEp, segId, file) as {
+          ok?: boolean
+          error?: string
+          message?: string
+        }
         if (!res.ok) throw new Error(res.error || "视频导入失败")
         toast.success(res.message || `第 ${segId} 段视频已导入成功！`)
         void loadSegments(currentEp)
@@ -1080,7 +1095,7 @@ export function ChapterTablePanel({
           })
           toast.success(text.trim() ? `第 ${ep} 章第 ${segId} 段手改稿已保存（与分镜卡不同步）` : `第 ${segId} 段手改稿已清除，回到编译稿`)
         } else {
-          toast.error(res.error || "保存提示词失败")
+          toast.error((res.error as string) || "保存提示词失败")
         }
       } catch (err) {
         if (request.isCurrent()) {
@@ -1323,14 +1338,15 @@ export function ChapterTablePanel({
         )
 
         if (!isCurrent()) return
-        if (res.ok && res.segments && responseMatchesChapter(res, ep)
-          && res.segments.every((segment: H3SegmentPayload) => segmentMatchesChapter(segment, ep))) {
-          setStoryboardSegments(res.segments)
+        const finalRes = res as unknown as SegmentFinalLite
+        if (finalRes.ok && finalRes.segments && responseMatchesChapter(finalRes, ep)
+          && finalRes.segments.every((segment) => segmentMatchesChapter(segment, ep))) {
+          setStoryboardSegments(finalRes.segments)
           setSegmentThinking((prev) => {
             const current = prev[segId] || { text: "", elapsedSec: 0, done: false }
             return {
               ...prev,
-              [segId]: { ...current, text: res.thinking || current.text, done: true },
+              [segId]: { ...current, text: finalRes.thinking || current.text, done: true },
             }
           })
           setEditingPrompt((prev) => {
@@ -1338,13 +1354,13 @@ export function ChapterTablePanel({
             delete next[segId]
             return next
           })
-          if (res.recompiled) {
+          if (finalRes.recompiled) {
             toast.success(`第 ${segId} 段分镜与提示词已重新生成！`)
           } else {
-            toast.warning(res.message || `第 ${segId} 段草稿已保存；补齐出片字段与参考图后可编译`)
+            toast.warning(finalRes.message || `第 ${segId} 段草稿已保存；补齐出片字段与参考图后可编译`)
           }
         } else {
-          toast.error(res.error || "单段重新规划失败")
+          toast.error(finalRes.error || "单段重新规划失败")
         }
       } catch (err) {
         if (!isOwner() || !isCurrentChapterScope(projectPath, ep)) return
@@ -1521,10 +1537,13 @@ export function ChapterTablePanel({
     setSourceLoading(true)
     api
       .getNovelSource(project, num)
-      .then((res: any) => {
+      .then((res) => {
         if (cancelled) return
-        const hit = res.chapters?.find((item: any) => item.no === num)
-        const text = hit?.text || (res as any).text || currentDetailChapter.excerpt || ""
+        const record = res as Record<string, unknown>
+        const hit = (record.chapters as Array<{ no?: number; text?: string }> | undefined)?.find(
+          (item) => item.no === num,
+        )
+        const text = hit?.text || (record.text as string | undefined) || currentDetailChapter.excerpt || ""
         setSourceCache((prev) => ({ ...prev, [num]: text }))
       })
       .catch(() => {
@@ -1561,7 +1580,7 @@ export function ChapterTablePanel({
       .then((singleRes) => {
         if (cancelled) return
         if (singleRes?.script_content) {
-          setScriptCache((prev) => ({ ...prev, [ep]: singleRes.script_content }))
+          setScriptCache((prev) => ({ ...prev, [ep]: singleRes.script_content as string }))
         }
       })
       .catch(() => {

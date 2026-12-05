@@ -30,7 +30,7 @@ export type StudioApi = typeof studioApi
  * existing `ApiError` / try-catch surface instead of checking `error` everywhere.
  */
 export async function studioData<T>(
-  request: Promise<{ data?: any; error?: any; response: Response }>,
+  request: Promise<{ data?: unknown; error?: unknown; response: Response }>,
   label = '请求失败',
 ): Promise<T> {
   const { data, error, response } = await request

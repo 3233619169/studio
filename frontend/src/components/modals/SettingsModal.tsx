@@ -49,6 +49,35 @@ import { useLLMOperation } from "@/hooks/useLLMOperation"
 import { LLMCancelControl } from "@/components/common/LLMCancelControl"
 import { toast } from "sonner"
 
+/** 设置响应信封：后端字段在 openapi 契约里均为可选宽松值，这里按前端消费面收窄。 */
+interface SettingsCfg {
+  provider?: string
+  base_url?: string
+  api_base?: string
+  model?: string
+  models?: { text?: string; script?: string; reasoning?: string; image?: string }
+  script_reasoning_effort?: string
+  reasoning_profile?: string
+  reasoning_wire?: string
+  has_api_key?: unknown
+  has_image_api_key?: unknown
+  image_api_base?: string
+  image_api_format?: string
+  image_size_mode?: string
+  image_resolution?: string
+  image_size?: string
+  image_quality?: string
+  image_stream?: boolean
+  image_partial_images?: number | string
+  disable_image_model?: boolean
+  comfy_url?: string
+  comfyui?: {
+    workflow?: Record<string, unknown>
+    prompt_node?: string
+    image_nodes?: unknown
+  }
+}
+
 interface SettingsModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -123,16 +152,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const loadSettings = async () => {
     try {
       const res = await api.getSettings(projectPath)
-      const cfg = res.config || res.settings
+      const cfg = (res.config || res.settings) as unknown as SettingsCfg
       if (res.ok && cfg) {
+        const models = cfg.models
         setProvider(cfg.provider || "siliconflow")
         setHasApiKey(Boolean(cfg.has_api_key))
         setApiKey("")
         setBaseUrl(cfg.base_url || cfg.api_base || "")
-        setModel(cfg.models?.text || cfg.model || "")
-        setScriptModel(cfg.models?.script || "")
+        setModel(models?.text || cfg.model || "")
+        setScriptModel(models?.script || "")
         setScriptReasoningEffort(typeof cfg.script_reasoning_effort === "string" ? cfg.script_reasoning_effort : "")
-        setReasoningModel(cfg.models?.reasoning || "deepseek-ai/DeepSeek-R1")
+        setReasoningModel(models?.reasoning || "deepseek-ai/DeepSeek-R1")
         setReasoningProfile(
           cfg.reasoning_profile === "standard"
             ? "standard"
@@ -141,7 +171,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               : "deep",
         )
         setReasoningWire(cfg.reasoning_wire || "auto")
-        const img = cfg.models?.image || "black-forest-labs/FLUX.1-dev"
+        const img = models?.image || "black-forest-labs/FLUX.1-dev"
         setImageModel(img)
         setHasImageApiKey(Boolean(cfg.has_image_api_key))
         setImageApiKey("")
@@ -149,8 +179,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setImageApiFormat(cfg.image_api_format || "auto")
         setImageSizeMode(cfg.image_size_mode === "fixed" ? "fixed" : "auto")
         setImageResolution(
-          ["1k", "2k", "4k"].includes(String(cfg.image_resolution))
-            ? cfg.image_resolution
+          ["1k", "2k", "4k"].includes(cfg.image_resolution ?? "")
+            ? (cfg.image_resolution as string)
             : "4k"
         )
         const savedSize = String(cfg.image_size || "").trim()
@@ -163,25 +193,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setImageEnabled(
           !cfg.disable_image_model &&
             !["", "disabled", "off", "none"].includes(
-              String(img).trim().toLowerCase()
+              img.trim().toLowerCase()
             )
         )
         setComfyUrl(cfg.comfy_url || "http://127.0.0.1:8188")
-        const comfy = (cfg as any).comfyui || {}
-        const workflow = comfy.workflow
+        const comfy = cfg.comfyui
+        const workflow = comfy?.workflow
         setComfyWorkflow(
           workflow && Object.keys(workflow).length > 0
             ? JSON.stringify(workflow, null, 2)
             : ""
         )
-        setComfyPromptNode(String(comfy.prompt_node || ""))
+        setComfyPromptNode(String(comfy?.prompt_node || ""))
+        const imageNodes = comfy?.image_nodes
         setComfyImageNodes(
-          Array.isArray(comfy.image_nodes)
-            ? comfy.image_nodes.join(", ")
-            : String(comfy.image_nodes || "")
+          Array.isArray(imageNodes)
+            ? imageNodes.join(", ")
+            : String(imageNodes || "")
         )
       }
-    } catch (e: any) {
+    } catch (e) {
       console.warn("获取配置异常:", e)
     }
   }
@@ -204,12 +235,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       } else {
         toast.error(`连通失败：${res.error || "API Key 或地址错误"}`)
       }
-    } catch (e: any) {
+    } catch (e) {
       if (isLLMRequestCancelled(e)) {
         toast.info(e.message)
         return
       }
-      toast.error(`测试异常：${e?.message || "网络或接口故障"}`)
+      toast.error(`测试异常：${e instanceof Error ? e.message : "网络或接口故障"}`)
     } finally {
       setTestingLLM(false)
     }
@@ -225,8 +256,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       } else {
         toast.error(`无法连通：${res.error || "连接被拒绝"}`)
       }
-    } catch (e: any) {
-      toast.error(`探测异常：${e?.message || "网络连接失败"}`)
+    } catch (e) {
+      toast.error(`探测异常：${e instanceof Error ? e.message : "网络连接失败"}`)
     } finally {
       setTestingComfy(false)
     }
@@ -270,8 +301,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           throw new Error("顶层必须是对象")
         }
         workflowObject = parsed
-      } catch (e: any) {
-        toast.error(`ComfyUI 工作流不是合法 workflow_api.json：${e?.message || e}`)
+      } catch (e) {
+        toast.error(`ComfyUI 工作流不是合法 workflow_api.json：${e instanceof Error ? e.message : String(e)}`)
         return
       }
     }
@@ -281,7 +312,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       .filter(Boolean)
     setSaving(true)
     try {
-      const payload: Record<string, any> = {
+      const payload: Record<string, unknown> = {
         project: projectPath,
         provider,
         base_url: baseUrl,
@@ -317,13 +348,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
       const res = await api.saveSettings(payload)
       if (res.ok) {
-        toast.success(res.message || "配置已保存并热生效")
+        toast.success((res.message as string | undefined) || "配置已保存并热生效")
         onOpenChange(false)
       } else {
         toast.error(`保存失败：${res.error || "服务内部错误"}`)
       }
-    } catch (e: any) {
-      toast.error(`保存异常：${e?.message || "请求失败"}`)
+    } catch (e) {
+      toast.error(`保存异常：${e instanceof Error ? e.message : "请求失败"}`)
     } finally {
       setSaving(false)
     }

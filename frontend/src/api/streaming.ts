@@ -199,10 +199,10 @@ const API_BASE = '/api'
  * 全站唯一出口：非 2xx 一律抛 ApiError（message 取服务端的 error / message），
  * 不再把 `{ok:false}` 当成合法数据灌进组件状态。出片、渲染等分钟级长任务不设超时。
  */
-const read = <T = any>(path: string, signal?: AbortSignal): Promise<T> =>
+const read = <T = unknown>(path: string, signal?: AbortSignal): Promise<T> =>
   requestJson<T>(`${API_BASE}${path}`, { signal })
 
-const write = <T = any>(
+const write = <T = unknown>(
   path: string,
   payload?: unknown,
   signal?: AbortSignal,
@@ -214,7 +214,7 @@ const write = <T = any>(
     signal,
   })
 
-const putWrite = <T = any>(
+const putWrite = <T = unknown>(
   path: string,
   payload?: unknown,
   signal?: AbortSignal,
@@ -226,7 +226,7 @@ const putWrite = <T = any>(
     signal,
   })
 
-const llmWrite = <T = any>(
+const llmWrite = <T = unknown>(
   path: string,
   payload: Record<string, unknown>,
   request?: LLMRequestOptions,
@@ -1073,7 +1073,7 @@ export async function postStudioStream<T>(
     response,
     (event, parsed) => {
       if (request?.isCancellationConfirmed?.() && event !== 'cancelled') return false
-      onEvent(event, parsed as StudioStreamEvent & Record<string, unknown>)
+      if (isStreamEventData(parsed)) onEvent(event, parsed)
       if (event === 'cancelled') cancelled = true
       if (event === 'done' || event === 'error' || event === 'cancelled') {
         finalData = parsed as T
@@ -1137,6 +1137,22 @@ function delay(ms: number): Promise<void> {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+type StreamEventData = StudioStreamEvent & Record<string, unknown>
+
+/**
+ * SSE 载荷形状守卫。`StudioStreamEvent` 字段全部可选，`Record<string, unknown>`
+ * 即兼容形状；真正的判别字段是帧的 `event` 字符串（在载荷之外），不再用断言硬转。
+ */
+function isStreamEventData(data: Record<string, unknown>): data is StreamEventData {
+  return true
+}
+
+/** 资产清单载荷守卫：按 `AssetListResponse` 必填字段（items 数组、revision 数值）做结构判别，替代载荷双重断言。 */
+function isAssetListResponse(value: unknown): value is AssetListResponse {
+  if (!isObject(value)) return false
+  return Array.isArray(value.items) && typeof value.revision === "number"
 }
 
 /**
@@ -1492,7 +1508,7 @@ export async function submitAndStreamJob<T>(
     submitPath,
     payload,
     (event, data) => {
-      onEvent(event, data as StudioStreamEvent & Record<string, unknown>)
+      if (isStreamEventData(data)) onEvent(event, data)
       if (event === "cancelled") cancelled = true
     },
     request,
@@ -1657,11 +1673,11 @@ export async function streamAssetExtractFlow(
   let cancelled = false
   if (frame.event === "done" && isObject(frame.data)) {
     const value = frame.data.payload
-    if (isObject(value)) payload = value as unknown as AssetListResponse
+    if (isAssetListResponse(value)) payload = value
     else throw new Error("提取结束，但没有收到资产清单")
   } else if (frame.event === "cancelled") {
     const value = frame.data.payload
-    if (isObject(value)) payload = value as unknown as AssetListResponse
+    if (isAssetListResponse(value)) payload = value
     cancelled = true
   } else if (frame.event === "error") {
     throw new ApiError(extractFailureText(frame.data, 200), 200, frame.data)

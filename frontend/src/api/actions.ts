@@ -48,6 +48,8 @@ import type {
 import type {
   ProjectFormatResponse,
 } from './streaming'
+import type { FetchOptions } from 'openapi-fetch'
+import type { paths } from './schema'
 import type { ScriptSourceMap } from '@/lib/scriptSourceMap'
 import type {
   AssetExtractHandlers,
@@ -527,12 +529,65 @@ export function deriveAssetItems(resp: AssetListV2Response, project?: string): A
   return items
 }
 
-const get = <T>(path: any, init?: any, label = '请求失败') =>
-  studioData<T>(studioApi.GET(path, init), label)
-const post = <T>(path: any, body?: unknown, init?: any, label = '请求失败') =>
-  studioData<T>(studioApi.POST(path, { ...(init || {}), body: body as any }), label)
-const put = <T>(path: any, body?: unknown, init?: any, label = '请求失败') =>
-  studioData<T>(studioApi.PUT(path, { ...(init || {}), body: body as any }), label)
+/**
+ * 响应体按字面端点从 `schema.d.ts` 的 `paths` 派生 200 JSON 体。
+ * 生成类型不接受泛型路径/方法键索引，因此这里逐端点写死字面路径；
+ * 契约源头在 Python，本文件不手工镜像响应形状。
+ */
+type DramaCreateResult = NonNullable<paths['/api/dramas/create']['post']['responses']['200']['content']['application/json']>
+type NovelSourceResult = NonNullable<paths['/api/novel/source']['get']['responses']['200']['content']['application/json']>
+type ChapterSourceResult = NonNullable<paths['/api/chapter-plan/source']['get']['responses']['200']['content']['application/json']>
+type CancelPlanJobResult = NonNullable<paths['/api/chapter-plan/jobs/{job_id}/cancel']['post']['responses']['200']['content']['application/json']>
+type SegmentAssetsResult = NonNullable<paths['/api/storyboard/segment-assets']['get']['responses']['200']['content']['application/json']>
+type UpdateSegmentPromptResult = NonNullable<paths['/api/storyboard/update-segment-prompt']['post']['responses']['200']['content']['application/json']>
+type RegenerateSegmentResult = NonNullable<paths['/api/storyboard/regenerate-segment']['post']['responses']['200']['content']['application/json']>
+type EnsurePromptsResult = NonNullable<paths['/api/storyboard/ensure-prompts']['post']['responses']['200']['content']['application/json']>
+type RecompilePromptsResult = NonNullable<paths['/api/storyboard/recompile-prompts']['post']['responses']['200']['content']['application/json']>
+type EpisodeScriptResult = NonNullable<paths['/api/script/get']['get']['responses']['200']['content']['application/json']>
+type VideoModelGetResult = NonNullable<paths['/api/project/video-model']['get']['responses']['200']['content']['application/json']>
+type VideoModelSetResult = NonNullable<paths['/api/project/video-model']['post']['responses']['200']['content']['application/json']>
+type StyleSetResult = NonNullable<paths['/api/style/set']['post']['responses']['200']['content']['application/json']>
+type SettingsGetResult = NonNullable<paths['/api/config/get-settings']['get']['responses']['200']['content']['application/json']>
+type SettingsSaveResult = NonNullable<paths['/api/config/save-settings']['post']['responses']['200']['content']['application/json']>
+type TestLlmResult = NonNullable<paths['/api/config/test-llm']['post']['responses']['200']['content']['application/json']>
+type ComfyTestResult = NonNullable<paths['/api/comfy/test']['post']['responses']['200']['content']['application/json']>
+type ComfyStatusResult = NonNullable<paths['/api/comfy/status']['get']['responses']['200']['content']['application/json']>
+
+/**
+ * openapi-fetch 专有请求选项（`params.query/path`、`bodySerializer` 等）。
+ * 不能写成 DOM `RequestInit`：那些专有字段不在 DOM 类型里。
+ */
+type StudioFetchInit = {
+  signal?: AbortSignal
+  headers?: FetchOptions<unknown>['headers']
+  params?: {
+    query?: Record<string, unknown>
+    path?: Record<string, unknown>
+  }
+  body?: unknown
+  bodySerializer?: (body: unknown) => unknown
+  parseAs?: FetchOptions<unknown>['parseAs']
+  middleware?: FetchOptions<unknown>['middleware']
+  [key: string]: unknown
+}
+
+/** openapi-fetch 方法在擦除单路径重载后的宽松边界（仅此处做一次方法引用断言）。 */
+type LooseApiMethod = (
+  path: string,
+  init?: StudioFetchInit,
+) => Promise<{ data?: unknown; error?: unknown; response: Response }>
+
+const looseGet = studioApi.GET as unknown as LooseApiMethod
+const loosePost = studioApi.POST as unknown as LooseApiMethod
+const loosePut = studioApi.PUT as unknown as LooseApiMethod
+
+// 助手按调用方显式给出的响应泛型 T 回传数据；单路径重载在上面的宽松边界一次性擦除。
+const get = <T>(path: string, init?: StudioFetchInit, label = '请求失败') =>
+  studioData<T>(looseGet(path, init), label)
+const post = <T>(path: string, body?: unknown, init?: StudioFetchInit, label = '请求失败') =>
+  studioData<T>(loosePost(path, { ...(init ?? {}), body }), label)
+const put = <T>(path: string, body?: unknown, init?: StudioFetchInit, label = '请求失败') =>
+  studioData<T>(loosePut(path, { ...(init ?? {}), body }), label)
 
 const projectQuery = (project?: string) => (project ? { project } : undefined)
 
@@ -551,7 +606,7 @@ export const api = {
     )
   },
   createDrama(data: { name: string; novel_text: string }) {
-    return post<any>('/api/dramas/create', data)
+    return post<DramaCreateResult>('/api/dramas/create', data)
   },
   deleteDramas(paths: string[], confirmCount: number) {
     return post<DramaDeleteResult>('/api/dramas/delete', {
@@ -572,9 +627,9 @@ export const api = {
     body.append('file', file)
     body.append('project', project)
     body.append('mode', mode)
-    const { data, error, response } = await studioApi.POST('/api/novel/upload', {
-      body: body as any,
-      bodySerializer: (value: any) => value,
+    const { data, error, response } = await loosePost('/api/novel/upload', {
+      body,
+      bodySerializer: (value: unknown) => value,
     })
     if (error !== undefined || !response.ok) {
       // 结构化 detail（对象形态）解包出 message，不把对象拼成 "[object Object]"
@@ -596,7 +651,7 @@ export const api = {
     })
   },
   getNovelSource(dramaPath?: string, chapter?: number) {
-    return get<any>('/api/novel/source', {
+    return get<NovelSourceResult>('/api/novel/source', {
       params: { query: { project: dramaPath, chapter } },
     })
   },
@@ -612,7 +667,7 @@ export const api = {
     })
   },
   getChapterSource(dramaPath: string | undefined, chapter: number) {
-    return get<any>('/api/chapter-plan/source', {
+    return get<ChapterSourceResult>('/api/chapter-plan/source', {
       params: { query: { project: dramaPath, chapter } },
     })
   },
@@ -643,7 +698,7 @@ export const api = {
     )
   },
   cancelChapterPlanJob(jobId: string, dramaPath: string) {
-    return post<any>(
+    return post<CancelPlanJobResult>(
       '/api/chapter-plan/jobs/{job_id}/cancel',
       { project: dramaPath },
       { params: { path: { job_id: jobId } } },
@@ -666,11 +721,11 @@ export const api = {
     })
   },
   initDramaPipelineStream(
-    payload: Parameters<typeof postStudioStream>[1],
+    payload: unknown,
     onEvent: (event: string, data: StudioStreamEvent & Record<string, unknown>) => void,
     request?: LLMRequestOptions,
   ) {
-    return initDramaPipelineStream(payload as any, onEvent, request)
+    return initDramaPipelineStream(payload, onEvent, request)
   },
   generateStoryboardStream(
     chapter: number,
@@ -770,9 +825,9 @@ export const api = {
       body.append('project', project)
       body.append('drama', project)
     }
-    const { data, error, response } = await studioApi.POST('/api/assets/upload-replace', {
-      body: body as any,
-      bodySerializer: (value: any) => value,
+    const { data, error, response } = await loosePost('/api/assets/upload-replace', {
+      body,
+      bodySerializer: (value: unknown) => value,
     })
     if (error !== undefined || !response.ok) {
       const detail = httpRejectReason(error, response.status)
@@ -894,7 +949,7 @@ export const api = {
     return `/api/storyboard/export-segment-assets?${params.toString()}`
   },
   getSegmentAssets(chapter: number, segmentId: number, project?: string) {
-    return get<any>('/api/storyboard/segment-assets', {
+    return get<SegmentAssetsResult>('/api/storyboard/segment-assets', {
       params: { query: { project, chapter, segment_id: segmentId } },
     })
   },
@@ -904,14 +959,14 @@ export const api = {
     body.append('project', project)
     body.append('ep', String(ep))
     body.append('segment_id', String(segmentId))
-    const { data, error, response } = await studioApi.POST('/api/video/import-segment', {
-      body: body as any,
-      bodySerializer: (value: any) => value,
+    const { data, error, response } = await loosePost('/api/video/import-segment', {
+      body,
+      bodySerializer: (value: unknown) => value,
     })
     if (error !== undefined || !response.ok) {
       throw new Error(httpRejectReason(error, response.status))
     }
-    return data as any
+    return data
   },
   updateSegmentPrompt(body: {
     chapter: number
@@ -920,7 +975,7 @@ export const api = {
     track?: 'h3' | 'seedance'
     project?: string
   }) {
-    return post<any>('/api/storyboard/update-segment-prompt', body)
+    return post<UpdateSegmentPromptResult>('/api/storyboard/update-segment-prompt', body)
   },
   updateSegmentCard(
     body: UpdateSegmentCardRequest & { ep?: number },
@@ -936,21 +991,21 @@ export const api = {
     >('/api/storyboard/update-segment-card', body)
   },
   regenerateSegment(body: { chapter: number; segment_id: number; project?: string }) {
-    return post<any>('/api/storyboard/regenerate-segment', body)
+    return post<RegenerateSegmentResult>('/api/storyboard/regenerate-segment', body)
   },
   streamRegenerateSegment(
     body: { chapter: number; segment_id: number; project?: string },
-    onEvent: (event: string, data: Record<string, any>) => void,
+    onEvent: (event: string, data: Record<string, unknown>) => void,
     signal?: AbortSignal,
     onJobId?: (jobId: string) => void,
   ) {
     return streamRegenerateSegment(body, onEvent, signal, onJobId)
   },
   ensurePrompts(chapter: number, dramaPath?: string, force = false) {
-    return post<any>('/api/storyboard/ensure-prompts', { chapter, project: dramaPath, force })
+    return post<EnsurePromptsResult>('/api/storyboard/ensure-prompts', { chapter, project: dramaPath, force })
   },
   recompilePrompts(chapter: number, dramaPath?: string) {
-    return post<any>('/api/storyboard/recompile-prompts', { chapter, project: dramaPath })
+    return post<RecompilePromptsResult>('/api/storyboard/recompile-prompts', { chapter, project: dramaPath })
   },
   exportStoryboardMessages(payload: { dramaPath: string; chapter: number }) {
     return get<ExternalStoryboardExport>('/api/storyboard/export-messages', {
@@ -981,7 +1036,7 @@ export const api = {
     })
   },
   getEpisodeScript(project: string | undefined, ep: number) {
-    return get<any>('/api/script/get', { params: { query: { project, ep } } })
+    return get<EpisodeScriptResult>('/api/script/get', { params: { query: { project, ep } } })
   },
   /** 剧本场景 ↔ 原文段落映射（只读、确定性；类型契约见 lib/scriptSourceMap.ts） */
   getScriptSourceMap(project: string | undefined, ep: number) {
@@ -1010,12 +1065,12 @@ export const api = {
     return post<PaidPreview>('/api/paid/preview', body)
   },
   getVideoModel(dramaPath?: string) {
-    return get<any>('/api/project/video-model', {
+    return get<VideoModelGetResult>('/api/project/video-model', {
       params: { query: projectQuery(dramaPath) },
     })
   },
   setVideoModel(videoModel: string, dramaPath?: string) {
-    return post<any>('/api/project/video-model', { video_model: videoModel, project: dramaPath })
+    return post<VideoModelSetResult>('/api/project/video-model', { video_model: videoModel, project: dramaPath })
   },
   getProjectFormat(dramaPath?: string) {
     return get<ProjectFormatResponse>('/api/project/format', {
@@ -1040,17 +1095,17 @@ export const api = {
     style_base: string
     style_group: string
   }) {
-    return post<any>('/api/style/set', payload)
+    return post<StyleSetResult>('/api/style/set', payload)
   },
 
   // 设置 / 任务
   getSettings(projectPath?: string) {
-    return get<any>('/api/config/get-settings', {
+    return get<SettingsGetResult>('/api/config/get-settings', {
       params: { query: projectQuery(projectPath) },
     })
   },
-  saveSettings(settings: Record<string, any>) {
-    return post<any>('/api/config/save-settings', settings)
+  saveSettings(settings: Record<string, unknown>) {
+    return post<SettingsSaveResult>('/api/config/save-settings', settings)
   },
   testLLM(
     provider?: string,
@@ -1059,7 +1114,7 @@ export const api = {
     model?: string,
     request?: LLMRequestOptions,
   ) {
-    return llmPost<any>(
+    return llmPost<TestLlmResult>(
       '/api/config/test-llm',
       { provider, api_key: apiKey, base_url: baseUrl, model, request_id: request?.requestId },
       request,
@@ -1106,12 +1161,16 @@ export const api = {
       body: JSON.stringify({ project, chapter }),
     })
     if (!response.ok) {
-      const body: any = await response.json().catch(() => ({}))
-      const detail = body?.detail
+      const body: unknown = await response.json().catch(() => ({}))
+      const record = body as Record<string, unknown>
+      const detail = record.detail
+      const detailRecord = detail as Record<string, unknown> | undefined
       const message =
         typeof detail === 'string'
           ? detail
-          : detail?.message || body?.error || `导出失败（HTTP ${response.status}）`
+          : (detailRecord?.message as string | undefined) ||
+            (record.error as string | undefined) ||
+            `导出失败（HTTP ${response.status}）`
       throw new ApiError(message, response.status, body)
     }
     const disposition = response.headers.get('content-disposition') || ''
@@ -1127,8 +1186,10 @@ export const api = {
       body: JSON.stringify({ drama: project, ...(chapter !== undefined ? { chapter } : {}) }),
     })
     if (!response.ok) {
-      const body: any = await response.json().catch(() => ({}))
-      const raw = body?.detail?.message || body?.detail || body?.error
+      const body: unknown = await response.json().catch(() => ({}))
+      const record = body as Record<string, unknown>
+      const detail = record.detail as Record<string, unknown> | undefined
+      const raw = detail?.message || detail || record.error
       const message =
         typeof raw === 'string' && raw ? raw : `导出失败（HTTP ${response.status}）`
       throw new ApiError(message, response.status, body)
@@ -1220,7 +1281,7 @@ export const api = {
       params: { path: { dict_id: dictId }, query: { project_dir: projectDir } },
     })
   },
-  saveDictionary(dictId: string, items: any, projectDir?: string) {
+  saveDictionary(dictId: string, items: DictionaryItem['items'], projectDir?: string) {
     return put<DictionaryDetailResponse>(
       '/api/dictionaries/{dict_id}',
       { items, project_dir: projectDir },
@@ -1286,7 +1347,7 @@ export const api = {
 // ---------------------------------------------------------------------------
 
 async function llmPost<T>(
-  path: any,
+  path: string,
   payload: Record<string, unknown>,
   request?: LLMRequestOptions,
 ): Promise<T> {
@@ -1318,13 +1379,18 @@ async function apiStreamChapterPlanJob(
 }
 
 function initDramaPipelineStream(
-  payload: any,
+  payload: unknown,
   onEvent: (event: string, data: StudioStreamEvent & Record<string, unknown>) => void,
   request?: LLMRequestOptions,
 ) {
+  const input =
+    typeof payload === 'object' && payload !== null && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : {}
+  const dramaPath = typeof input.dramaPath === 'string' ? input.dramaPath : undefined
   return submitAndStreamJob<StudioGenerationResponse>(
     '/drama/initialize/jobs',
-    { ...payload, project: payload.dramaPath },
+    { ...input, project: dramaPath },
     onEvent,
     request,
   )
@@ -1351,7 +1417,7 @@ function generateStoryboardStream(
 
 async function streamRegenerateSegment(
   body: { chapter: number; segment_id: number; project?: string },
-  onEvent: (event: string, data: Record<string, any>) => void,
+  onEvent: (event: string, data: Record<string, unknown>) => void,
   signal?: AbortSignal,
   onJobId?: (jobId: string) => void,
 ) {
@@ -1376,16 +1442,16 @@ async function streamRegenerateSegment(
   if (frame.event === 'error') {
     throw new Error(String(frame.data.error || '大模型生成失败'))
   }
-  return frame.data as any
+  return frame.data
 }
 
 async function probeComfyUI(url?: string) {
   try {
     if (url && url.trim()) {
-      const json = await post<any>('/api/comfy/test', { comfy_url: url.trim() })
+      const json = await post<ComfyTestResult>('/api/comfy/test', { comfy_url: url.trim() })
       return { ...json, ok: Boolean(json?.ok ?? json?.online) }
     }
-    const json = await get<any>('/api/comfy/status')
+    const json = await get<ComfyStatusResult>('/api/comfy/status')
     return { ...json, ok: Boolean(json?.online) }
   } catch (error) {
     return {
