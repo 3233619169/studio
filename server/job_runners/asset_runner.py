@@ -9,7 +9,6 @@ order and messages; event names match the old SSE contract so the existing
 from __future__ import annotations
 
 import inspect
-import json
 import logging
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -102,11 +101,11 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
                 },
             )
 
-            # 双通道提取源：原著全文优先（不分段截断），剧本作为规则提取与补白上下文
-            sources = asset_service.load_extraction_sources(target_dir, current_chapter)
-            script_content = sources["script"]
-            novel_content = sources["novel"]
-            primary_text = novel_content or script_content
+            # 双通道提取源：原著全文优先（不分段截断），剧本作为规则提取与补白上下文；
+            # roster / 场景 / 道具 / 组织 / 体征名池 / 剧本上下文统一走共享真源。
+            extract_ctx = asset_service.build_extract_context(target_dir, current_chapter)
+            script_content = extract_ctx["script_text"]
+            primary_text = extract_ctx["primary_text"]
             if not primary_text:
                 err_text = f"第 {current_chapter} 章原著切片与剧本均未生成，请先导入原著或生成本章剧本"
                 ctx.emit("error", {"stage": "asset_extract", "error": err_text, "chapter": current_chapter})
@@ -115,44 +114,9 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
 
             chapter_before_sig = asset_list.chapter_signature(current_data, current_chapter)
 
-            registry_snapshot = asset_store.load_registry(target_dir, strict=False)
+            registry_snapshot = extract_ctx["registry"]
             known_entities = asset_store.known_entity_index(registry_snapshot)
-            known_scene_lines: List[str] = []
-            known_prop_lines: List[str] = []
-            for ident in registry_snapshot.identities.values():
-                if ident.status != "active" or ident.merged_into:
-                    continue
-                aliases = [
-                    n.text for n in ident.names
-                    if n.kind != "canonical" and n.text != ident.canonical_name
-                ]
-                label = ident.base_code + " " + ident.canonical_name + (
-                    "（别名：%s）" % "、".join(aliases[:4]) if aliases else ""
-                )
-                if ident.kind == "scene":
-                    known_scene_lines.append(label)
-                elif ident.kind == "prop":
-                    known_prop_lines.append(label)
-            # 已建档角色名表（canonical_name + aliases）：帮助模型把「小李/黑衣人/他」
-            # 正确归属到已有角色，或识别出需要保留的体征归属
-            roster_lines: List[str] = []
-            hint_name_pool: List[str] = []
-            for ident in registry_snapshot.identities.values():
-                if ident.kind != "character" or ident.status != "active" or ident.merged_into:
-                    continue
-                aliases = [
-                    n.text for n in ident.names
-                    if n.kind != "canonical" and n.text != ident.canonical_name
-                ]
-                roster_lines.append(
-                    ident.canonical_name + ("（别名：%s）" % "、".join(aliases[:4]) if aliases else "")
-                )
-                hint_name_pool.append(ident.canonical_name)
-                hint_name_pool.extend(n.text for n in ident.names if n.text)
-            org_lines: List[str] = []
-            for org in registry_snapshot.organizations.values():
-                org_lines.append(json.dumps(org.model_dump(mode="json"), ensure_ascii=False))
-            org_context = "\n".join(org_lines) if org_lines else "暂无"
+            org_context = extract_ctx["organization_context"]
 
             rule_assets = asset_extract.extract_rule_assets(script_content, current_chapter, known_entities)
 
@@ -190,16 +154,8 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
                 chunks = asset_extract.split_extraction_chunks(primary_text)
                 chunk_results: List[Dict[str, Any]] = []
                 total_chunks = max(1, len(chunks))
-                hint_name_pool_sorted = sorted(set(hint_name_pool), key=len, reverse=True)
-                prop_names = [
-                    ident.canonical_name for ident in registry_snapshot.identities.values()
-                    if ident.kind == "prop" and ident.status == "active" and not ident.merged_into
-                ]
-                script_context = "\n".join(
-                    line.strip() for line in script_content.splitlines()
-                    if asset_extract.check_script.SCENE_RE.match(line)
-                    or any(name and name in line for name in prop_names)
-                ) or "无"
+                hint_name_pool_sorted = extract_ctx["hint_name_pool_sorted"]
+                script_context = extract_ctx["script_context"]
                 for chunk_idx, chunk_text in enumerate(chunks or [primary_text], 1):
                     ctx.heartbeat(
                         f"正在提取第 {current_chapter} 章特征（分块 {chunk_idx}/{total_chunks}）",
@@ -214,14 +170,7 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
                         },
                     )
                     chunk_hints = asset_extract.scan_trait_hints(chunk_text, hint_name_pool_sorted)
-                    hint_lines = [
-                        "- [关键词:%s] %s%s" % (
-                            h["keyword"], h["evidence"],
-                            ("（提到：%s）" % "、".join(h["names"][:3])) if h["names"] else "",
-                        )
-                        for h in chunk_hints[:40]
-                    ]
-                    hints_block = "\n".join(hint_lines) if hint_lines else "无"
+                    hints_block = asset_service.format_trait_hints_block(chunk_hints)
                     _system, user_prompt = prompt_registry.render_prompt(
                         "asset_extract_chapter",
                         {
@@ -230,9 +179,9 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
                             "chunk_total": total_chunks,
                             "chunk_text": chunk_text,
                             "script_context": script_context,
-                            "known_characters": "\n".join(roster_lines) if roster_lines else "暂无",
-                            "known_scenes": "\n".join(known_scene_lines) if known_scene_lines else "暂无",
-                            "known_props": "\n".join(known_prop_lines) if known_prop_lines else "暂无",
+                            "known_characters": extract_ctx["known_characters_text"],
+                            "known_scenes": extract_ctx["known_scenes_text"],
+                            "known_props": extract_ctx["known_props_text"],
                             "organization_context": org_context,
                             "hints_block": hints_block,
                         },

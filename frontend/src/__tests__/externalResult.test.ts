@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { issuesOf } from "@/components/onboarding/novel/ExternalResultDialog"
+import { api } from "@/api/actions"
 import { ApiError } from "@/api/http"
 
 /**
@@ -39,5 +40,116 @@ describe("外部结果导入的逐条错误", () => {
     expect(issuesOf(new Error("网络错误"))).toEqual([])
     expect(issuesOf(new ApiError("无内容", 500, undefined))).toEqual([])
     expect(issuesOf(new ApiError("空对象", 500, {}))).toEqual([])
+  })
+})
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  })
+}
+
+interface CapturedRequest {
+  url: string
+  method: string
+  rawBody: string | null
+}
+
+function captureFetch(response: Response) {
+  const calls: CapturedRequest[] = []
+  const handler = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (input instanceof Request) {
+      calls.push({
+        url: input.url,
+        method: input.method,
+        rawBody: input.body ? await input.text() : null,
+      })
+    } else {
+      calls.push({
+        url: new URL(String(input), window.location.origin).toString(),
+        method: init?.method ?? "GET",
+        rawBody: typeof init?.body === "string" ? init.body : null,
+      })
+    }
+    return response
+  })
+  vi.stubGlobal("fetch", handler)
+  return calls
+}
+
+async function bodyJson(req: CapturedRequest): Promise<Record<string, unknown>> {
+  return req.rawBody ? (JSON.parse(req.rawBody) as Record<string, unknown>) : {}
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+/**
+ * 外部模型往返传参对齐：
+ * - 资产侧历史别名 "list" 不得透传后端，必须映射为 "extract"；
+ * - 剧本侧 chapter 与 ep 双写，避免旧后端/旧调用静默回退到第 1 章。
+ */
+describe("外部模型往返传参对齐", () => {
+  it("资产导出：list 映射为 extract，不带 ep", async () => {
+    const calls = captureFetch(jsonResponse({ ok: true }))
+
+    await api.exportAssetPrompt("p", 2, "list")
+
+    const req = calls[0]
+    expect(req.method).toBe("GET")
+    const url = new URL(req.url)
+    expect(url.pathname).toBe("/api/assets/prompts/export")
+    expect(url.searchParams.get("project")).toBe("p")
+    expect(url.searchParams.get("chapter")).toBe("2")
+    expect(url.searchParams.get("stage")).toBe("extract")
+    expect(url.searchParams.has("ep")).toBe(false)
+  })
+
+  it("资产导出：prompt 阶段原样传 prompt", async () => {
+    const calls = captureFetch(jsonResponse({ ok: true }))
+
+    await api.exportAssetPrompt("p", 3, "prompt")
+
+    const url = new URL(calls[0].url)
+    expect(url.searchParams.get("chapter")).toBe("3")
+    expect(url.searchParams.get("stage")).toBe("prompt")
+  })
+
+  it("资产导入：list 映射 extract，chapter 保留", async () => {
+    const calls = captureFetch(jsonResponse({ ok: true }))
+
+    await api.importAssetResult({ project: "p", chapter: 2, stage: "list", raw: '{"kind":"character"}' })
+
+    const body = await bodyJson(calls[0])
+    expect(body).toMatchObject({
+      project: "p",
+      chapter: 2,
+      stage: "extract",
+      raw: '{"kind":"character"}',
+    })
+  })
+
+  it("剧本导出：query 同时含 chapter 与 ep 且同值", async () => {
+    const calls = captureFetch(jsonResponse({ ok: true }))
+
+    await api.exportScriptDraftMessages({ dramaPath: "p", chapter: 4 })
+
+    const url = new URL(calls[0].url)
+    expect(url.pathname).toBe("/api/script/draft/export-messages")
+    expect(url.searchParams.get("project")).toBe("p")
+    expect(url.searchParams.get("chapter")).toBe("4")
+    expect(url.searchParams.get("ep")).toBe("4")
+  })
+
+  it("剧本导入：body 同时含 chapter 与 ep 且同值", async () => {
+    const calls = captureFetch(jsonResponse({ ok: true }))
+
+    await api.importScriptDraft({ project: "p", chapter: 4, raw: "{}" })
+
+    const body = await bodyJson(calls[0])
+    expect(body).toMatchObject({ project: "p", chapter: 4, ep: 4, raw: "{}" })
   })
 })

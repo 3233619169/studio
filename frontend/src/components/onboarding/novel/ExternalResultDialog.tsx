@@ -30,7 +30,7 @@ const KIND_TEXT: Record<ExternalResultKind, { title: string; exportHint: string;
   asset: {
     title: "外部资产结果",
     exportHint: "先选「清单」或「提示词」，再复制给外部模型。清单阶段会带上本章剧本，提示词阶段只带清单内容。",
-    importHint: "把外部模型返回的 JSONL 原样贴回来，一行一条；坏行会单独报出来，不影响其它条。",
+    importHint: "把外部模型返回的 JSONL 原样贴回来，一行一条；坏行会单独报出来，不影响其它条。提取模式支持多块结果连续粘贴多个 JSON 对象，直接贴进同一个导入框即可。",
   },
   "chapter-plan": {
     title: "外部章节计划",
@@ -302,7 +302,7 @@ export function ExternalResultDialog({
       : kind === "storyboard"
         ? !storyboardExport?.messages?.length
         : assetStage === "list"
-          ? !assetExport?.messages?.length
+          ? !assetExport?.messages?.length && !assetExport?.batches?.length
           : !assetExport?.batches?.length
   const markerHash = result?.marker?.sha256
     || (result?.plan as { _meta?: { imported_external?: { sha256_of_input?: string } } } | undefined)
@@ -411,6 +411,35 @@ export function ExternalResultDialog({
                   <ClipboardCopy className="mr-1" />
                   {copied === "list" ? "已复制" : "复制完整提示词"}
                 </Button>
+              </div>
+            ) : null}
+
+            {kind === "asset" && assetStage === "list" && assetExport?.batches && assetExport.batches.length > 1 ? (
+              <div className="space-y-3">
+                {assetExport.batches.map((batch) => (
+                  <div key={batch.batch} className="space-y-2 rounded-md border border-border p-3">
+                    <div className="text-ui-label text-muted-foreground">
+                      {`${batch.batch} · 合计 ${batch.chars.total} 字`}
+                    </div>
+                    <div className="max-h-[30dvh] overflow-y-auto rounded-md bg-muted/30 p-2">
+                      {batch.messages.map((message, index) => (
+                        <pre
+                          key={`${message.role}-${index}`}
+                          className="whitespace-pre-wrap break-words font-mono text-ui-label"
+                        >
+                          {message.content}
+                        </pre>
+                      ))}
+                    </div>
+                    <Button size="sm" onClick={() => void copy(messagesText(batch.messages), batch.batch)}>
+                      <ClipboardCopy className="mr-1" />
+                      {copied === batch.batch ? "已复制" : "复制这一批"}
+                    </Button>
+                  </div>
+                ))}
+                {(assetExport.notes || []).map((note) => (
+                  <div key={note} className="text-ui-label text-muted-foreground">{note}</div>
+                ))}
               </div>
             ) : null}
 

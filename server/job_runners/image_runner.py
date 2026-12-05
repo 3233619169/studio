@@ -141,6 +141,8 @@ def _resolve_reference_data_uris(project_dir: str, look_uid: str, role: str, kin
         parent_full_body = _first_reference_data_uri(
             project_dir, idx, [lk.parent_uid], "full_body_proportion",
         )
+        if not appearance and not parent_full_body:
+            return []
         return _dedup_uris([appearance, parent_full_body, *costume_uris])
 
     if role == hero_role:
@@ -149,11 +151,15 @@ def _resolve_reference_data_uris(project_dir: str, look_uid: str, role: str, kin
         uri = _first_reference_data_uri(
             project_dir, idx, [lk.face_ref_uid, lk.parent_uid], hero_role,
         )
+        if not uri:
+            return []
         return _dedup_uris([uri, *costume_uris])
 
     uri = _first_reference_data_uri(
         project_dir, idx, [look_uid, lk.face_ref_uid, lk.parent_uid], hero_role,
     )
+    if not uri:
+        return []
     return _dedup_uris([uri, *costume_uris])
 
 

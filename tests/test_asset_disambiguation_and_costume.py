@@ -15,7 +15,7 @@ from server.core import db
 from server.core.structured_llm import _prev_batch_tail_anchor
 from server.job_runners.asset_runner import run_asset_extract
 from server.job_runners.base import JobContext
-from server.job_runners.image_runner import _resolve_reference_data_uris
+from server.job_runners.image_runner import _resolve_reference_data_uris, run_asset_image
 from server.job_runners.script_runner import run_script_generation, run_script_refine
 from server.job_runners.storyboard_runner import run_storyboard_stream
 from server.services import script_service
@@ -616,3 +616,88 @@ def test_split_script_into_batches_splits_oversized_single_scene_and_tail_anchor
     assert anchor.startswith("【上批尾镜承接】")
     assert len(anchor) <= 120
     assert "张三" in anchor
+
+
+def test_image_runner_blocks_derived_view_when_only_costume_exists(tmp_path):
+    """角色 Look 已绑定有主图的 COS-NNN，但角色自身尚无 appearance 母图时，
+    衍生视角 / 非 base 变体不得仅凭 costume_uris 绕过无母图拦截（返回 []，runner 显式失败）。"""
+    proj = str(tmp_path / "guard_costume_only")
+    Path(proj, "chapters").mkdir(parents=True)
+    Path(proj, "scripts").mkdir(parents=True)
+    asset_store.ensure_empty_v2(proj)
+
+    asset_store.mutate_batch(proj, expected_revision=0, ops=[
+        {"op": "add_identity", "entity_id": "ENT-CHR-001", "base_code": "CHR-001",
+         "kind": "character", "canonical_name": "陈平"},
+        {"op": "add_look", "entity_id": "ENT-CHR-001", "variant_type": "base",
+         "label": "默认", "from": {"chapter": 1}, "design_text": "陈平"},
+        {"op": "add_identity", "entity_id": "ENT-COS-001", "base_code": "COS-001",
+         "kind": "costume", "canonical_name": "宗门制服"},
+        {"op": "add_look", "entity_id": "ENT-COS-001", "variant_type": "base",
+         "label": "制服主图", "from": {"chapter": 1}, "design_text": "青白广袖长袍"},
+    ])
+    reg = asset_store.load_registry(proj, strict=True)
+    char_base = next(
+        lk for lk in reg.looks.values()
+        if lk.entity_id == "ENT-CHR-001" and lk.variant_type == "base"
+    )
+    cos_look = next(lk for lk in reg.looks.values() if lk.entity_id == "ENT-COS-001")
+
+    asset_store.mutate_batch(proj, expected_revision=reg.revision, ops=[
+        {"op": "update_look", "look_uid": char_base.uid,
+         "patch": {"costume_look_uid": cos_look.uid}},
+        {"op": "add_look", "entity_id": "ENT-CHR-001", "variant_type": "outfit",
+         "label": "变体造型", "from": {"chapter": 1}, "parent_uid": char_base.uid,
+         "costume_look_uid": cos_look.uid, "design_text": "变体"},
+    ])
+    reg = asset_store.load_registry(proj, strict=True)
+    outfit_look = next(
+        lk for lk in reg.looks.values()
+        if lk.entity_id == "ENT-CHR-001" and lk.variant_type == "outfit"
+    )
+
+    # 仅 COS 制服槽位有已入库主图；角色母图槽位全空
+    asset_media.ingest(proj, _png_bytes(), cos_look.uid, "appearance",
+                      provider_policy="anime")
+    cos_entry = asset_media.index(proj).get(cos_look.uid, {}).get("appearance", [])[0]
+    asset_media.review(proj, cos_look.uid, cos_entry["media_id"], "approved")
+
+    # 全身比例 / 四分之三侧 / 非 base 变体 appearance：一律 []，不得回拼制服参考图
+    assert _resolve_reference_data_uris(proj, char_base.uid, "full_body_proportion", "character") == []
+    assert _resolve_reference_data_uris(proj, char_base.uid, "three_quarter", "character") == []
+    assert _resolve_reference_data_uris(proj, outfit_look.uid, "appearance", "character") == []
+
+    # runner 在缺母图时显式拦截，不触碰付费模型
+    db_path = str(tmp_path / "guard_costume_only.db")
+    job = db.create_job("asset_image", payload={
+        "handler": "asset_image", "project_dir": proj, "look_uid": outfit_look.uid,
+        "role": "appearance", "prompt": "陈平半身像，国风玄幻", "model": "", "attempt": 1,
+        "provider_policy": "trusted_model_output",
+    }, db_path=db_path)
+    ctx = JobContext(job["id"], payload=job["payload"], db_path=db_path,
+                     job_type="asset_image", project=proj)
+    try:
+        result = asyncio.run(run_asset_image(ctx))
+    finally:
+        ctx.close()
+    assert result["ok"] is False
+    assert result["stage"] == "asset_image"
+    assert "母图" in result["error"]
+
+
+def test_prev_batch_tail_anchor_reads_action_cn():
+    """尾镜锚点优先读取 action_cn；镜头只含 action_cn 时不得漏成空落点。"""
+    anchor = _prev_batch_tail_anchor({
+        "segments": [{
+            "subjects": [{"name": "陈平"}],
+            "shots": [{
+                "size": "中景", "move": "推",
+                "action_cn": "陈平拔剑立于山门石阶前，目光锁住来者",
+                "emotion": "紧绷",
+            }],
+        }],
+    })
+    assert anchor.startswith("【上批尾镜承接】")
+    assert "陈平拔剑立于山门石阶前" in anchor
+    assert "落点:" in anchor
+    assert len(anchor) <= 120

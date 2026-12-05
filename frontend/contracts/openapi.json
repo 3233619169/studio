@@ -3067,6 +3067,22 @@
             ],
             "title": "Drama"
           },
+          "ep": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ep"
+          },
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          },
           "project": {
             "anyOf": [
               {
@@ -3088,6 +3104,16 @@
               }
             ],
             "title": "Raw"
+          },
+          "stage": {
+            "default": "prompt",
+            "enum": [
+              "prompt",
+              "extract",
+              "list"
+            ],
+            "title": "Stage",
+            "type": "string"
           }
         },
         "title": "ImportAssetPromptRequest",
@@ -5600,6 +5626,18 @@
       },
       "SaveScriptRequest": {
         "properties": {
+          "chapter": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "章号别名，优先于默认 ep=1",
+            "title": "Chapter"
+          },
           "content": {
             "anyOf": [
               {
@@ -8589,6 +8627,22 @@
               "default": 1,
               "title": "Chapter",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ep",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ep"
             }
           },
           {
@@ -11774,6 +11828,22 @@
               "default": 1,
               "title": "Ep",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "chapter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Chapter"
             }
           },
           {

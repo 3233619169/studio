@@ -949,9 +949,15 @@ export const api = {
     })
   },
 
-  exportAssetPrompt(dramaPath: string, ep: number, stage: 'list' | 'prompt') {
+  exportAssetPrompt(dramaPath: string, chapter: number, stage: 'list' | 'prompt') {
     return get<ExternalAssetExport>('/api/assets/prompts/export', {
-      params: { query: { project: dramaPath, ep, stage } },
+      params: {
+        query: {
+          project: dramaPath,
+          chapter,
+          stage: stage === 'list' ? 'extract' : 'prompt',
+        },
+      },
     })
   },
   importAssetResult(payload: {
@@ -960,7 +966,10 @@ export const api = {
     stage: 'list' | 'prompt'
     raw: string
   }) {
-    return post<ExternalImportResult>('/api/assets/prompts/import', payload)
+    return post<ExternalImportResult>('/api/assets/prompts/import', {
+      ...payload,
+      stage: payload.stage === 'list' ? 'extract' : 'prompt',
+    })
   },
 
   // 分镜 / 提示词
@@ -1059,11 +1068,22 @@ export const api = {
   },
   exportScriptDraftMessages(payload: { dramaPath: string; chapter: number }) {
     return get<ExternalScriptExport>('/api/script/draft/export-messages', {
-      params: { query: { project: payload.dramaPath, chapter: payload.chapter } },
+      params: {
+        query: {
+          project: payload.dramaPath,
+          chapter: payload.chapter,
+          ep: payload.chapter,
+        },
+      },
     })
   },
   importScriptDraft(payload: { project: string; chapter: number; raw: string }) {
-    return post<ExternalImportResult>('/api/script/draft/import', payload)
+    return post<ExternalImportResult>('/api/script/draft/import', {
+      project: payload.project,
+      chapter: payload.chapter,
+      ep: payload.chapter,
+      raw: payload.raw,
+    })
   },
 
   // 剧本

@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 from server.config import StudioConfig
 from server.core import script_state
 from server.services.errors import ServiceError
-from studio_core import chapter_budget, continuity_ledger, fsio, llm_trace
+from studio_core import asset_list, chapter_budget, continuity_ledger, fsio, llm_trace
 
 logger = logging.getLogger("studio.script")
 
@@ -30,6 +30,19 @@ def find_script_path(project_dir: str, chapter: int) -> Optional[str]:
         if os.path.isfile(candidate):
             return candidate
     return None
+
+
+def load_source_slice(target_dir: str, chapter: int) -> str:
+    """本章原文切片：chapters/ch-NNN.txt 全文优先，缺失回退原著全文前 3500 字，都没有返回空串。"""
+    ch_file = os.path.join(target_dir, "chapters", f"ch-{chapter:03d}.txt")
+    if os.path.isfile(ch_file):
+        with open(ch_file, "r", encoding="utf-8") as f:
+            return f.read()
+    full_source = os.path.join(target_dir, "00-原著全文.txt")
+    if os.path.isfile(full_source):
+        with open(full_source, "r", encoding="utf-8") as f:
+            return f.read()[:3500]
+    return ""
 
 
 def backup_script_before_write(project_dir: str, chapter: int) -> None:
@@ -187,6 +200,7 @@ def story_prompt_context(project_dir: str, chapter: int) -> str:
 def save_draft(target_dir: str, chapter: int, text: str, *, gate: bool) -> Dict[str, Any]:
     target_file = os.path.join(target_dir, "scripts", f"ch-{chapter:03d}.md")
     state_file = os.path.join(target_dir, script_state.STATE_REL)
+    backup_script_before_write(target_dir, chapter)
     with fsio.transaction(target_dir) as tx:
         fsio.write_atomic(target_file, text)
         # Flush the script before diagnostics hash it; replacements remain rollbackable.
@@ -206,6 +220,8 @@ def save_draft(target_dir: str, chapter: int, text: str, *, gate: bool) -> Dict[
                 )
         else:
             gate_status, issues, source_hash, gate_at = "not_run", [], script_state.source_hash(target_dir, chapter), ""
+    asset_list.mark_stale(target_dir, chapter, reason="script_updated")
+    record_chapter_ledger(target_dir, chapter)
     return {
         "ok": True,
         "ep": chapter,

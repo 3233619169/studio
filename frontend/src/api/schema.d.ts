@@ -1912,10 +1912,23 @@ export interface components {
       chapter?: number;
       /** Drama */
       drama?: string | null;
+      /** Ep */
+      ep?: number | null;
+      /**
+       * Force
+       * @default false
+       */
+      force?: boolean;
       /** Project */
       project?: string | null;
       /** Raw */
       raw?: string | null;
+      /**
+       * Stage
+       * @default prompt
+       * @enum {string}
+       */
+      stage?: "prompt" | "extract" | "list";
     };
     /** ImportStoryboardRequest */
     ImportStoryboardRequest: {
@@ -2974,6 +2987,11 @@ export interface components {
     };
     /** SaveScriptRequest */
     SaveScriptRequest: {
+      /**
+       * Chapter
+       * @description 章号别名，优先于默认 ep=1
+       */
+      chapter?: number | null;
       /**
        * Content
        * @description 剧本正文 Markdown
@@ -4219,6 +4237,7 @@ export interface operations {
     parameters: {
       query?: {
         chapter?: number;
+        ep?: number | null;
         stage?: string;
         project?: string | null;
         drama?: string | null;
@@ -5822,6 +5841,7 @@ export interface operations {
     parameters: {
       query?: {
         ep?: number;
+        chapter?: number | null;
         project?: string | null;
         drama?: string | null;
       };

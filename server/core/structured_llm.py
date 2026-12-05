@@ -937,7 +937,7 @@ def _prev_batch_tail_anchor(prev_data: Optional[Dict[str, Any]]) -> str:
         for s in (last_seg.get("subjects") or [])
         if isinstance(s, dict) and str(s.get("name") or "").strip()
     )
-    action = str(last_shot.get("script_action") or last_shot.get("action") or "").strip()
+    action = str(last_shot.get("action_cn") or last_shot.get("script_action") or last_shot.get("action") or "").strip()
     emotion = str(last_shot.get("emotion") or last_seg.get("summary_cn") or "").strip()
     body = f"{size}/{move}｜角色:{subjects or '见上段'}｜落点:{action}｜情绪:{emotion}"
     prefix = "【上批尾镜承接】"

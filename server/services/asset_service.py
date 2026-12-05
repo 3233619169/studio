@@ -16,9 +16,20 @@ import shutil
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from pydantic import ValidationError
+
 from server.core.provider_router import ProviderRouter
 from server.core.structured_llm import build_text_agent, run_agent_stream, run_agent_sync
-from studio_core import asset_list, asset_media, asset_prompt, asset_store
+from studio_core import (
+    asset_extract,
+    asset_list,
+    asset_media,
+    asset_migrate,
+    asset_prompt,
+    asset_render,
+    asset_store,
+    check_script,
+)
 from studio_core.contracts import AssetRegistry
 from studio_core import ref_manifest as ref_manifest_mod
 
@@ -169,6 +180,271 @@ def load_extraction_sources(project_dir: str, current_chapter: int) -> Dict[str,
             if script:
                 break
     return {"novel": novel, "script": script}
+
+
+def _identity_alias_lines(ident: Any) -> List[str]:
+    return [
+        n.text for n in ident.names
+        if n.kind != "canonical" and n.text != ident.canonical_name
+    ]
+
+
+def build_extract_context(project_dir: str, chapter: int) -> Dict[str, Any]:
+    """按钮提取与外部导出版共享的唯一上下文真源（纯读：不写盘、不调模型）。
+
+    口径与 ``server.job_runners.asset_runner`` 按钮流程逐字段对齐：已建档角色
+    roster（最多 4 个别名）、按 kind 过滤的场景/道具行、组织上下文、体征线索
+    名池、按场景行与道具名过滤的剧本上下文。
+    """
+    sources = load_extraction_sources(project_dir, chapter)
+    novel_text = sources["novel"]
+    script_text = sources["script"]
+    primary_text = novel_text or script_text
+
+    registry = asset_store.load_registry(project_dir, strict=False)
+    roster_lines: List[str] = []
+    known_scene_lines: List[str] = []
+    known_prop_lines: List[str] = []
+    hint_name_pool: List[str] = []
+    prop_names: List[str] = []
+    for ident in registry.identities.values():
+        if ident.status != "active" or ident.merged_into:
+            continue
+        aliases = _identity_alias_lines(ident)
+        alias_suffix = ("（别名：%s）" % "、".join(aliases[:4])) if aliases else ""
+        if ident.kind == "character":
+            roster_lines.append(ident.canonical_name + alias_suffix)
+            hint_name_pool.append(ident.canonical_name)
+            hint_name_pool.extend(n.text for n in ident.names if n.text)
+        elif ident.kind == "scene":
+            known_scene_lines.append(ident.base_code + " " + ident.canonical_name + alias_suffix)
+        elif ident.kind == "prop":
+            known_prop_lines.append(ident.base_code + " " + ident.canonical_name + alias_suffix)
+            prop_names.append(ident.canonical_name)
+
+    org_lines: List[str] = [
+        json.dumps(org.model_dump(mode="json"), ensure_ascii=False)
+        for org in registry.organizations.values()
+    ]
+    organization_context = "\n".join(org_lines) if org_lines else "暂无"
+    hint_name_pool_sorted = sorted(set(hint_name_pool), key=len, reverse=True)
+    script_context = "\n".join(
+        line.strip() for line in script_text.splitlines()
+        if check_script.SCENE_RE.match(line)
+        or any(name and name in line for name in prop_names)
+    ) or "无"
+
+    return {
+        "chapter": chapter,
+        "registry": registry,
+        "sources": sources,
+        "novel_text": novel_text,
+        "script_text": script_text,
+        "primary_text": primary_text,
+        "roster_lines": roster_lines,
+        "known_scene_lines": known_scene_lines,
+        "known_prop_lines": known_prop_lines,
+        "organization_context": organization_context,
+        "hint_name_pool_sorted": hint_name_pool_sorted,
+        "script_context": script_context,
+        "known_characters_text": "\n".join(roster_lines) if roster_lines else "暂无",
+        "known_scenes_text": "\n".join(known_scene_lines) if known_scene_lines else "暂无",
+        "known_props_text": "\n".join(known_prop_lines) if known_prop_lines else "暂无",
+        "chapter_slice_chars": len(novel_text),
+    }
+
+
+def format_trait_hints_block(chunk_hints: List[Dict[str, Any]]) -> str:
+    """把体征线索扫描结果格式化为提示词 hints_block（最多 40 条，空则「无」）。"""
+    hint_lines = [
+        "- [关键词:%s] %s%s" % (
+            h["keyword"], h["evidence"],
+            ("（提到：%s）" % "、".join(h["names"][:3])) if h.get("names") else "",
+        )
+        for h in (chunk_hints or [])[:40]
+    ]
+    return "\n".join(hint_lines) if hint_lines else "无"
+
+
+def build_extract_prompt_batches(project_dir: str, chapter: int) -> Dict[str, Any]:
+    """按共享上下文构建外部导出用的提取提示词分块（离线、不调模型）。"""
+    from server.core.prompt_registry import prompt_registry
+
+    ctx = build_extract_context(project_dir, chapter)
+    primary_text = ctx["primary_text"]
+    chunks = asset_extract.split_extraction_chunks(primary_text) or [primary_text]
+    total = len(chunks)
+
+    system_prompt, _ = prompt_registry.render_prompt(
+        "asset_extract_chapter", {}, project_dir=project_dir,
+    )
+    batches: List[Dict[str, Any]] = []
+    for idx, chunk_text in enumerate(chunks, 1):
+        chunk_hints = asset_extract.scan_trait_hints(chunk_text, ctx["hint_name_pool_sorted"])
+        _system, user_prompt = prompt_registry.render_prompt(
+            "asset_extract_chapter",
+            {
+                "chapter": chapter,
+                "chunk_index": idx,
+                "chunk_total": total,
+                "chunk_text": chunk_text,
+                "script_context": ctx["script_context"],
+                "known_characters": ctx["known_characters_text"],
+                "known_scenes": ctx["known_scenes_text"],
+                "known_props": ctx["known_props_text"],
+                "organization_context": ctx["organization_context"],
+                "hints_block": format_trait_hints_block(chunk_hints),
+            },
+            project_dir=project_dir,
+        )
+        batches.append({
+            "batch": "extract",
+            "chunk_index": idx,
+            "chunk_total": total,
+            "items": [],
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        })
+
+    return {
+        "batches": batches,
+        "primary_text": primary_text,
+        "script_text": ctx["script_text"],
+        "novel_text": ctx["novel_text"],
+        "chapter_slice_chars": ctx["chapter_slice_chars"],
+    }
+
+
+def parse_extracted_asset_batches(raw_text: str) -> List[Dict[str, Any]]:
+    """解析外部粘贴的提取结果：单对象 / 数组 / 连续多对象 / ```json 围栏。
+
+    每个对象经 ``ExtractedAssetBatchSchema`` 校验；无合法对象或任一校验失败即抛
+    ``ValueError``，异常 ``errors`` 属性携带逐条错误列表，供路由层转 422。
+    本函数纯解析不写盘，必须在任何注册表写入之前调用。
+    """
+    text = str(raw_text or "").strip()
+    text = re.sub(r"^```(?:json|JSON)?\s*", "", text, flags=re.MULTILINE)
+    text = re.sub(r"\s*```$", "", text, flags=re.MULTILINE).strip()
+
+    raw_items: List[Any] = []
+    if text:
+        try:
+            data = json.loads(text)
+            if isinstance(data, list):
+                raw_items = list(data)
+            elif isinstance(data, dict):
+                raw_items = [data]
+        except Exception:
+            raw_items = []
+    if not raw_items:
+        decoder = json.JSONDecoder()
+        index = 0
+        while index < len(text):
+            start = text.find("{", index)
+            if start < 0:
+                break
+            try:
+                obj, end = decoder.raw_decode(text, start)
+            except (ValueError, TypeError):
+                index = start + 1
+                continue
+            if isinstance(obj, list):
+                raw_items.extend(obj)
+            elif isinstance(obj, dict):
+                raw_items.append(obj)
+            index = end
+
+    errors: List[str] = []
+    results: List[Dict[str, Any]] = []
+    if not raw_items:
+        errors.append("未找到合法的 JSON 对象（支持单个对象、数组、连续对象或 ```json 围栏）")
+    for pos, obj in enumerate(raw_items):
+        if not isinstance(obj, dict):
+            errors.append("第 %d 项不是 JSON 对象" % (pos + 1))
+            continue
+        try:
+            validated = asset_extract.ExtractedAssetBatchSchema.model_validate(obj)
+            results.append(validated.model_dump(mode="json"))
+        except ValidationError as exc:
+            errors.append("第 %d 项校验失败：%s" % (pos + 1, exc))
+
+    if errors:
+        err = ValueError("资产提取结果校验未通过：" + "；".join(errors))
+        err.errors = errors  # type: ignore[attr-defined]
+        raise err
+    return results
+
+
+def sync_asset_projections(project_dir: str) -> None:
+    """注册表 → 只读 Markdown / 接线单投影（含 costume），口径与按钮落盘链路一致。"""
+    registry = asset_store.load_registry(project_dir, strict=False)
+    for kind in ("character", "scene", "prop", "group", "costume"):
+        asset_render.render_prompt_md(project_dir, kind, registry=registry, write=True)
+    asset_render.render_wiring_projection(project_dir, registry=registry, write=True)
+
+
+def import_extracted_assets(
+    project_dir: str,
+    chapter: int,
+    raw_text: str,
+    *,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """把外部提取结果按与按钮提取等价的链路落盘：规则兜底 → 归并 → 写注册表 → 提案队列 → 投影。
+
+    写前先完成全部 JSON 解析与 schema 校验，非法输入不落注册表、不污染提案队列。
+    """
+    chunk_results = parse_extracted_asset_batches(raw_text)
+
+    if asset_store.is_legacy_v1(project_dir):
+        report = asset_migrate.dry_run(project_dir)
+        asset_migrate.apply(project_dir, plan_hash=report.get("plan_hash"), confirm=True)
+
+    if len(chunk_results) > 1:
+        model_assets = asset_extract.merge_chunk_extractions(chunk_results)
+    elif chunk_results:
+        model_assets = chunk_results[0]
+    else:
+        model_assets = {"characters": [], "scenes": [], "props": [], "organizations": []}
+
+    sources = load_extraction_sources(project_dir, chapter)
+    registry = asset_store.load_registry(project_dir, strict=False)
+    known_entities = asset_store.known_entity_index(registry)
+    rule_assets = asset_extract.extract_rule_assets(
+        sources["script"], chapter, known_entities,
+    )
+    merged = asset_extract.merge_candidates(rule_assets, model_assets)
+    applied = asset_extract.apply_extracted_assets(
+        project_dir, chapter, merged, force=force, actor="external_import",
+    )
+
+    pending_proposals = list(applied.get("pending_proposals") or [])
+    revision = int(applied.get("revision") or 0)
+    if pending_proposals:
+        upsert_res = asset_store.upsert_proposals(
+            project_dir, revision, pending_proposals, actor="external_import",
+        )
+        revision = int(upsert_res.revision)
+        applied["revision"] = revision
+
+    sync_asset_projections(project_dir)
+
+    notes = list(applied.get("notes") or [])
+    return {
+        "ok": True,
+        "stage": "extract",
+        "chapter": chapter,
+        "revision": revision,
+        "written": len(applied.get("created") or []),
+        "created": list(applied.get("created") or []),
+        "removed": list(applied.get("removed") or []),
+        "skipped": list(applied.get("skipped") or []),
+        "proposals_created": len(pending_proposals),
+        "notes": notes,
+        "notes_count": len(notes),
+    }
 
 
 def extract_json_object(raw_text: str) -> Optional[Dict[str, Any]]:

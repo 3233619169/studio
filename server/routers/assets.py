@@ -23,7 +23,6 @@ from studio_core import (
     asset_migrate,
     asset_ops,
     asset_prompt,
-    asset_render,
     asset_store,
 
     confirm_gate,
@@ -54,10 +53,13 @@ from server.core.job_submit import ensure_worker_online, events_url, project_key
 from server.core.task_manager import TaskContext, task_manager
 from server.schemas import EnqueueResponse, JobSubmitResponse
 from server.services.asset_service import (
+    build_extract_prompt_batches,
     build_messages,
+    import_extracted_assets,
     load_extraction_sources,
     media_url_for,
     resolve_media_list,
+    sync_asset_projections,
 )
 from server.state import get_active_project_dir
 
@@ -122,6 +124,9 @@ class ImportAssetPromptRequest(BaseModel):
     project: Optional[str] = None
     drama: Optional[str] = None
     chapter: int = 1
+    ep: Optional[int] = None
+    stage: Literal["prompt", "extract", "list"] = "prompt"
+    force: bool = False
     raw: Optional[str] = None
 
 
@@ -298,10 +303,7 @@ def _translate_store_error(exc: Exception) -> HTTPException:
 
 
 def _sync_asset_projections(project_dir: str) -> None:
-    registry = asset_store.load_registry(project_dir, strict=False)
-    for kind in ("character", "scene", "prop", "group", "costume"):
-        asset_render.render_prompt_md(project_dir, kind, registry=registry, write=True)
-    asset_render.render_wiring_projection(project_dir, registry=registry, write=True)
+    sync_asset_projections(project_dir)
 
 
 def _translate_media_error(exc: Exception) -> HTTPException:
@@ -424,51 +426,24 @@ async def unlock_asset(req: LockAssetRequest):
 @router.get("/api/assets/prompts/export")
 async def export_asset_prompts(
     chapter: int = Query(1),
+    ep: Optional[int] = Query(None),
     stage: str = Query("prompt"),
     project: Optional[str] = Query(None),
     drama: Optional[str] = Query(None),
 ):
-    from server.core.prompt_registry import prompt_registry
-
     target_dir = get_active_project_dir(project or drama)
-    data = asset_list._project_registry(target_dir)
-    registry = asset_store.load_registry(target_dir, strict=False)
-    known = {"character": [], "scene": [], "prop": []}
-    for ident in registry.identities.values():
-        if ident.status != "active" or ident.merged_into or ident.kind not in known:
-            continue
-        aliases = [name.text for name in ident.names if name.kind != "canonical"]
-        known[ident.kind].append(
-            ident.base_code + " " + ident.canonical_name
-            + ("（别名：%s）" % "、".join(aliases[:4]) if aliases else "")
-        )
-    batches: List[Dict[str, Any]] = []
-    source_text = asset_prompt._load_chapter_source_text(target_dir, chapter)
-    script_text = load_extraction_sources(target_dir, chapter)["script"]
-    if stage == "extract":
-        chunks = asset_extract.split_extraction_chunks(source_text) or [source_text]
-        for index, chunk in enumerate(chunks, 1):
-            system, user = prompt_registry.render_prompt(
-                "asset_extract_chapter",
-                {
-                    "chapter": chapter, "chunk_index": index, "chunk_total": len(chunks),
-                    "chunk_text": chunk, "script_context": script_text or "无",
-                    "known_characters": "\n".join(known["character"]) or "暂无",
-                    "known_scenes": "\n".join(known["scene"]) or "暂无",
-                    "known_props": "\n".join(known["prop"]) or "暂无",
-                    "organization_context": "\n".join(
-                        json.dumps(org.model_dump(mode="json"), ensure_ascii=False)
-                        for org in registry.organizations.values()
-                    ) or "暂无",
-                    "hints_block": "无",
-                },
-                project_dir=target_dir,
-            )
-            batches.append({
-                "batch": "extract", "items": [],
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            })
+    resolved_chapter = int(ep) if (ep is not None and int(chapter) == 1) else int(chapter)
+
+    if stage in ("extract", "list"):
+        exported = build_extract_prompt_batches(target_dir, resolved_chapter)
+        batches = exported["batches"]
+        source_text = exported["novel_text"]
+        script_text = exported["script_text"]
     else:
+        data = asset_list._project_registry(target_dir)
+        batches: List[Dict[str, Any]] = []
+        source_text = asset_prompt._load_chapter_source_text(target_dir, chapter)
+        script_text = load_extraction_sources(target_dir, chapter)["script"]
         targets = asset_prompt.prompt_targets(target_dir, data, chapter, force=False)
         for batch_key, kinds in (
             (asset_prompt.PROMPT_BATCH_CHARACTER, ("character", "group")),
@@ -488,7 +463,7 @@ async def export_asset_prompts(
     return {
         "ok": True,
         "stage": stage,
-        "chapter": chapter,
+        "chapter": resolved_chapter,
         "messages": messages,
         "batches": batches,
         "batch_total": len(batches),
@@ -507,6 +482,21 @@ async def export_asset_prompts(
 @router.post("/api/assets/prompts/import")
 async def import_asset_prompts(req: ImportAssetPromptRequest):
     target_dir = get_active_project_dir(req.project or req.drama)
+    resolved_chapter = int(req.ep) if (req.ep is not None and int(req.chapter) == 1) else int(req.chapter)
+
+    if req.stage in ("extract", "list"):
+        try:
+            result = import_extracted_assets(
+                target_dir, resolved_chapter, req.raw or "", force=req.force,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail={
+                "code": "asset.extract_import.invalid",
+                "message": str(exc),
+                "errors": list(getattr(exc, "errors", [])),
+            }) from exc
+        return result
+
     rows = asset_prompt.parse_jsonl(req.raw or "")
     if not rows:
         raise HTTPException(status_code=422, detail={

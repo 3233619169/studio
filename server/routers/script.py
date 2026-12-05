@@ -49,6 +49,7 @@ class SaveScriptRequest(BaseModel):
     project: Optional[str] = None
     drama: Optional[str] = None
     ep: int = Field(default=1, description="章号")
+    chapter: Optional[int] = Field(default=None, description="章号别名，优先于默认 ep=1")
     content: Optional[str] = Field(default=None, description="剧本正文 Markdown")
     raw: Optional[str] = Field(default=None, description="导入剧本正文")
     gate: bool = Field(default=True, description="保存后是否同步跑剧本门；大项目可关掉")
@@ -247,10 +248,11 @@ async def get_script_source_map(
 async def save_script_draft(req: SaveScriptRequest):
     target_dir = get_active_project_dir(req.project or req.drama)
     text_to_save = req.content if req.content is not None else (req.raw or "")
+    resolved_ep = int(req.chapter) if req.chapter is not None else int(req.ep)
     try:
-        return script_service.save_draft(target_dir, req.ep, text_to_save, gate=req.gate)
+        return script_service.save_draft(target_dir, resolved_ep, text_to_save, gate=req.gate)
     except OSError as exc:
-        logger.error("剧本保存失败 ep=%s: %s", req.ep, exc, exc_info=True)
+        logger.error("剧本保存失败 ep=%s: %s", resolved_ep, exc, exc_info=True)
         raise HTTPException(status_code=500, detail=f"剧本保存失败，已回滚：{exc}") from exc
 
 
@@ -295,30 +297,37 @@ async def get_script_draft_status(
 @router.get("/api/script/draft/export-messages")
 async def export_script_draft_messages(
     ep: int = Query(1),
+    chapter: Optional[int] = Query(None),
     project: Optional[str] = Query(None),
     drama: Optional[str] = Query(None),
 ):
     target_dir = get_active_project_dir(project or drama)
-    source_p = os.path.join(target_dir, "00-原著全文.txt")
-    source_text = ""
-    if os.path.isfile(source_p):
-        with open(source_p, "r", encoding="utf-8") as f:
-            source_text = f.read()[:3000]
+    resolved_ep = int(chapter) if chapter is not None else int(ep)
+    source_text = script_service.load_source_slice(target_dir, resolved_ep)
+    target_seconds = script_service.chapter_target_seconds(target_dir, resolved_ep, len(source_text))
+    story_ctx = script_service.story_prompt_context(target_dir, resolved_ep)
 
     try:
-        sys_p, user_p = prompt_registry.render_prompt(
+        res = prompt_registry.render_prompt_ex(
             "script_draft",
-            {"ep": ep, "source_text": source_text, "target_seconds": 90,
-             "story_context": _story_prompt_context(target_dir, ep)},
+            {
+                "ep": resolved_ep,
+                "source_text": source_text,
+                "target_seconds": int(target_seconds),
+                "story_context": story_ctx,
+            },
             project_dir=target_dir,
+            target="script_draft",
+            signals=[],
         )
+        sys_p, user_p = res["system"], res["user"]
     except Exception:
         sys_p = "你是一位短剧总编剧，将小说改写为竖屏分镜剧本。"
-        user_p = f"请改写第 {ep} 章。\n原文：\n{source_text}"
+        user_p = f"请改写第 {resolved_ep} 章。\n原文：\n{source_text}"
     return {
         "ok": True,
         "stage": "script_draft",
-        "ep": ep,
+        "ep": resolved_ep,
         "messages": [
             {"role": "system", "content": sys_p},
             {"role": "user", "content": user_p},

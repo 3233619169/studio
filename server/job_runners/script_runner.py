@@ -35,18 +35,6 @@ def _target_dir(payload: Dict[str, Any]) -> str:
     return get_active_project_dir(payload.get("project") or payload.get("drama"))
 
 
-def _load_source_slice(target_dir: str, ep: int) -> str:
-    ch_file = os.path.join(target_dir, "chapters", f"ch-{ep:03d}.txt")
-    if os.path.isfile(ch_file):
-        with open(ch_file, "r", encoding="utf-8") as f:
-            return f.read()
-    full_source = os.path.join(target_dir, "00-原著全文.txt")
-    if os.path.isfile(full_source):
-        with open(full_source, "r", encoding="utf-8") as f:
-            return f.read()[:3500]
-    return ""
-
-
 async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
     from server.core.prompt_registry import prompt_registry
     from server.core.provider_router import ProviderRouter
@@ -56,6 +44,7 @@ async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
         backup_script_before_write,
         chapter_target_seconds,
         find_script_path,
+        load_source_slice,
         record_chapter_ledger,
         script_output_mode,
         story_prompt_context,
@@ -69,7 +58,7 @@ async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
     ep = int(payload.get("ep") or 1)
     req_id = str(payload.get("request_id") or f"req-{int(time.time() * 1000)}")
     notes = payload.get("notes") or "请润色对白，强化视听节奏与戏剧张力。"
-    source_part = _load_source_slice(target_dir, ep)
+    source_part = load_source_slice(target_dir, ep)
 
     # --- prompt preparation ------------------------------------------------
     if refine:
@@ -180,7 +169,7 @@ async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
     else:
         # The floor must use the same source slice as the prompt; re-read the
         # chapter file (unchanged during the run) so the gate matches the prompt.
-        source_part = _load_source_slice(target_dir, ep)
+        source_part = load_source_slice(target_dir, ep)
         target_seconds = chapter_target_seconds(target_dir, ep, len(source_part))
         min_chars = chapter_budget.script_body_floor(target_seconds, len(source_part))
         validator = draft_to_text.DraftRenderValidator(
