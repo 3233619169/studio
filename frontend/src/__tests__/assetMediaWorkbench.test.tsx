@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { File as NodeFile } from "node:buffer"
-import { toast } from "sonner"
+import { toast } from "@/components/ui/sonner"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 
 import { api, deriveAssetItems, mediaObjectUrl } from "@/api/actions"

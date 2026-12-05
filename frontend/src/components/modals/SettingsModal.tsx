@@ -47,7 +47,7 @@ import { api } from "@/api/actions"
 import { isLLMRequestCancelled } from "@/api/llmCancellation"
 import { useLLMOperation } from "@/hooks/useLLMOperation"
 import { LLMCancelControl } from "@/components/common/LLMCancelControl"
-import { toast } from "sonner"
+import { toast } from "@/components/ui/sonner"
 
 /** 设置响应信封：后端字段在 openapi 契约里均为可选宽松值，这里按前端消费面收窄。 */
 interface SettingsCfg {

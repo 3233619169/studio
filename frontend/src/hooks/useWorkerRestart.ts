@@ -1,5 +1,5 @@
 import * as React from "react"
-import { toast } from "sonner"
+import { toast } from "@/components/ui/sonner"
 
 import { api } from "@/api/actions"
 import { hasWorkerRestarted, type WorkerState, workerStateLabel } from "@/lib/serviceRestart"

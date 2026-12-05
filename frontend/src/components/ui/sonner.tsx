@@ -38,3 +38,5 @@ const Toaster = ({ ...props }: ToasterProps) => {
 }
 
 export { Toaster }
+// 透传同一个 sonner toast 函数对象：测试里的 vi.spyOn(toast, ...) 必须钉在原函数上。
+export { toast } from "sonner"

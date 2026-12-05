@@ -1,6 +1,6 @@
 import * as React from "react"
 import { Check, Copy, Palette, Pipette, Plus } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/components/ui/sonner"
 
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"

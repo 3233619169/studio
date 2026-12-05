@@ -1,7 +1,6 @@
 import * as React from "react"
-import { toast } from "sonner"
+import { toast, Toaster } from "@/components/ui/sonner"
 
-import { Toaster } from "@/components/ui/sonner"
 import { describeRequestError, isAbortError } from "@/api/http"
 import { studioApi, studioData } from "@/api/studioClient"
 import type { OneClickNavOptions } from "@/components/onboarding/OneClickShell"

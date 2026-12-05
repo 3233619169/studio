@@ -17,7 +17,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { api } from "@/api/actions"
-import { toast } from "sonner"
+import { toast } from "@/components/ui/sonner"
 
 interface NewDramaModalProps {
   open: boolean

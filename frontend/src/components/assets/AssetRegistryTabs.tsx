@@ -1,6 +1,6 @@
 import * as React from "react"
 import { Building2, ChevronDown, ChevronUp, Film, Layers, Pencil, Plus, Sparkles, User } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/components/ui/sonner"
 
 import { api } from "@/api/actions"
 import { IdentityEditorDialog } from "@/components/assets/IdentityEditorDialog"

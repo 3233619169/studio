@@ -2,7 +2,7 @@ import * as React from "react"
 
 import { api } from "@/api/actions"
 import { hasServiceRecovered } from "@/lib/serviceRestart"
-import { toast } from "sonner"
+import { toast } from "@/components/ui/sonner"
 
 export interface UseServiceRestartOptions {
   /** 健康轮询间隔毫秒数 */

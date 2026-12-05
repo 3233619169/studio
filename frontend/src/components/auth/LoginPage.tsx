@@ -3,7 +3,6 @@ import { z } from 'zod'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { LockKeyhole, LogIn, Moon, Sun } from 'lucide-react'
-import { toast } from 'sonner'
 
 import { loginRequest } from '@/api/auth'
 import { describeRequestError } from '@/api/http'
@@ -11,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
-import { Toaster } from '@/components/ui/sonner'
+import { toast, Toaster } from '@/components/ui/sonner'
 import { useTheme } from '@/components/theme-provider'
 
 const loginSchema = z.object({

@@ -1,6 +1,6 @@
 import * as React from "react"
 import { ArrowRight, Clapperboard, History, Plus, RefreshCw, Search, Trash2, X } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/components/ui/sonner"
 
 import { api } from "@/api/actions"
 import { describeRequestError } from "@/api/http"

@@ -1,6 +1,6 @@
 import * as React from "react"
 import { Crown, Film, ImagePlus, Sparkles, Star, Upload } from "lucide-react"
-import { toast } from "sonner"
+import { toast } from "@/components/ui/sonner"
 
 import { api, mediaObjectUrl, type MediaRole } from "@/api/actions"
 import { Badge } from "@/components/ui/badge"
