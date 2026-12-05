@@ -92,6 +92,7 @@ SLOT_ELIGIBLE_DEFAULT: Dict[str, bool] = {
     "three_quarter": True,
     "back": True,
     "side": True,
+    "detail": True,
     "prop_form": True,
     "crowd_uniform": True,
     "first_frame": True,
@@ -115,6 +116,7 @@ ROLE_ALLOWED_BY_KIND: Dict[str, frozenset[str]] = {
     "scene": frozenset(("location", "location_reverse", "location_high", "first_frame", "last_frame", "master_sheet")),
     "prop": frozenset(("prop_form", "first_frame", "last_frame", "master_sheet")),
     "group": frozenset(("crowd_uniform", "state_view", "first_frame", "last_frame", "master_sheet")),
+    "costume": frozenset(("appearance", "back", "detail", "state_view", "first_frame", "last_frame", "master_sheet")),
     "voice": frozenset(),
 }
 
@@ -1690,6 +1692,7 @@ _HERO_ROLE_FOR_KIND: Dict[str, MediaRole] = {
     "scene": "location",
     "prop": "prop_form",
     "group": "crowd_uniform",
+    "costume": "appearance",
 }
 
 _REF_NAME_BY_ROLE: Dict[str, str] = {
@@ -1701,6 +1704,7 @@ _REF_NAME_BY_ROLE: Dict[str, str] = {
     "side": "SIDE",
     "three_quarter": "THREE_QUARTER",
     "back": "BACK",
+    "detail": "DETAIL",
     "location_reverse": "LOCATION_REVERSE",
     "location_high": "LOCATION_HIGH",
     "state_view": "STATE_VIEW",

@@ -743,9 +743,23 @@ def format_storyboard_assets_context(
             look = _active_look(ident.entity_id)
             look_txt = "%s %s" % (look.look_id, look.label) if look else "未定妆"
             voice = ident.prompt_locks.voice.strip() if ident.prompt_locks else ""
+            aff_txt = ""
+            if ident.affiliation is not None:
+                org = reg.organizations.get(ident.affiliation.org_id or "")
+                org_name = ident.affiliation.org_name or (org.name if org else "")
+                rank = ident.affiliation.rank or ""
+                status = ident.affiliation.membership_status or "unknown"
+                if org_name or rank:
+                    aff_txt = f"｜势力：{org_name}/{rank}/{status}"
+            costume_txt = ""
+            if look is not None and getattr(look, "costume_look_uid", None):
+                cos_lk = reg.looks.get(str(look.costume_look_uid))
+                cos_ident = reg.identities.get(cos_lk.entity_id) if cos_lk else None
+                if cos_ident is not None:
+                    costume_txt = f"｜制式服饰：{cos_ident.base_code} {cos_ident.canonical_name}"
             lines.append(
-                "- %s：%s%s｜当前造型：%s｜音色：%s"
-                % (code, ident.canonical_name, alias_txt, look_txt, voice or "未定")
+                "- %s：%s%s｜当前造型：%s%s%s｜音色：%s"
+                % (code, ident.canonical_name, alias_txt, look_txt, aff_txt, costume_txt, voice or "未定")
             )
             traits = resolve_active_traits_for_entity(ident, int(chapter), seg)
             for t in traits:
@@ -857,6 +871,8 @@ def chapter_asset_deps(
             queue.append(reg.looks[cur.parent_uid])
         if cur.face_ref_uid and cur.face_ref_uid in reg.looks:
             queue.append(reg.looks[cur.face_ref_uid])
+        if getattr(cur, "costume_look_uid", None) and cur.costume_look_uid in reg.looks:
+            queue.append(reg.looks[cur.costume_look_uid])
 
     identities_out: Dict[str, Dict[str, Any]] = {}
     looks_out: Dict[str, Dict[str, Any]] = {}
@@ -891,6 +907,10 @@ def chapter_asset_deps(
 
         parent_digest = _effective_media_digest(idx, lk.parent_uid, int(chapter)) if lk.parent_uid else None
         face_digest = _effective_media_digest(idx, lk.face_ref_uid, int(chapter)) if lk.face_ref_uid else None
+        costume_uid = getattr(lk, "costume_look_uid", None)
+        costume_lk = reg.looks.get(costume_uid) if costume_uid else None
+        costume_digest = _effective_media_digest(idx, costume_uid, int(chapter)) if costume_uid else None
+        costume_design_digest = _sha_json(costume_lk.design_text) if costume_lk is not None else None
         looks_out[uid] = {
             "entity_id": eid,
             "variant_type": lk.variant_type,
@@ -903,6 +923,9 @@ def chapter_asset_deps(
             "parent_media_digest": parent_digest,
             "face_ref_uid": lk.face_ref_uid,
             "face_ref_media_digest": face_digest,
+            "costume_look_uid": costume_uid,
+            "costume_design_text_digest": costume_design_digest,
+            "costume_media_digest": costume_digest,
             "era": lk.era,
             "fact_status": lk.fact_status,
             "visible_in_chapter": _look_visible(lk, int(chapter)),

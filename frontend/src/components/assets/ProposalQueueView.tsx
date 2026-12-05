@@ -72,6 +72,41 @@ export function ProposalQueueView({
     }
   }
 
+  const handleMarkDistinct = async (proposal: RegistryProposal) => {
+    const payload = proposal.payload || {}
+    const sourceId = String(payload.source_entity_id || "")
+    const targetId = String(payload.target_entity_id || "")
+    if (!sourceId || !targetId) {
+      toast.error("提案缺少待对比实体编号")
+      return
+    }
+    setBusyKey(proposal.proposal_key)
+    try {
+      const res = await api.mutateAssets(project, {
+        expected_revision: revision,
+        ops: [
+          {
+            op: "add_distinct_from",
+            entity_id: sourceId,
+            other_entity_id: targetId,
+            reason: "proposal_marked_distinct",
+          },
+          {
+            op: "set_proposal",
+            proposal_key: proposal.proposal_key,
+            status: "rejected",
+          },
+        ],
+      })
+      toast.success("已标记为不同人并写入 distinct_from")
+      await onResolved?.(res.revision)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
   if (proposals.length === 0) {
     return (
       <div className="rounded-xl border border-dashed p-8 text-center text-ui-label text-muted-foreground">
@@ -172,6 +207,23 @@ export function ProposalQueueView({
                     </div>
                     {p.evidence ? (
                       <p className="text-muted-foreground">依据：{p.evidence}</p>
+                    ) : null}
+                    {p.kind === "merge" &&
+                    p.status === "proposed" &&
+                    payload.source_entity_id &&
+                    payload.target_entity_id ? (
+                      <div className="flex items-center justify-end pt-1">
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={isGroupBusy || busyKey === p.proposal_key}
+                          onClick={() => void handleMarkDistinct(p)}
+                          className="h-6 cursor-pointer"
+                        >
+                          {busyKey === p.proposal_key ? <Spinner className="size-3" /> : null}
+                          标记为不同人
+                        </Button>
+                      </div>
                     ) : null}
                     {p.kind === "kind_change" ? (
                       <p className="text-destructive">

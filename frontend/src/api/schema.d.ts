@@ -231,11 +231,6 @@ export interface paths {
      * @description 保存词典在当前剧目的自定义覆盖。
      */
     put: operations["update_dictionary_override_api_dictionaries__dict_id__put"];
-    /**
-     * Update Dictionary Override
-     * @description 保存词典在当前剧目的自定义覆盖。
-     */
-    post: operations["update_dictionary_override_api_dictionaries__dict_id__post"];
   };
   "/api/dictionaries/{dict_id}/reset": {
     /**
@@ -418,11 +413,6 @@ export interface paths {
      * @description 保存提示词在当前剧目的自定义覆盖。
      */
     put: operations["update_prompt_override_api_prompts__prompt_id__put"];
-    /**
-     * Update Prompt Override
-     * @description 保存提示词在当前剧目的自定义覆盖。
-     */
-    post: operations["update_prompt_override_api_prompts__prompt_id__post"];
   };
   "/api/prompts/{prompt_id}/reset": {
     /**
@@ -634,11 +624,6 @@ export interface paths {
      * @description 保存画风卡在当前剧目的自定义微调覆盖。
      */
     put: operations["update_style_override_endpoint_api_styles__card_code__put"];
-    /**
-     * Update Style Override Endpoint
-     * @description 保存画风卡在当前剧目的自定义微调覆盖。
-     */
-    post: operations["update_style_override_endpoint_api_styles__card_code__post"];
   };
   "/api/styles/{card_code}/reset": {
     /**
@@ -780,6 +765,23 @@ export interface components {
       path: string;
       [key: string]: unknown;
     };
+    /** AddDistinctFromOp */
+    AddDistinctFromOp: {
+      /** Entity Id */
+      entity_id: string;
+      /**
+       * Op
+       * @constant
+       */
+      op: "add_distinct_from";
+      /** Other Entity Id */
+      other_entity_id: string;
+      /**
+       * Reason
+       * @default
+       */
+      reason?: string;
+    };
     /** AddIdentityOp */
     AddIdentityOp: {
       affiliation?: components["schemas"]["CharacterAffiliation"] | null;
@@ -800,7 +802,7 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: "character" | "scene" | "prop" | "group" | "voice";
+      kind: "character" | "scene" | "prop" | "group" | "voice" | "costume";
       /** Names */
       names?: components["schemas"]["NameEntry"][];
       /**
@@ -826,6 +828,8 @@ export interface components {
       conceal?: boolean;
       /** Concealed Marks */
       concealed_marks?: string[];
+      /** Costume Look Uid */
+      costume_look_uid?: string | null;
       /**
        * Design Text
        * @default
@@ -908,7 +912,7 @@ export interface components {
       /** Expected Revision */
       expected_revision: number;
       /** Ops */
-      ops: (components["schemas"]["AddIdentityOp"] | components["schemas"]["UpdateIdentityOp"] | components["schemas"]["RekindIdentityOp"] | components["schemas"]["AddLookOp"] | components["schemas"]["UpdateLookOp"] | components["schemas"]["RekeyLookOp"] | components["schemas"]["RetireLookOp"] | components["schemas"]["AddNameOp"] | components["schemas"]["ConfirmNameOp"] | components["schemas"]["AddMarkOp"] | components["schemas"]["ClearMarkOp"] | components["schemas"]["AddTraitOp"] | components["schemas"]["UpdateTraitOp"] | components["schemas"]["ClearTraitOp"] | components["schemas"]["RemoveTraitOp"] | components["schemas"]["MergeIdentityOp"] | components["schemas"]["SplitIdentityOp"] | components["schemas"]["UpsertOrganizationOp"] | components["schemas"]["SetProposalOp"])[];
+      ops: (components["schemas"]["AddIdentityOp"] | components["schemas"]["UpdateIdentityOp"] | components["schemas"]["RekindIdentityOp"] | components["schemas"]["AddLookOp"] | components["schemas"]["UpdateLookOp"] | components["schemas"]["RekeyLookOp"] | components["schemas"]["RetireLookOp"] | components["schemas"]["AddNameOp"] | components["schemas"]["ConfirmNameOp"] | components["schemas"]["AddMarkOp"] | components["schemas"]["ClearMarkOp"] | components["schemas"]["AddTraitOp"] | components["schemas"]["UpdateTraitOp"] | components["schemas"]["ClearTraitOp"] | components["schemas"]["RemoveTraitOp"] | components["schemas"]["MergeIdentityOp"] | components["schemas"]["SplitIdentityOp"] | components["schemas"]["UpsertOrganizationOp"] | components["schemas"]["SetProposalOp"] | components["schemas"]["AddDistinctFromOp"] | components["schemas"]["RemoveDistinctFromOp"])[];
       /** Plan Hash */
       plan_hash?: string | null;
     };
@@ -1010,7 +1014,7 @@ export interface components {
        * Role
        * @enum {string}
        */
-      role: "appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet";
+      role: "appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "detail" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet";
       /** Sha256 */
       sha256: string;
       /**
@@ -1082,7 +1086,7 @@ export interface components {
        * Role
        * @enum {string}
        */
-      role: "appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet";
+      role: "appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "detail" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet";
     };
     /** Body_upload_asset_image_api_assets_upload_replace_post */
     Body_upload_asset_image_api_assets_upload_replace_post: {
@@ -1105,7 +1109,7 @@ export interface components {
        * Role
        * @enum {string}
        */
-      role: "appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet";
+      role: "appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "detail" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet";
     };
     /** Body_upload_novel_api_novel_upload_post */
     Body_upload_novel_api_novel_upload_post: {
@@ -1690,7 +1694,7 @@ export interface components {
        */
       provider_policy?: string;
       /** Role */
-      role?: ("appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet") | null;
+      role?: ("appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "detail" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet") | null;
       /**
        * View
        * @default master
@@ -1873,7 +1877,7 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: "character" | "scene" | "prop" | "group" | "voice";
+      kind: "character" | "scene" | "prop" | "group" | "voice" | "costume";
       /** Marks */
       marks?: components["schemas"]["Mark"][];
       /** Merged Into */
@@ -2166,6 +2170,8 @@ export interface components {
       conceal?: boolean;
       /** Concealed Marks */
       concealed_marks?: string[];
+      /** Costume Look Uid */
+      costume_look_uid?: string | null;
       /**
        * Design Text
        * @default
@@ -2313,7 +2319,7 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: "canonical" | "alias" | "disguise" | "title";
+      kind: "canonical" | "alias" | "disguise" | "title" | "epithet";
       /**
        * Source
        * @default script
@@ -2340,6 +2346,10 @@ export interface components {
        * @default
        */
       accessories?: string;
+      /** Costume Entity Id */
+      costume_entity_id?: string | null;
+      /** Costume Look Uid */
+      costume_look_uid?: string | null;
       /**
        * Evidence
        * @default
@@ -2794,12 +2804,24 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: "character" | "scene" | "prop" | "group" | "voice";
+      kind: "character" | "scene" | "prop" | "group" | "voice" | "costume";
       /**
        * Op
        * @constant
        */
       op: "rekind_identity";
+    };
+    /** RemoveDistinctFromOp */
+    RemoveDistinctFromOp: {
+      /** Entity Id */
+      entity_id: string;
+      /**
+       * Op
+       * @constant
+       */
+      op: "remove_distinct_from";
+      /** Other Entity Id */
+      other_entity_id: string;
     };
     /** RemoveTraitOp */
     RemoveTraitOp: {
@@ -2919,7 +2941,7 @@ export interface components {
        */
       reason?: string;
       /** Role */
-      role?: ("appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet") | null;
+      role?: ("appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "detail" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet") | null;
     };
     /** SaveDictionaryRequest */
     SaveDictionaryRequest: {
@@ -3691,7 +3713,7 @@ export interface components {
       /** Prompt */
       prompt?: string | null;
       /** Role */
-      role?: ("appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet") | null;
+      role?: ("appearance" | "state_view" | "location" | "location_reverse" | "location_high" | "full_body_proportion" | "three_quarter" | "back" | "side" | "detail" | "prop_form" | "crowd_uniform" | "first_frame" | "last_frame" | "master_sheet") | null;
     };
     /** UpdateIdentityOp */
     UpdateIdentityOp: {
@@ -4971,36 +4993,6 @@ export interface operations {
     };
   };
   /**
-   * Update Dictionary Override
-   * @description 保存词典在当前剧目的自定义覆盖。
-   */
-  update_dictionary_override_api_dictionaries__dict_id__post: {
-    parameters: {
-      path: {
-        dict_id: string;
-      };
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["SaveDictionaryRequest"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": components["schemas"]["DictionaryDetailResponse"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /**
    * Reset Dictionary Override
    * @description 恢复词典为系统默认。
    */
@@ -5745,36 +5737,6 @@ export interface operations {
    * @description 保存提示词在当前剧目的自定义覆盖。
    */
   update_prompt_override_api_prompts__prompt_id__put: {
-    parameters: {
-      path: {
-        prompt_id: string;
-      };
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["SavePromptRequest"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": components["schemas"]["PromptDetailResponse"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /**
-   * Update Prompt Override
-   * @description 保存提示词在当前剧目的自定义覆盖。
-   */
-  update_prompt_override_api_prompts__prompt_id__post: {
     parameters: {
       path: {
         prompt_id: string;
@@ -6621,36 +6583,6 @@ export interface operations {
    * @description 保存画风卡在当前剧目的自定义微调覆盖。
    */
   update_style_override_endpoint_api_styles__card_code__put: {
-    parameters: {
-      path: {
-        card_code: string;
-      };
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["SaveStyleOverrideRequest"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": components["schemas"]["StyleDetailResponse"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /**
-   * Update Style Override Endpoint
-   * @description 保存画风卡在当前剧目的自定义微调覆盖。
-   */
-  update_style_override_endpoint_api_styles__card_code__post: {
     parameters: {
       path: {
         card_code: string;

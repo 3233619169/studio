@@ -20,10 +20,31 @@ from server.job_runners.base import JobContext, register_handler
 logger = logging.getLogger("studio.runner.script")
 
 
+_RATIO_BASE_SPEC: Dict[str, tuple[str, str]] = {
+    "16:9": ("16:9 (横屏)", "1920x1080 @ 24fps"),
+    "9:16": ("9:16 (竖屏)", "1080x1920 @ 24fps"),
+    "1:1": ("1:1 (方形)", "1080x1080 @ 24fps"),
+    "4:3": ("4:3 (横屏)", "1440x1080 @ 24fps"),
+    "3:4": ("3:4 (竖屏)", "1080x1440 @ 24fps"),
+}
+
+
 def _target_dir(payload: Dict[str, Any]) -> str:
     from server.state import get_active_project_dir
 
     return get_active_project_dir(payload.get("project") or payload.get("drama"))
+
+
+def _load_source_slice(target_dir: str, ep: int) -> str:
+    ch_file = os.path.join(target_dir, "chapters", f"ch-{ep:03d}.txt")
+    if os.path.isfile(ch_file):
+        with open(ch_file, "r", encoding="utf-8") as f:
+            return f.read()
+    full_source = os.path.join(target_dir, "00-原著全文.txt")
+    if os.path.isfile(full_source):
+        with open(full_source, "r", encoding="utf-8") as f:
+            return f.read()[:3500]
+    return ""
 
 
 async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
@@ -39,7 +60,7 @@ async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
         script_output_mode,
         story_prompt_context,
     )
-    from studio_core import llm_trace
+    from studio_core import asset_list, llm_trace, storyboard_compiler
     from studio_core.style_lock import EMPTY_LOCK_TEXT, LOCK_FILE
     from studio_core import chapter_budget, draft_to_text, script_draft_schema
 
@@ -48,6 +69,7 @@ async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
     ep = int(payload.get("ep") or 1)
     req_id = str(payload.get("request_id") or f"req-{int(time.time() * 1000)}")
     notes = payload.get("notes") or "请润色对白，强化视听节奏与戏剧张力。"
+    source_part = _load_source_slice(target_dir, ep)
 
     # --- prompt preparation ------------------------------------------------
     if refine:
@@ -65,7 +87,12 @@ async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
             _refine_signals = []
         _prompt_ex = prompt_registry.render_prompt_ex(
             "script_refine",
-            {"old_script": old_script, "notes": notes},
+            {
+                "old_script": old_script,
+                "notes": notes,
+                "source_text": source_part,
+                "story_context": story_prompt_context(target_dir, ep),
+            },
             project_dir=target_dir,
             target="script_draft",
             signals=_refine_signals,
@@ -76,10 +103,15 @@ async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
         os.makedirs(os.path.join(target_dir, "scripts"), exist_ok=True)
         base_file = os.path.join(target_dir, "01-影像基底.md")
         if not os.path.isfile(base_file):
+            fmt = storyboard_compiler.resolve_project_format(target_dir)
+            ratio = str(fmt.get("ratio") or "16:9")
+            ratio_label, spec_label = _RATIO_BASE_SPEC.get(
+                ratio, (f"{ratio} (横屏)", "1920x1080 @ 24fps")
+            )
             with open(base_file, "w", encoding="utf-8") as f:
                 f.write(
-                    "# 影像基底\n\n- 画幅比例: 9:16 (竖屏)\n- 影调基调: 冷峻克制，高对比度，电影级质感\n"
-                    "- 交付规格: 1080x1920 @ 24fps\n"
+                    f"# 影像基底\n\n- 画幅比例: {ratio_label}\n- 影调基调: 冷峻克制，高对比度，电影级质感\n"
+                    f"- 交付规格: {spec_label}\n"
                 )
 
         # 画风锁骨架：只兜「待填」空壳（锁的成立只能走 /api/style/set 唯一落笔入口）
@@ -87,17 +119,6 @@ async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
         if not os.path.isfile(style_file):
             with open(style_file, "w", encoding="utf-8", newline="\n") as f:
                 f.write(EMPTY_LOCK_TEXT)
-
-        source_part = ""
-        ch_file = os.path.join(target_dir, "chapters", f"ch-{ep:03d}.txt")
-        if os.path.isfile(ch_file):
-            with open(ch_file, "r", encoding="utf-8") as f:
-                source_part = f.read()
-        else:
-            full_source = os.path.join(target_dir, "00-原著全文.txt")
-            if os.path.isfile(full_source):
-                with open(full_source, "r", encoding="utf-8") as f:
-                    source_part = f.read()[:3500]
 
         target_seconds = chapter_target_seconds(target_dir, ep, len(source_part))
         _prompt_ex = prompt_registry.render_prompt_ex(
@@ -159,16 +180,7 @@ async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
     else:
         # The floor must use the same source slice as the prompt; re-read the
         # chapter file (unchanged during the run) so the gate matches the prompt.
-        source_part = ""
-        ch_file = os.path.join(target_dir, "chapters", f"ch-{ep:03d}.txt")
-        if os.path.isfile(ch_file):
-            with open(ch_file, "r", encoding="utf-8") as f:
-                source_part = f.read()
-        else:
-            full_source = os.path.join(target_dir, "00-原著全文.txt")
-            if os.path.isfile(full_source):
-                with open(full_source, "r", encoding="utf-8") as f:
-                    source_part = f.read()[:3500]
+        source_part = _load_source_slice(target_dir, ep)
         target_seconds = chapter_target_seconds(target_dir, ep, len(source_part))
         min_chars = chapter_budget.script_body_floor(target_seconds, len(source_part))
         validator = draft_to_text.DraftRenderValidator(
@@ -252,9 +264,12 @@ async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
         )
 
     if refine:
+        os.makedirs(os.path.join(target_dir, "scripts"), exist_ok=True)
+        backup_script_before_write(target_dir, ep)
         out_file = os.path.join(target_dir, "scripts", f"ch-{ep:03d}.md")
         with open(out_file, "w", encoding="utf-8") as f:
             f.write(rendered)
+        asset_list.mark_stale(target_dir, ep, reason="script_updated")
         record_chapter_ledger(target_dir, ep)
         studio_dir = os.path.join(target_dir, ".studio")
         os.makedirs(studio_dir, exist_ok=True)
@@ -290,6 +305,7 @@ async def _generate(ctx: JobContext, *, refine: bool) -> Dict[str, Any]:
     out_file = os.path.join(target_dir, "scripts", f"ch-{ep:03d}.md")
     with open(out_file, "w", encoding="utf-8") as f:
         f.write(rendered)
+    asset_list.mark_stale(target_dir, ep, reason="script_updated")
     record_chapter_ledger(target_dir, ep)
     ctx.progress(1.0, f"第 {ep} 章剧本完成，字数: {len(rendered)}", stage="script_draft")
     ctx.emit("request_finished", {"ok": True, "elapsed_ms": int(elapsed * 1000)})

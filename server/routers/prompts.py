@@ -162,7 +162,6 @@ async def get_style_detail_endpoint(
 
 
 @router.put("/api/styles/{card_code}", response_model=StyleDetailResponse)
-@router.post("/api/styles/{card_code}", response_model=StyleDetailResponse)
 async def update_style_override_endpoint(
     card_code: str,
     req: SaveStyleOverrideRequest,
@@ -777,7 +776,6 @@ async def get_prompt_detail(
 
 
 @router.put("/api/prompts/{prompt_id}", response_model=PromptDetailResponse)
-@router.post("/api/prompts/{prompt_id}", response_model=PromptDetailResponse)
 async def update_prompt_override(
     prompt_id: str,
     req: SavePromptRequest,
@@ -834,7 +832,6 @@ async def get_dictionary_detail(
 
 
 @router.put("/api/dictionaries/{dict_id}", response_model=DictionaryDetailResponse)
-@router.post("/api/dictionaries/{dict_id}", response_model=DictionaryDetailResponse)
 async def update_dictionary_override(
     dict_id: str,
     req: SaveDictionaryRequest,

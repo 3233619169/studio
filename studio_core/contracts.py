@@ -16,9 +16,9 @@ from studio_core.scene_layout import SceneLayout
 
 # ─────────────── 枚举与基础类型 (§3.1, §3.5) ───────────────
 
-AssetKind = Literal["character", "scene", "prop", "group", "voice"]
+AssetKind = Literal["character", "scene", "prop", "group", "voice", "costume"]
 VariantType = Literal["base", "outfit", "state", "disguise", "form"]
-NameKind = Literal["canonical", "alias", "disguise", "title"]
+NameKind = Literal["canonical", "alias", "disguise", "title", "epithet"]
 EraType = Literal["child", "teen", "adult", "elder", "past_life", "other"]
 FactStatus = Literal["script", "proposal", "confirmed"]
 CompileStatus = Literal["success", "failed", "unknown"]
@@ -54,6 +54,7 @@ MediaRole = Literal[
     "three_quarter",
     "back",
     "side",
+    "detail",
     "prop_form",
     "crowd_uniform",
     "first_frame",
@@ -159,6 +160,8 @@ class OrganizationRankUniform(BaseModel):
     silhouette: str = ""
     accessories: str = ""
     evidence: str = ""
+    costume_entity_id: str | None = None
+    costume_look_uid: str | None = None
 
 
 class OrganizationSpec(BaseModel):
@@ -278,6 +281,7 @@ class Look(BaseModel):
     from_point: FromPoint = Field(alias="from")
     parent_uid: str | None = None
     face_ref_uid: str | None = None
+    costume_look_uid: str | None = None
     marks_added: list[str] = Field(default_factory=list)
     concealed_marks: list[str] = Field(default_factory=list)
     conceal: bool = False
@@ -484,6 +488,7 @@ class RefSlotModel(BaseModel):
     ref: str
     role: MediaRole
     lineage: Literal["parent", "face_ref"] | None = None
+    costume_look_uid: str | None = None
     media_id: str
     version: int = Field(ge=1)
     sha256: str
@@ -664,6 +669,7 @@ class AddLookOp(BaseModel):
     look_id: str | None = None
     parent_uid: str | None = None
     face_ref_uid: str | None = None
+    costume_look_uid: str | None = None
     design_text: str = ""
     variation_text: str = ""
     marks_added: list[str] = Field(default_factory=list)
@@ -834,6 +840,23 @@ class SetProposalOp(BaseModel):
     resolved_identity_ref: str | None = None
 
 
+class AddDistinctFromOp(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["add_distinct_from"]
+    entity_id: str
+    other_entity_id: str
+    reason: str = ""
+
+
+class RemoveDistinctFromOp(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["remove_distinct_from"]
+    entity_id: str
+    other_entity_id: str
+
+
 RegistryOp = Annotated[
     Union[
         AddIdentityOp,
@@ -855,6 +878,8 @@ RegistryOp = Annotated[
         SplitIdentityOp,
         UpsertOrganizationOp,
         SetProposalOp,
+        AddDistinctFromOp,
+        RemoveDistinctFromOp,
     ],
     Field(discriminator="op"),
 ]

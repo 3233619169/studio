@@ -7,14 +7,14 @@ from __future__ import annotations
 import re
 from typing import Iterable, NamedTuple, Optional
 
-BASE_RE = re.compile(r"^(CHR|SCN|PRP|GRP|VOICE)-\d{3}$")
-LOOK_RE = re.compile(r"^(?P<base>(CHR|SCN|PRP|GRP|VOICE)-\d{3})(?:-(?P<v>[OSDF])(?P<n>\d{1,2}))?$")
+BASE_RE = re.compile(r"^(CHR|SCN|PRP|GRP|VOICE|COS)-\d{3}$")
+LOOK_RE = re.compile(r"^(?P<base>(CHR|SCN|PRP|GRP|VOICE|COS)-\d{3})(?:-(?P<v>[OSDF])(?P<n>\d{1,2}))?$")
 UID_RE = re.compile(r"^LK-\d{6}$")
-ENTITY_ID_RE = re.compile(r"^ENT-(CHR|SCN|PRP|GRP|VOICE)-\d{3}$")
+ENTITY_ID_RE = re.compile(r"^ENT-(CHR|SCN|PRP|GRP|VOICE|COS)-\d{3}$")
 LEGACY_PROP_RE = re.compile(r"^PROP-(\d{3})(?:-(?P<v>[OSDF])(?P<n>\d{1,2}))?$")
 
 # 用于从提示词/分镜文本提取图号，统一替换仓库内各处正则
-CODE_SEARCH_RE = re.compile(r"\b(?:CHR|SCN|PRP|PROP|GRP|VOICE)-\d{3}(?:-[OSDF]\d{1,2})?\b")
+CODE_SEARCH_RE = re.compile(r"\b(?:CHR|SCN|PRP|PROP|GRP|VOICE|COS)-\d{3}(?:-[OSDF]\d{1,2})?\b")
 
 SUFFIX_TO_VARIANT = {
     "O": "outfit",
@@ -31,6 +31,7 @@ PREFIX_TO_KIND = {
     "PRP": "prop",
     "GRP": "group",
     "VOICE": "voice",
+    "COS": "costume",
 }
 KIND_TO_PREFIX = {v: k for k, v in PREFIX_TO_KIND.items()}
 
@@ -57,6 +58,8 @@ def _validate_kind_variant(base_code: str, variant_type: str) -> None:
         raise InvalidAssetCode(f"VOICE 资产不允许派生 look: {base_code} ({variant_type})")
     if prefix == "GRP" and variant_type in ("disguise", "form"):
         raise InvalidAssetCode(f"GRP 资产不允许 {variant_type} 类型 look: {base_code}")
+    if prefix == "COS" and variant_type in ("outfit", "disguise", "form"):
+        raise InvalidAssetCode(f"COS 资产不允许 {variant_type} 类型 look: {base_code}")
 
 
 def entity_id_for(base_code: str) -> str:

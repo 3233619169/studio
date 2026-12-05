@@ -27,7 +27,7 @@ const ROLE_GROUPS: RoleGroup[] = [
   {
     key: "refs",
     label: "多视图参考",
-    roles: ["full_body_proportion", "three_quarter", "side", "back", "location_reverse", "location_high"],
+    roles: ["full_body_proportion", "three_quarter", "side", "back", "detail", "location_reverse", "location_high"],
   },
   { key: "frames", label: "首尾帧", roles: ["first_frame", "last_frame"] },
   { key: "sheet", label: "拼版母图", roles: ["master_sheet"] },
@@ -37,7 +37,7 @@ const ROLE_GROUPS: RoleGroup[] = [
 /** 每个固定分组逐视角操作的顺序；首尾帧仍只保留既有媒体卡片，不新增生成入口。 */
 const VIEW_ROLES_BY_GROUP_ORDER: Record<string, readonly MediaRole[]> = {
   body: ["appearance", "state_view"],
-  refs: ["full_body_proportion", "three_quarter", "side", "back", "location_reverse", "location_high"],
+  refs: ["full_body_proportion", "three_quarter", "side", "back", "detail", "location_reverse", "location_high"],
   sheet: ["master_sheet"],
   scene_prop: ["location", "prop_form", "crowd_uniform"],
 }

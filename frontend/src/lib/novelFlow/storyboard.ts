@@ -706,12 +706,14 @@ export function assetExtractSummaryText(
 
 export function assetKindLabel(
   kind: AssetListItem["kind"],
-): "人物" | "群像" | "场景" | "道具" {
+): "人物" | "群像" | "服饰" | "场景" | "道具" {
   switch (kind) {
     case "character":
       return "人物"
     case "group":
       return "群像"
+    case "costume":
+      return "服饰"
     case "scene":
       return "场景"
     default:
@@ -770,6 +772,7 @@ export const PRIMARY_VIEW_ROLES_BY_KIND = {
   scene: ["location", "location_reverse"],
   prop: ["prop_form"],
   group: ["crowd_uniform"],
+  costume: ["appearance", "back", "detail"],
 } as const satisfies Record<AssetListItem["kind"], readonly MediaRole[]>
 
 /** 仅在有明确特征需求时展开的可选视角。 */
@@ -779,6 +782,7 @@ export const OPTIONAL_VIEW_ROLES_BY_KIND = {
   scene: ["location_high"],
   prop: [],
   group: [],
+  costume: [],
 } as const satisfies Record<AssetListItem["kind"], readonly MediaRole[]>
 
 /** 上游拆图参考，不属于当前资产的成片 QA 槽位。 */
@@ -788,6 +792,7 @@ export const UPSTREAM_SHEET_ROLES_BY_KIND = {
   scene: ["master_sheet"],
   prop: ["master_sheet"],
   group: ["master_sheet"],
+  costume: [],
 } as const satisfies Record<AssetListItem["kind"], readonly MediaRole[]>
 
 /** 旧导出兼容：历史调用方仍可读取完整角色集合。 */
@@ -797,6 +802,7 @@ export const VIEW_ROLES_BY_KIND = {
   scene: ["location", "location_reverse", "location_high", "master_sheet"],
   prop: ["prop_form", "master_sheet"],
   group: ["crowd_uniform", "state_view", "master_sheet"],
+  costume: ["appearance", "back", "detail"],
 } as const satisfies Record<AssetListItem["kind"], readonly MediaRole[]>
 
 /** 视角短名：槽位按钮与版本栈的主标签（C-ROLE-LABELS@1）。 */
@@ -807,6 +813,7 @@ export const ROLE_LABEL_MAP: Record<MediaRole, string> = {
   three_quarter: "3/4 侧颜",
   side: "特征侧颜",
   back: "全身背面",
+  detail: "徽记材质特写",
   state_view: "状态/战损视图",
   location: "场景母版",
   location_reverse: "180° 反打",
@@ -826,6 +833,7 @@ export const ROLE_ASPECT_RATIO: Record<MediaRole, string> = {
   three_quarter: "3:4",
   side: "3:4",
   back: "3:4",
+  detail: "1:1",
   state_view: "3:4",
   location: "16:9",
   location_reverse: "16:9",
@@ -845,6 +853,7 @@ export const ROLE_ASPECT_HINT: Record<MediaRole, string> = {
   three_quarter: "3:4 · 垫母图生成",
   side: "3:4 · 串联垫半身 + 全身正面 · 仅不对称特征（刀疤/独眼罩/异色瞳/单侧发饰）",
   back: "3:4 · 串联垫半身 + 全身正面",
+  detail: "1:1 · 徽记/腰牌/刺绣与面料特写",
   state_view: "3:4 · 垫母图生成",
   location: "16:9 · 无人深景深",
   location_reverse: "16:9 · 垫母版 · 相机公转 180°，禁止镜像",

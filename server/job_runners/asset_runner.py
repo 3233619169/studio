@@ -277,6 +277,26 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
             merged = asset_extract.merge_candidates(rule_assets, model_assets)
             applied = asset_extract.apply_extracted_assets(
                 target_dir, current_chapter, merged, force=force)
+            pending_proposals = list(applied.get("pending_proposals") or [])
+            if pending_proposals:
+                upsert_res = asset_store.upsert_proposals(
+                    target_dir,
+                    int(applied.get("revision") or 0),
+                    pending_proposals,
+                )
+                applied["revision"] = int(upsert_res.revision)
+                conflict_msg = (
+                    f"发现 {len(pending_proposals)} 条疑似重名/泛指称谓冲突，"
+                    "请在资产提案队列确认是否合并或标记不同人"
+                )
+                ctx.progress(
+                    0.62,
+                    conflict_msg,
+                    stage="assets",
+                    chapter=current_chapter,
+                    phase="extract",
+                )
+                notes.append(conflict_msg)
             current_data = asset_list._project_registry(target_dir)
             revision = int(applied.get("revision") or 0)
             chapter_notes = list(applied.get("notes") or [])
@@ -323,7 +343,7 @@ async def run_asset_extract(ctx: JobContext) -> Dict[str, Any]:
                 target_dir, current_chapter, current_data, force=force, **fill_kwargs)
             updated_registry = asset_store.load_registry(target_dir, strict=False)
             current_data = asset_list._project_registry(target_dir)
-            for projection_kind in ("character", "scene", "prop", "group"):
+            for projection_kind in ("character", "scene", "prop", "group", "costume"):
                 asset_render.render_prompt_md(
                     target_dir, projection_kind, registry=updated_registry, write=True,
                 )

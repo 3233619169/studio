@@ -21,6 +21,7 @@ KIND_CN_MAP: Dict[str, str] = {
     "scene": "场景",
     "prop": "道具",
     "group": "群像",
+    "costume": "服饰",
     "voice": "音色",
 }
 
@@ -29,6 +30,7 @@ PROMPT_FILENAME_BY_KIND: Dict[str, str] = {
     "scene": "\u573a\u666f\u63d0\u793a\u8bcd.md",
     "prop": "\u9053\u5177\u63d0\u793a\u8bcd.md",
     "group": "\u7fa4\u50cf\u63d0\u793a\u8bcd.md",
+    "costume": "\u670d\u9970\u63d0\u793a\u8bcd.md",
 }
 
 LEGACY_WIRING_FILE = "04-\u7d20\u6750\u63a5\u7ebf\u5355.md"
@@ -331,6 +333,35 @@ def _render_group_block(ident: Identity, looks: Sequence[Look]) -> str:
     return "\n".join(lines)
 
 
+def _render_costume_block(ident: Identity, looks: Sequence[Look]) -> str:
+    pl = ident.prompt_locks or PromptLocks()
+    base_look = next((lk for lk in looks if lk.variant_type == "base"), looks[0] if looks else None)
+    design_text = str(base_look.design_text or "").strip() if base_look else ""
+    lines: List[str] = [f"## 服饰：{ident.canonical_name}", "", *_compile_status_lines(pl), ""]
+    if design_text:
+        lines.append(f"制式规格：{design_text}")
+        lines.append("")
+    hero_prompt = (pl.view_prompts or {}).get("appearance") or pl.master_prompt or pl.outfit_form
+    if not hero_prompt.strip():
+        lines.append("### 母图提示词（3:4 · 1536×2048 · 幽灵人台白底）")
+        lines.append(f"{{{{TODO_COSTUME_{ident.base_code}}}}}")
+        lines.append("")
+        return "\n".join(lines)
+    lines.append("### 母图提示词（3:4 · 1536×2048 · 幽灵人台白底）")
+    lines.append("")
+    lines.append("```text")
+    lines.append(hero_prompt.strip())
+    lines.append("```")
+    lines.append("")
+    for role, title in (("back", "背面剪裁提示词（3:4）"), ("detail", "徽记材质特写提示词（1:1）")):
+        val = (pl.view_prompts or {}).get(role, "").strip()
+        if val:
+            lines.append("### " + title)
+            lines.append(val)
+            lines.append("")
+    return "\n".join(lines)
+
+
 def render_asset_block(
     project: str,
     identity: Identity | str,
@@ -365,6 +396,8 @@ def render_asset_block(
         return _render_prop_block(ident, resolved_looks)
     if kind == "group":
         return _render_group_block(ident, resolved_looks)
+    if kind == "costume":
+        return _render_costume_block(ident, resolved_looks)
     if kind == "voice":
         pl = ident.prompt_locks or PromptLocks()
         return f"## 音色：{ident.canonical_name}\n\n### H3 音色句\n{pl.voice.strip()}\n"

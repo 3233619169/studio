@@ -68,8 +68,13 @@ async def run_storyboard_stream(ctx: JobContext) -> Dict[str, Any]:
     script_content = payload.get("script_content") or payload.get("script") or ""
     if not script_content:
         script_content = find_script_text(target_dir, chapter)
-    if not script_content:
-        script_content = f"第 {chapter} 章正文：主角登场，在议事大厅遭遇重大冲突，誓死抗争并力挽狂澜。"
+    if not str(script_content or "").strip():
+        return ctx.fail(
+            f"第 {chapter} 章剧本文件不存在或为空，请先完成剧本生成",
+            stage="storyboard",
+            chapter=chapter,
+            code="script.missing",
+        )
 
     all_assets = list_assets(target_dir)
     # 全量资产结构化卡片（本章出场优先）：角色带持久 traits/marks/音色，取消 [:15] 强截断

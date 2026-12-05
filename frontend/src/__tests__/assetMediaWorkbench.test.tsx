@@ -566,6 +566,7 @@ describe("RefPlanPreview 造型详情预览", () => {
       three_quarter: "3/4 侧颜",
       side: "特征侧颜",
       back: "全身背面",
+      detail: "徽记材质特写",
       state_view: "状态/战损视图",
       location: "场景母版",
       location_reverse: "180° 反打",

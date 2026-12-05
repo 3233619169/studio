@@ -145,23 +145,29 @@ class PromptRegistry:
             "name": "剧本总监精修与增量润色指令",
             "category": "script",
             "category_name": "编剧与转剧本",
-            "description": "根据人工批注与精修意见，对原分镜剧本进行针对性润色、反转增强或对话精简，保持原有场次结构完整。",
+            "description": "根据人工批注与精修意见，结合原著切片、前情账与已建档核心资产名表对剧本进行针对性润色，严守人名与核心事实一致。",
             "recommended_model": "DeepSeek-V3 / Qwen-Max, Temperature 0.6",
             "system_prompt": (
-                "你是一位资深短剧剧本总监。请根据用户的精修意见，对原剧本进行精细润色和修改。\n"
-                "严格保持【场景】、【镜 N】、【动作】、台词标准分镜格式规范。\n"
+                "你是一位资深短剧剧本总监。请根据用户的精修意见，结合原著切片、前情账与已建档资产名表，对原剧本进行精细润色和修改。\n"
+                "严格保持【场景】、【镜 N】、【动作】、台词标准格式规范；\n"
+                "精修不得篡改已建档角色名、地名与原著核心事实，不得写串人名。\n"
                 "重点强化戏剧张力、人物性格统一与对白口语化，杜绝书面化冗余废话。"
             ),
             "user_template": (
+                "{{story_context}}"
+                "【参考原著小说切片】：\n"
+                "{{source_text}}\n\n"
                 "原剧本内容：\n"
                 "{{old_script}}\n\n"
                 "修改意见：\n"
                 "{{notes}}\n\n"
-                "请输出完整修改后的分镜剧本，保持镜头时长与结构标记完整。"
+                "请输出完整修改后的剧本，保持已建档角色名与原著核心事实一致。"
             ),
             "variables": [
                 {"name": "old_script", "label": "原剧本内容", "required": True, "example": "【场景】破庙·夜·内..."},
                 {"name": "notes", "label": "人工修改意见", "required": True, "example": "主角态度要更冷酷果决，第3镜加一句反讽台词"},
+                {"name": "source_text", "label": "原著小说切片", "required": False, "example": "陈平站在破庙前..."},
+                {"name": "story_context", "label": "跨章前情账与已建档资产名表", "required": False, "example": "【前情账】..."},
             ],
         }
 

@@ -87,6 +87,48 @@ import { ApiError, httpRejectReason } from './http'
 /* 字段逐字对照后端 Pydantic 模型（T4）。schema.d.ts 重生成含 LlmTrace* 模型后
    可切换为生成物导入；接口名与字段名保持一致，切换零改动。 */
 
+export interface DeliveryPreflightItem {
+  rule_id: string
+  gate: string
+  level: string
+  severity: string
+  namespace: string
+  message: string
+  hint?: string
+  code?: string
+  fix_action?: string
+  waivable?: boolean
+  expired?: boolean
+}
+
+export interface DeliveryPreflightGroup {
+  namespace: string
+  label: string
+  blocker: number
+  items: DeliveryPreflightItem[]
+}
+
+export interface DeliveryPreflightResponse {
+  ok: boolean
+  project: string
+  project_id: string
+  chapter: number
+  status: string
+  blocking: boolean
+  counts: {
+    blocker: number
+    advisory: number
+    info: number
+    waived: number
+    expired: number
+    unmapped: number
+  }
+  groups: DeliveryPreflightGroup[]
+  coverage: Record<string, string>
+  generated_at: string
+  report_id?: string
+}
+
 /** 门禁结果：null 表示该调用没有关联门禁 */
 export interface LlmTraceGate {
   name: string
@@ -1153,6 +1195,14 @@ export const api = {
     )
   },
 
+  deliveryPreflight(project: string, chapter: number, options?: { fresh?: boolean; write?: boolean }) {
+    return post<DeliveryPreflightResponse>('/api/delivery/preflight', {
+      project,
+      chapter,
+      fresh: options?.fresh ?? true,
+      write: options?.write ?? false,
+    })
+  },
   async downloadJianyingDraft(project: string, chapter: number) {
     const response = await fetch('/api/export/jianying/download', {
       method: 'POST',

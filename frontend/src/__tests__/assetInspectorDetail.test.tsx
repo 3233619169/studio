@@ -434,18 +434,21 @@ describe("AssetInspectorDetail 动作入口", () => {
       scene: ["location", "location_reverse"],
       prop: ["prop_form"],
       group: ["crowd_uniform"],
+      costume: ["appearance", "back", "detail"],
     })
     expect(OPTIONAL_VIEW_ROLES_BY_KIND).toEqual({
       character: ["side"],
       scene: ["location_high"],
       prop: [],
       group: [],
+      costume: [],
     })
     expect(UPSTREAM_SHEET_ROLES_BY_KIND).toEqual({
       character: ["master_sheet"],
       scene: ["master_sheet"],
       prop: ["master_sheet"],
       group: ["master_sheet"],
+      costume: [],
     })
     expect(assetViewRolesForKind("character")).toEqual([
       "appearance",

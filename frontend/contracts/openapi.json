@@ -20,6 +20,36 @@
         "title": "ActiveDrama",
         "type": "object"
       },
+      "AddDistinctFromOp": {
+        "additionalProperties": false,
+        "properties": {
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "op": {
+            "const": "add_distinct_from",
+            "title": "Op",
+            "type": "string"
+          },
+          "other_entity_id": {
+            "title": "Other Entity Id",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "entity_id",
+          "other_entity_id"
+        ],
+        "title": "AddDistinctFromOp",
+        "type": "object"
+      },
       "AddIdentityOp": {
         "additionalProperties": false,
         "properties": {
@@ -91,7 +121,8 @@
               "scene",
               "prop",
               "group",
-              "voice"
+              "voice",
+              "costume"
             ],
             "title": "Kind",
             "type": "string"
@@ -159,6 +190,17 @@
             },
             "title": "Concealed Marks",
             "type": "array"
+          },
+          "costume_look_uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costume Look Uid"
           },
           "design_text": {
             "default": "",
@@ -365,6 +407,7 @@
             "items": {
               "discriminator": {
                 "mapping": {
+                  "add_distinct_from": "#/components/schemas/AddDistinctFromOp",
                   "add_identity": "#/components/schemas/AddIdentityOp",
                   "add_look": "#/components/schemas/AddLookOp",
                   "add_mark": "#/components/schemas/AddMarkOp",
@@ -376,6 +419,7 @@
                   "merge_identity": "#/components/schemas/MergeIdentityOp",
                   "rekey_look": "#/components/schemas/RekeyLookOp",
                   "rekind_identity": "#/components/schemas/RekindIdentityOp",
+                  "remove_distinct_from": "#/components/schemas/RemoveDistinctFromOp",
                   "remove_trait": "#/components/schemas/RemoveTraitOp",
                   "retire_look": "#/components/schemas/RetireLookOp",
                   "set_proposal": "#/components/schemas/SetProposalOp",
@@ -444,6 +488,12 @@
                 },
                 {
                   "$ref": "#/components/schemas/SetProposalOp"
+                },
+                {
+                  "$ref": "#/components/schemas/AddDistinctFromOp"
+                },
+                {
+                  "$ref": "#/components/schemas/RemoveDistinctFromOp"
                 }
               ]
             },
@@ -578,6 +628,7 @@
                   "three_quarter",
                   "back",
                   "side",
+                  "detail",
                   "prop_form",
                   "crowd_uniform",
                   "first_frame",
@@ -706,6 +757,7 @@
               "three_quarter",
               "back",
               "side",
+              "detail",
               "prop_form",
               "crowd_uniform",
               "first_frame",
@@ -924,6 +976,7 @@
               "three_quarter",
               "back",
               "side",
+              "detail",
               "prop_form",
               "crowd_uniform",
               "first_frame",
@@ -1002,6 +1055,7 @@
               "three_quarter",
               "back",
               "side",
+              "detail",
               "prop_form",
               "crowd_uniform",
               "first_frame",
@@ -2450,6 +2504,7 @@
                   "three_quarter",
                   "back",
                   "side",
+                  "detail",
                   "prop_form",
                   "crowd_uniform",
                   "first_frame",
@@ -2899,7 +2954,8 @@
               "scene",
               "prop",
               "group",
-              "voice"
+              "voice",
+              "costume"
             ],
             "title": "Kind",
             "type": "string"
@@ -3657,6 +3713,17 @@
             "title": "Concealed Marks",
             "type": "array"
           },
+          "costume_look_uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costume Look Uid"
+          },
           "design_text": {
             "default": "",
             "title": "Design Text",
@@ -3807,6 +3874,7 @@
                 "three_quarter",
                 "back",
                 "side",
+                "detail",
                 "prop_form",
                 "crowd_uniform",
                 "first_frame",
@@ -4035,7 +4103,8 @@
               "canonical",
               "alias",
               "disguise",
-              "title"
+              "title",
+              "epithet"
             ],
             "title": "Kind",
             "type": "string"
@@ -4089,6 +4158,28 @@
             "default": "",
             "title": "Accessories",
             "type": "string"
+          },
+          "costume_entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costume Entity Id"
+          },
+          "costume_look_uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costume Look Uid"
           },
           "evidence": {
             "default": "",
@@ -4732,6 +4823,7 @@
                 "three_quarter",
                 "back",
                 "side",
+                "detail",
                 "prop_form",
                 "crowd_uniform",
                 "first_frame",
@@ -4977,7 +5069,8 @@
               "scene",
               "prop",
               "group",
-              "voice"
+              "voice",
+              "costume"
             ],
             "title": "Kind",
             "type": "string"
@@ -4994,6 +5087,31 @@
           "kind"
         ],
         "title": "RekindIdentityOp",
+        "type": "object"
+      },
+      "RemoveDistinctFromOp": {
+        "additionalProperties": false,
+        "properties": {
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "op": {
+            "const": "remove_distinct_from",
+            "title": "Op",
+            "type": "string"
+          },
+          "other_entity_id": {
+            "title": "Other Entity Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "entity_id",
+          "other_entity_id"
+        ],
+        "title": "RemoveDistinctFromOp",
         "type": "object"
       },
       "RemoveTraitOp": {
@@ -5353,6 +5471,7 @@
                   "three_quarter",
                   "back",
                   "side",
+                  "detail",
                   "prop_form",
                   "crowd_uniform",
                   "first_frame",
@@ -7216,6 +7335,7 @@
                   "three_quarter",
                   "back",
                   "side",
+                  "detail",
                   "prop_form",
                   "crowd_uniform",
                   "first_frame",
@@ -9981,57 +10101,6 @@
           "Prompts & Dictionaries"
         ]
       },
-      "post": {
-        "description": "保存词典在当前剧目的自定义覆盖。",
-        "operationId": "update_dictionary_override_api_dictionaries__dict_id__post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "dict_id",
-            "required": true,
-            "schema": {
-              "title": "Dict Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SaveDictionaryRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DictionaryDetailResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Dictionary Override",
-        "tags": [
-          "Prompts & Dictionaries"
-        ]
-      },
       "put": {
         "description": "保存词典在当前剧目的自定义覆盖。",
         "operationId": "update_dictionary_override_api_dictionaries__dict_id__put",
@@ -11510,57 +11579,6 @@
           }
         },
         "summary": "Get Prompt Detail",
-        "tags": [
-          "Prompts & Dictionaries"
-        ]
-      },
-      "post": {
-        "description": "保存提示词在当前剧目的自定义覆盖。",
-        "operationId": "update_prompt_override_api_prompts__prompt_id__post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "prompt_id",
-            "required": true,
-            "schema": {
-              "title": "Prompt Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SavePromptRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PromptDetailResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Prompt Override",
         "tags": [
           "Prompts & Dictionaries"
         ]
@@ -13376,57 +13394,6 @@
           }
         },
         "summary": "Get Style Detail Endpoint",
-        "tags": [
-          "Prompts & Dictionaries"
-        ]
-      },
-      "post": {
-        "description": "保存画风卡在当前剧目的自定义微调覆盖。",
-        "operationId": "update_style_override_endpoint_api_styles__card_code__post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "card_code",
-            "required": true,
-            "schema": {
-              "title": "Card Code",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SaveStyleOverrideRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StyleDetailResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Style Override Endpoint",
         "tags": [
           "Prompts & Dictionaries"
         ]

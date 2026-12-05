@@ -41,7 +41,7 @@ interface AssetInspectorDetailProps {
   onCollapse?: () => void
 }
 
-const KIND_LABEL: Record<AssetListItem["kind"], string> = { character: "角色", group: "群像", scene: "场景", prop: "道具" }
+const KIND_LABEL: Record<AssetListItem["kind"], string> = { character: "角色", group: "群像", costume: "服饰", scene: "场景", prop: "道具" }
 
 const TAB_TRIGGER_CLS =
   "h-7 rounded-lg text-ui-label data-[state=active]:bg-primary data-[state=active]:font-semibold data-[state=active]:text-primary-foreground"

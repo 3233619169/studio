@@ -8,6 +8,7 @@ import {
   TRAIT_TRIGGER_LABEL,
   type TraitTriggerKey,
 } from "@/components/assets/traitLabels"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -42,14 +43,27 @@ const KIND_OPTIONS: Array<{ value: RegistryIdentity["kind"]; label: string }> = 
   { value: "scene", label: "场景 (scene)" },
   { value: "prop", label: "道具 (prop)" },
   { value: "group", label: "群像 (group)" },
+  { value: "costume", label: "服饰 (costume)" },
   { value: "voice", label: "画外音 (voice)" },
 ]
 
 const NAME_KIND_OPTIONS: Array<{ value: RegistryNameEntry["kind"]; label: string }> = [
-  { value: "alias", label: "别名 (alias)" },
+  { value: "alias", label: "专属别名 (alias)" },
+  { value: "epithet", label: "泛指称谓 (epithet)" },
   { value: "title", label: "称谓 (title)" },
   { value: "disguise", label: "化名 (disguise)" },
 ]
+
+const NAME_KIND_BADGE: Record<
+  RegistryNameEntry["kind"],
+  { label: string; variant: "info" | "secondary" | "outline" }
+> = {
+  canonical: { label: "规范名 (canonical)", variant: "info" },
+  alias: { label: "专属别名 (alias)", variant: "secondary" },
+  epithet: { label: "泛指称谓 (epithet)", variant: "outline" },
+  title: { label: "称谓 (title)", variant: "outline" },
+  disguise: { label: "化名 (disguise)", variant: "outline" },
+}
 
 const TRAIT_CATEGORY_OPTIONS: Array<{
   value: RegistryCharacterTrait["category"]
@@ -59,7 +73,7 @@ const TRAIT_CATEGORY_OPTIONS: Array<{
   label,
 }))
 
-const BASE_CODE_PATTERN = /^(CHR|SCN|PRP|GRP|VOICE)-\d{3}$/
+const BASE_CODE_PATTERN = /^(CHR|SCN|PRP|GRP|VOICE|COS)-\d{3}$/
 
 const MEMBERSHIP_OPTIONS: Array<{ value: NonNullable<RegistryAffiliation["membership_status"]>; label: string }> = [
   { value: "member", label: "成员 (member)" },
@@ -129,6 +143,7 @@ export function IdentityEditorDialog({
   const [affiliationRank, setAffiliationRank] = React.useState("")
   const [affiliationStatus, setAffiliationStatus] = React.useState<NonNullable<RegistryAffiliation["membership_status"]>>("unknown")
   const [affiliationEvidence, setAffiliationEvidence] = React.useState("")
+  const [distinctCandidateId, setDistinctCandidateId] = React.useState("")
 
   React.useEffect(() => {
     if (!open) return
@@ -164,6 +179,7 @@ export function IdentityEditorDialog({
     setAffiliationRank(affiliation?.rank ?? "")
     setAffiliationStatus(affiliation?.membership_status ?? "unknown")
     setAffiliationEvidence(affiliation?.evidence ?? "")
+    setDistinctCandidateId("")
   }, [
     open,
     identity?.entity_id,
@@ -182,6 +198,19 @@ export function IdentityEditorDialog({
     () => identities.filter((id) => id.entity_id !== identity?.entity_id),
     [identities, identity?.entity_id],
   )
+
+  const distinctTargets = React.useMemo(() => {
+    const existing = new Set(identity?.distinct_from ?? [])
+    return identities.filter(
+      (id) => id.entity_id !== identity?.entity_id && !existing.has(id.entity_id),
+    )
+  }, [identities, identity?.entity_id, identity?.distinct_from])
+
+  const identityById = React.useMemo(() => {
+    const map = new Map<string, RegistryIdentity>()
+    for (const id of identities) map.set(id.entity_id, id)
+    return map
+  }, [identities])
 
   const pendingNames = (identity?.names ?? []).filter((n) => !n.confirmed)
 
@@ -284,6 +313,42 @@ export function IdentityEditorDialog({
       ],
       `已将「${identity.canonical_name}」合并到「${target?.canonical_name ?? mergeTargetId}」`,
       true,
+    )
+  }
+
+  const handleAddDistinctFrom = () => {
+    if (!identity || !distinctCandidateId) return
+    const other = identityById.get(distinctCandidateId)
+    void runMutation(
+      "distinct_add",
+      [
+        {
+          op: "add_distinct_from",
+          entity_id: identity.entity_id,
+          other_entity_id: distinctCandidateId,
+          reason: "manual_distinct",
+        },
+      ],
+      `已标记与「${other?.canonical_name ?? distinctCandidateId}」为不同人`,
+      false,
+    )
+    setDistinctCandidateId("")
+  }
+
+  const handleRemoveDistinctFrom = (otherEntityId: string) => {
+    if (!identity) return
+    const other = identityById.get(otherEntityId)
+    void runMutation(
+      "distinct_remove",
+      [
+        {
+          op: "remove_distinct_from",
+          entity_id: identity.entity_id,
+          other_entity_id: otherEntityId,
+        },
+      ],
+      `已移除与「${other?.canonical_name ?? otherEntityId}」的互斥标记`,
+      false,
     )
   }
 
@@ -600,7 +665,7 @@ export function IdentityEditorDialog({
     const baseCode = createBaseCode.trim().toUpperCase()
     const name = createCanonicalName.trim()
     if (!BASE_CODE_PATTERN.test(baseCode)) {
-      setErrorMsg("资产代号须形如 CHR-001 / SCN-002 / PRP-003 / GRP-004 / VOICE-005")
+      setErrorMsg("资产代号须形如 CHR-001 / SCN-002 / PRP-003 / GRP-004 / COS-005 / VOICE-006")
       return
     }
     if (!name) {
@@ -674,29 +739,34 @@ export function IdentityEditorDialog({
                   <span className="text-muted-foreground">暂无名称记录</span>
                 ) : (
                   <div className="space-y-1">
-                    {(identity.names ?? []).map((n, i) => (
-                      <div
-                        key={`${n.text}-${n.kind}-${i}`}
-                        className="flex items-center justify-between gap-2 rounded border border-border/50 bg-muted/15 px-2 py-1"
-                      >
-                        <span className="flex items-center gap-1.5">
-                          <span className="text-foreground">{n.text}</span>
-                          <span className="font-mono text-muted-foreground">{n.kind}</span>
-                          <span className="text-muted-foreground">{n.confirmed ? "已确认" : "待确认"}</span>
-                        </span>
-                        {!n.confirmed ? (
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            onClick={() => handleConfirmName(n)}
-                            disabled={busy}
-                            className="h-6 cursor-pointer"
-                          >
-                            确认
-                          </Button>
-                        ) : null}
-                      </div>
-                    ))}
+                    {(identity.names ?? []).map((n, i) => {
+                      const badgeMeta = NAME_KIND_BADGE[n.kind] ?? { label: n.kind, variant: "outline" as const }
+                      return (
+                        <div
+                          key={`${n.text}-${n.kind}-${i}`}
+                          className="flex items-center justify-between gap-2 rounded border border-border/50 bg-muted/15 px-2 py-1"
+                        >
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-foreground">{n.text}</span>
+                            <Badge variant={badgeMeta.variant} size="sm">
+                              {badgeMeta.label}
+                            </Badge>
+                            <span className="text-muted-foreground">{n.confirmed ? "已确认" : "待确认"}</span>
+                          </span>
+                          {!n.confirmed ? (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              onClick={() => handleConfirmName(n)}
+                              disabled={busy}
+                              className="h-6 cursor-pointer"
+                            >
+                              确认
+                            </Button>
+                          ) : null}
+                        </div>
+                      )
+                    })}
                   </div>
                 )}
               </div>
@@ -930,6 +1000,70 @@ export function IdentityEditorDialog({
                   </div>
                 </div>
               ) : null}
+
+              <div className="space-y-1.5 rounded border border-border/50 bg-muted/15 p-2">
+                <div className="font-medium text-muted-foreground">已排除同名实体 (distinct_from)</div>
+                {(identity.distinct_from ?? []).length === 0 ? (
+                  <span className="text-muted-foreground">暂无已排除同名实体</span>
+                ) : (
+                  <div className="space-y-1">
+                    {(identity.distinct_from ?? []).map((otherId) => {
+                      const other = identityById.get(otherId)
+                      return (
+                        <div
+                          key={otherId}
+                          className="flex items-center justify-between gap-2 rounded border border-border/50 bg-background px-2 py-1"
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <span className="text-foreground">{other?.canonical_name ?? otherId}</span>
+                            <span className="font-mono text-muted-foreground">
+                              {other?.base_code ?? otherId}
+                            </span>
+                          </span>
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => handleRemoveDistinctFrom(otherId)}
+                            disabled={busy}
+                            className="h-6 cursor-pointer"
+                          >
+                            移除
+                          </Button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+                {distinctTargets.length > 0 ? (
+                  <div className="flex items-end gap-2 pt-1">
+                    <div className="flex-1 space-y-1">
+                      <Label htmlFor="identity-distinct-select" className="text-ui-micro">
+                        添加排除实体
+                      </Label>
+                      <Select value={distinctCandidateId} onValueChange={setDistinctCandidateId}>
+                        <SelectTrigger id="identity-distinct-select" className="w-full">
+                          <SelectValue placeholder="选择确认不是同一人的实体" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {distinctTargets.map((target) => (
+                            <SelectItem key={target.entity_id} value={target.entity_id}>
+                              {`${target.canonical_name} (${target.base_code})`}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <Button
+                      variant="outline"
+                      onClick={handleAddDistinctFrom}
+                      disabled={busy || !distinctCandidateId}
+                      className="cursor-pointer"
+                    >
+                      添加排除
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
 
               <div className="space-y-1.5 rounded border border-border/50 bg-muted/15 p-2">
                 <div className="font-medium text-muted-foreground">合并身份</div>

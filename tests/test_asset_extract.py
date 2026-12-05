@@ -479,7 +479,7 @@ def test_apply_extracted_assets_promotes_real_name_from_candidate_alias(tmp_path
     assert len(chars) == 1
     assert chars[0].base_code == "CHR-001"
     assert chars[0].canonical_name == "叶飞"
-    assert {(n.text, n.kind) for n in chars[0].names} == {("叶飞", "canonical"), ("黑衣人", "alias")}
+    assert {(n.text, n.kind) for n in chars[0].names} == {("叶飞", "canonical"), ("黑衣人", "epithet")}
 
 
 def test_apply_extracted_assets_keeps_revealed_name_when_candidate_is_alias(tmp_path):
@@ -498,7 +498,7 @@ def test_apply_extracted_assets_keeps_revealed_name_when_candidate_is_alias(tmp_
     chars = [i for i in reg.identities.values() if i.kind == "character"]
     assert len(chars) == 1
     assert chars[0].canonical_name == "叶飞"
-    assert {(n.text, n.kind) for n in chars[0].names} == {("叶飞", "canonical"), ("黑衣人", "alias")}
+    assert {(n.text, n.kind) for n in chars[0].names} == {("叶飞", "canonical"), ("黑衣人", "epithet")}
 
 
 def test_apply_extracted_assets_cross_chapter_reuses_codes_and_adds_new(tmp_path):

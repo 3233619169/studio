@@ -1,5 +1,5 @@
 import * as React from "react"
-import { Box, Check, Mountain, UserRound } from "lucide-react"
+import { Box, Check, Mountain, Shirt, UserRound } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { absoluteTimeLabel } from "@/lib/relativeTime"
@@ -8,6 +8,7 @@ import type { AssetListItem, RegistryIdentity } from "@/types"
 const KIND_META = {
   character: { label: "角色", Icon: UserRound },
   group: { label: "群像", Icon: UserRound },
+  costume: { label: "服饰", Icon: Shirt },
   scene: { label: "场景", Icon: Mountain },
   prop: { label: "道具", Icon: Box },
 } as const

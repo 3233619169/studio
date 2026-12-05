@@ -11,7 +11,7 @@ import {
 } from "lucide-react"
 
 
-import { api } from "@/api/actions"
+import { api, type DeliveryPreflightResponse } from "@/api/actions"
 import { isRequestRejected } from "@/api/streaming"
 import type {
   PromptsPreflightResponse,
@@ -476,6 +476,9 @@ function NovelFlowBody({
   const [deliveryBusy, setDeliveryBusy] = React.useState<Record<number, boolean>>({})
   /** 每章下载失败的错误条文案：describeRequestError 原样展示，不阻断页面其它板块 */
   const [deliveryErrors, setDeliveryErrors] = React.useState<Record<number, string>>({})
+  const [preflightBusy, setPreflightBusy] = React.useState<Record<number, boolean>>({})
+  const [preflightReports, setPreflightReports] = React.useState<Record<number, DeliveryPreflightResponse>>({})
+  const [preflightErrors, setPreflightErrors] = React.useState<Record<number, string>>({})
 
   /* ---- 资产清单（第 4 步）：按章缓存后端视图，动作全部串行在同一套互斥下 ---- */
   const [assetLists, setAssetLists] = React.useState<Record<number, AssetListSnapshot>>({})
@@ -1499,7 +1502,33 @@ lastStreamAtRef.current = Date.now()
     [handleVideoModelChange],
   )
 
-  /** 交付区下载：POST /api/export/jianying/download 直接打包，不做导出前质检 */
+  /** 交付预检：POST /api/delivery/preflight 逐条展示 PASS/WARN/FAIL 与修复指引 */
+  const runDeliveryPreflight = React.useCallback(async (chapter: number) => {
+    if (!project) return
+    setPreflightErrors((current) => {
+      const next = { ...current }
+      delete next[chapter]
+      return next
+    })
+    setPreflightBusy((current) => ({ ...current, [chapter]: true }))
+    try {
+      const report = await api.deliveryPreflight(project, chapter, { fresh: true })
+      setPreflightReports((current) => ({ ...current, [chapter]: report }))
+    } catch (error) {
+      if (isAbortError(error)) return
+      const msg = describeRequestError(error)
+      toast.error(msg)
+      setPreflightErrors((current) => ({ ...current, [chapter]: msg }))
+    } finally {
+      setPreflightBusy((current) => {
+        const next = { ...current }
+        delete next[chapter]
+        return next
+      })
+    }
+  }, [project])
+
+  /** 交付区下载：POST /api/export/jianying/download 直接打包，下载失败展示明确 Toast 与行错误 */
   const runDownloadJianyingDraft = React.useCallback(async (chapter: number) => {
     if (!project) return
     setDeliveryErrors((current) => {
@@ -1520,7 +1549,9 @@ lastStreamAtRef.current = Date.now()
       URL.revokeObjectURL(url)
     } catch (error) {
       if (isAbortError(error)) return
-      setDeliveryErrors((current) => ({ ...current, [chapter]: describeRequestError(error) }))
+      const msg = describeRequestError(error)
+      toast.error(msg)
+      setDeliveryErrors((current) => ({ ...current, [chapter]: msg }))
     } finally {
       setDeliveryBusy((current) => {
         const next = { ...current }
@@ -2839,6 +2870,10 @@ lastStreamAtRef.current = Date.now()
         errors={deliveryErrors}
         onDownloadJianying={(ep) => void runDownloadJianyingDraft(ep)}
         onDownloadScriptFormat={(ep) => void downloadScriptFormat(ep)}
+        preflightBusy={preflightBusy}
+        preflightReports={preflightReports}
+        preflightErrors={preflightErrors}
+        onRunPreflight={(ep) => void runDeliveryPreflight(ep)}
       />
 
       {/* 按章生成前的确认弹窗（只服务「开始」）：确认后才把请求发出去；取消只关门，什么都不发。 */}

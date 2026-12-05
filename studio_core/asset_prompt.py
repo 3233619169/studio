@@ -51,14 +51,19 @@ PROMPT_BATCH_CHUNK_SIZE = 2
 GROUP_KIND = "group"
 GROUP_CN = "群像"
 GROUP_FILE = "群像提示词.md"
+COSTUME_KIND = "costume"
+COSTUME_CN = "服饰"
+COSTUME_FILE = "服饰提示词.md"
 
 # 资产类别 → 展示用中文（note 与 block 标题共用）。
 # 群像卡不在 `drama_format.ASSET_KIND_CN` 里（那个表还喂着 `build_h3` / `check_delivery`
 # 的块标题正则），所以本模块另拼一份带 group 的本地表——只影响提示词写回，不外溢。
 KIND_CN_ITEM = dict(ASSET_KIND_CN)
 KIND_CN_ITEM[GROUP_KIND] = GROUP_CN
+KIND_CN_ITEM[COSTUME_KIND] = COSTUME_CN
 FILE_FOR_KIND = dict(ASSET_FILE_FOR_KIND)
 FILE_FOR_KIND[GROUP_KIND] = GROUP_FILE
+FILE_FOR_KIND[COSTUME_KIND] = COSTUME_FILE
 
 GROUP_PLATE = (
     "群像定妆板，3 格横向并排：左格制式细节特写、中格 3~5 人合影、右格远景群像；\n"
@@ -93,6 +98,7 @@ _REQUIRED_VIEW_ROLES = {
     "scene": ("location", "location_reverse", "location_high", "master_sheet"),
     "prop": ("prop_form", "master_sheet"),
     "group": ("crowd_uniform", "state_view", "master_sheet"),
+    "costume": ("appearance", "back", "detail"),
 }
 
 
@@ -125,6 +131,17 @@ def validate_view_prompt_quality(kind: str, role: str, text: str) -> Tuple[bool,
                           ("镜像", "翻转")),
         "prop_form": (("1:1",),),
     }
+    if kind == "costume":
+        cos_checks = {
+            "appearance": (("3:4",), ("人台", "无头", "平展"), ("纯白",), ("深景深",)),
+            "back": (("3:4",), ("背面", "后背"), ("纯白",), ("深景深",)),
+            "detail": (("1:1",), ("纯白",), ("特写", "微距", "纹理", "徽记")),
+        }
+        if role in cos_checks:
+            for alternatives in cos_checks[role]:
+                if not any(token in semantic for token in alternatives):
+                    return False, "服饰提示词缺少关键规格：" + "/".join(alternatives)
+        return True, ""
     if role in checks:
         for alternatives in checks[role]:
             if not any(token in semantic for token in alternatives):
@@ -185,6 +202,10 @@ _ROLE_SIZE_BY_KIND: Dict[Tuple[str, str], str] = {
     ("group", "crowd_uniform"): "2048x1152",
     ("group", "state_view"): "2048x1152",
     ("group", "master_sheet"): "2048x1152",
+    ("costume", "appearance"): "1536x2048",
+    ("costume", "back"): "1536x2048",
+    ("costume", "detail"): "1024x1024",
+    ("costume", "state_view"): "1536x2048",
 }
 
 _TRANSIENT_EMOTION_COMBAT_RE = re.compile(
@@ -204,6 +225,7 @@ def hero_role_for_kind(kind: str) -> str:
     return {
         "character": "appearance", "scene": "location",
         "prop": "prop_form", "group": "crowd_uniform",
+        "costume": "appearance",
     }[str(kind or "").lower()]
 
 
@@ -554,6 +576,47 @@ def build_view_prompts_for_group(plate: str, single: str, uniform: str) -> Dict[
     }
 
 
+def build_view_prompts_for_costume(
+    design_text: str,
+    *,
+    name: str = "",
+    project: str = "",
+    row: Optional[Dict[str, Any]] = None,
+) -> Dict[str, str]:
+    """制式服饰资产（COS-NNN）三视角定妆提示词：幽灵人台无头展示、纯平白底、面料本色优先。"""
+    row = row or {}
+    style = _master_prompt_piece(_compact_style_prefix(project)) if project else ""
+    prefix = f"{style}；" if style else ""
+    clean_design = _master_prompt_piece(design_text) or "制式衣袍剪裁完整，主辅配色与纹理清晰"
+    title = _master_prompt_piece(name)
+    subject_lead = f"{title}，" if title else ""
+    color_rule = _costume_color_precedence_rule([clean_design])
+
+    appearance = _clean_explicit_view_prompt(row.get("appearance_prompt") or row.get("prompt"))
+    if not validate_view_prompt_quality("costume", "appearance", appearance)[0]:
+        appearance = _strip_punct_glue(
+            f"{prefix}3:4 幽灵人台无头立体展示服饰定妆图，{subject_lead}{clean_design}；{color_rule}；"
+            "正面完整剪裁版型，领口交叠、袖口收束、腰带束口、衣摆垂坠、织物经纬纹理与宗门徽记清晰可读；"
+            "无人物头部、面部及手脚皮肤，柔和均匀正面主光，深景深，纯平白底（#FFFFFF），"
+            "背景无渐变、无投影、无文字、无水印。"
+        )
+    back = _clean_explicit_view_prompt(row.get("back_prompt"))
+    if not validate_view_prompt_quality("costume", "back", back)[0]:
+        back = _strip_punct_glue(
+            f"{prefix}3:4 幽灵人台无头立体展示服饰背面定妆图，{subject_lead}{clean_design}；"
+            "后背完整剪裁、后领走线、背纹刺绣、腰带后系法与下摆开衩同正面主母图严格一致；"
+            "无人物头部与皮肤，柔和均匀主光，深景深，纯平白底（#FFFFFF），零文字零水印。"
+        )
+    detail = _clean_explicit_view_prompt(row.get("detail_prompt"))
+    if not validate_view_prompt_quality("costume", "detail", detail)[0]:
+        detail = _strip_punct_glue(
+            f"{prefix}1:1 制式服饰徽记、腰牌、领口刺绣与面料织物纹理微距特写，{subject_lead}{clean_design}；"
+            "居中展示工艺细节与材质光泽，严格继承正面主母图制式配色与纹样；"
+            "无人无手，深景深，纯平白底（#FFFFFF），零文字零水印。"
+        )
+    return {"appearance": appearance, "back": back, "detail": detail}
+
+
 def is_account_balance_error(exc: BaseException) -> bool:
     """HTTP 402 / 「account balance is insufficient」类账户级错误识别。
 
@@ -717,11 +780,45 @@ def _extract_locks_from_row_and_block(
             "four_panel_prompt": views["master_sheet"], "view_prompts": views,
             "fact_status": "confirmed",
         }
+    if kind == COSTUME_KIND:
+        design_sec = str(row.get("design_text") or "").strip() or plain_prompt_text(rendered_block)
+        views = build_view_prompts_for_costume(
+            design_sec, name=str(row.get("name") or ""), project=project, row=row,
+        )
+        return {
+            "outfit_form": views["appearance"],
+            "master_prompt": views["appearance"],
+            "view_prompts": views,
+            "fact_status": "confirmed",
+        }
     return {"outfit_form": plain_prompt_text(rendered_block), "fact_status": "confirmed"}
 
 
 def _compile_prompt_locks(project: str, reg: Any, ident: Any, old: PromptLocks) -> Tuple[PromptLocks, str]:
     """recompile 唯一入口：异常转 failed 持久快照，并把错误返回调用方。"""
+    if getattr(ident, "kind", "") == COSTUME_KIND:
+        base_lk = next(
+            (lk for lk in getattr(reg, "looks", {}).values()
+             if lk.entity_id == ident.entity_id and lk.variant_type == "base" and lk.status == "active"),
+            None,
+        )
+        design_txt = (getattr(base_lk, "design_text", "") or "") if base_lk else ""
+        if not design_txt.strip():
+            design_txt = str(getattr(old, "outfit_form", "") or getattr(old, "face", "") or "")
+        views = build_view_prompts_for_costume(design_txt, name=ident.canonical_name, project=project)
+        locks = old.model_copy(deep=True)
+        locks.prompt_version = "kernel-v2"
+        locks.prompt_profile = "generic"
+        locks.compile_status = "success"
+        locks.compile_error = ""
+        locks.issues = []
+        locks.needs_facts = []
+        locks.master_prompt = views["appearance"]
+        locks.outfit_form = views["appearance"]
+        locks.view_prompts = views
+        locks.updated_at = asset_store._now_iso()
+        return locks, ""
+
     from studio_core import asset_prompt_migrate as _migrate
 
     try:
@@ -814,7 +911,7 @@ def _persist_prompt_locks(
         try:
             _eid_hint, base_code, _vt, _n = asset_codes.normalize(clean_code or name)
         except Exception:
-            prefix = {"character": "CHR", "scene": "SCN", "prop": "PRP", "group": "GRP"}.get(kind, "CHR")
+            prefix = {"character": "CHR", "scene": "SCN", "prop": "PRP", "group": "GRP", "costume": "COS"}.get(kind, "CHR")
             seq = sum(1 for i in reg.identities.values() if i.base_code.startswith(prefix)) + 1
             base_code = f"{prefix}-{seq:03d}"
         eid = asset_codes.entity_id_for(base_code)
@@ -862,7 +959,7 @@ def _persist_prompt_locks(
                 "op": "add_identity",
                 "entity_id": eid,
                 "base_code": base_code,
-                "kind": kind if kind in ("character", "scene", "prop", "group", "voice") else "character",
+                "kind": kind if kind in ("character", "scene", "prop", "group", "voice", "costume") else "character",
                 "canonical_name": name or base_code,
                 "no_portrait": (kind == "voice"),
                 "prompt_locks": locks_patch,
@@ -1121,6 +1218,12 @@ def resolve_view_prompt(
     elif ident.kind == GROUP_KIND:
         derived = build_view_prompts_for_group(locks.four_panel_prompt,
                                                locks.outfit_form or locks.silhouette, locks.face)
+    elif ident.kind == COSTUME_KIND:
+        derived = build_view_prompts_for_costume(
+            (look.design_text if look is not None else "") or locks.outfit_form or locks.face,
+            name=ident.canonical_name,
+            project=project,
+        )
     else:
         return ""
     return clean_prompt(derived.get(target_role, ""))
@@ -1615,17 +1718,52 @@ def compile_behavior_locks(ident: Any, chapter: Optional[int] = None) -> Dict[st
     return {"behavior_cn": "；".join(cue_cn[:3]), "behavior_en": "; ".join(kin_en[:3])}
 
 
+def _bound_costume_for_identity(reg: Any, ident: Any, chapter: int = 1) -> Tuple[Optional[Any], Optional[Any]]:
+    """查找角色在当前章造型所绑定的 `COS-NNN` 制式服饰 (costume_ident, costume_look)。"""
+    looks = [
+        lk for lk in (getattr(reg, "looks", {}) or {}).values()
+        if lk.entity_id == ident.entity_id and lk.status == "active" and getattr(lk, "costume_look_uid", None)
+    ]
+    if not looks:
+        return None, None
+    looks.sort(
+        key=lambda lk: (
+            0 if lk.variant_type == "base" else 1,
+            -int(getattr(lk.from_point, "chapter", 1) or 1),
+        )
+    )
+    for lk in looks:
+        if int(getattr(lk.from_point, "chapter", 1) or 1) > int(chapter or 1) and lk.variant_type != "base":
+            continue
+        cos_lk = (getattr(reg, "looks", {}) or {}).get(str(lk.costume_look_uid))
+        if cos_lk is None:
+            continue
+        cos_ident = (getattr(reg, "identities", {}) or {}).get(cos_lk.entity_id)
+        if cos_ident is not None and cos_ident.kind == COSTUME_KIND:
+            return cos_ident, cos_lk
+    return None, None
+
+
 def _organization_context_lines(reg: Any, ident: Any, chapter: int) -> List[str]:
+    out: List[str] = []
+    cos_ident, cos_lk = _bound_costume_for_identity(reg, ident, chapter)
+    if cos_ident is not None and cos_lk is not None:
+        cos_design = str(getattr(cos_lk, "design_text", "") or "").strip() or "见绑定制式服饰参考图"
+        out.append(
+            f"  【硬约束·绑定制式服饰 {cos_ident.base_code}（{cos_ident.canonical_name}）】{cos_design}；"
+            "服装版型、配色、面料与徽记严格继承所绑定的制式服饰参考图，仅在发型、五官、体型与个人配饰上体现角色差异。"
+        )
     affiliation = getattr(ident, "affiliation", None)
     organizations = getattr(reg, "organizations", {}) or {}
     if affiliation is None:
         if not organizations:
-            return []
+            return out
         summary = "、".join(
             f"{org.name}（{org.visual_palette or '主色未定'}；徽记：{org.insignia or '未定'}）"
             for org in organizations.values()
         )
-        return ["  已知势力制式对照：" + summary + "；先确认角色属于已知组织成员还是外来者，不得误穿宿主宗门制服。"]
+        out.append("  已知势力制式对照：" + summary + "；先确认角色属于已知组织成员还是外来者，不得误穿宿主宗门制服。")
+        return out
     org = organizations.get(getattr(affiliation, "org_id", None))
     org_name = getattr(affiliation, "org_name", "") or (org.name if org else "")
     rank = getattr(affiliation, "rank", "")
@@ -1635,21 +1773,22 @@ def _organization_context_lines(reg: Any, ident: Any, chapter: int) -> List[str]
                         if norm_name(item.rank) == norm_name(rank)
                         or (rank and (rank in item.rank or item.rank in rank))), None)
         if uniform is not None:
-            return [
+            out.append(
                 "  【硬约束·同宗同阶制式继承】%s / %s：主色=%s；面料=%s；版型=%s；配饰=%s；宗门徽记=%s。costume 必须严格沿用该阶层制式，严禁凭亲属或外门关系捏造锦衣华服。"
                 % (org_name, rank, uniform.palette, uniform.fabric, uniform.silhouette,
                    uniform.accessories, org.insignia)
-            ]
+            )
+            return out
     if status in ("outsider", "disguised") or (org is None and organizations):
         hosts = [item for key, item in organizations.items() if key != getattr(affiliation, "org_id", None)]
         if hosts:
             host = hosts[0]
-            return [
+            out.append(
                 "  【硬约束·外来访客视觉排异】宿主势力=%s；主色=%s；徽记=%s；排异规则=%s。当前角色=%s（%s），必须使用对比色系、不同交领/袖口版型与零宿主徽记。"
                 % (host.name, host.visual_palette, host.insignia,
                    host.outsider_contrast_rule or "禁用宿主制式", org_name or "外来者", rank or "阶层未定")
-            ]
-    return []
+            )
+    return out
 
 
 def _identity_context_line(reg: Any, code: str, name: str, limit: int = 1000, chapter: int = 1) -> str:
@@ -1674,6 +1813,13 @@ def _identity_context_line(reg: Any, code: str, name: str, limit: int = 1000, ch
     design = str(getattr(look, "design_text", "") or "").strip()
     if design and not _same_entity(design, ident.canonical_name):
         parts.append(design)
+    cos_ident, cos_lk = _bound_costume_for_identity(reg, ident, chapter_no)
+    if cos_ident is not None and cos_lk is not None:
+        cos_design = str(getattr(cos_lk, "design_text", "") or "").strip()
+        parts.append(
+            f"绑定制式服饰：{cos_ident.base_code} {cos_ident.canonical_name}"
+            + (f"（{cos_design}）" if cos_design else "")
+        )
     active_mark_rows = asset_timeline.active_marks(reg, ident.entity_id, look, chapter_no)
     marks = "、".join(str(m.label).strip() for m in active_mark_rows if str(m.label).strip())
     if marks:
@@ -2128,11 +2274,26 @@ def _render_group(code: str, name: str, block: str, row: Dict[str, Any]
     return rendered, ""
 
 
+def _render_costume(code: str, name: str, block: str, row: Dict[str, Any]) -> Tuple[Optional[str], str]:
+    project = str(row.get("_project") or "")
+    design_text = str(row.get("design_text") or "").strip() or plain_prompt_text(block)
+    views = build_view_prompts_for_costume(design_text, name=name, project=project, row=row)
+    rendered = (
+        f"## 服饰：{name}\n\n"
+        f"> 图号 {code} ｜ 制式服饰资产\n\n"
+        f"### 母图提示词（3:4 · 1536×2048）\n\n```text\n{views['appearance']}\n```\n\n"
+        f"### 背面剪裁提示词（3:4）\n\n```text\n{views['back']}\n```\n\n"
+        f"### 徽记材质特写提示词（1:1）\n\n```text\n{views['detail']}\n```\n"
+    )
+    return rendered, ""
+
+
 _RENDERERS: Dict[str, Callable[[str, str, str, Dict[str, Any]], Tuple[Optional[str], str]]] = {
     "character": _render_character,
     "scene": _render_scene,
     "prop": _render_prop,
     GROUP_KIND: _render_group,
+    COSTUME_KIND: _render_costume,
 }
 
 
@@ -2513,6 +2674,26 @@ def fill_prompts(
                (PROMPT_BATCH_SCENE_PROP, ("scene", "prop")))
     kind_stats = {kind: {"ok": 0, "failed": 0} for kind in KIND_CN_ITEM}
 
+    # 服饰资产（COS-NNN）确定性编译，不消耗 LLM 批次配额
+    for target in [t for t in targets if t["kind"] == COSTUME_KIND]:
+        views = build_view_prompts_for_costume("", name=target["name"], project=project)
+        try:
+            _rev, compile_err = _persist_prompt_locks(
+                project, COSTUME_KIND, target["name"], target["code"],
+                {"master_prompt": views["appearance"], "view_prompts": views, "fact_status": "script"},
+                recompile=True,
+            )
+            if compile_err:
+                counts["failed"] += 1
+                kind_stats[COSTUME_KIND]["failed"] += 1
+            else:
+                counts["ok"] += 1
+                kind_stats[COSTUME_KIND]["ok"] += 1
+        except Exception as exc:
+            counts["failed"] += 1
+            kind_stats[COSTUME_KIND]["failed"] += 1
+            notes.append("第 %s 条服饰提示词编译失败：%s" % (target["code"], str(exc)[:120]))
+
     for batch_key, kinds in batches:
         all_items = [t for t in targets if t["kind"] in kinds]
         if not all_items:
@@ -2879,7 +3060,7 @@ def repair_registry_prompts(project_dir: str, *, apply_write: bool = False) -> D
         )
         revision = int(response.revision)
         updated = asset_store.load_registry(project_dir, strict=False)
-        for kind in ("character", "scene", "prop", "group"):
+        for kind in ("character", "scene", "prop", "group", COSTUME_KIND):
             asset_render.render_prompt_md(project_dir, kind, registry=updated, write=True)
         asset_render.render_wiring_projection(project_dir, registry=updated, write=True)
     return {

@@ -26,6 +26,32 @@ def normalize_name(s: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+_GENERIC_EPITHET_WORDS_RE = re.compile(
+    r"^(?:(?:蒙面|持剑|持刀|神秘)?(?:黑衣人|白衣人|灰衣人|青衣人|红衣人|紫衣人)|"
+    r"蒙面人|神秘人|陌生人|少年|少女|青年|老者|老人|老妪|老妇|男子|女子|大汉|壮汉|"
+    r"中年人|青年人|来人|身影|人影|声音|路人|弟子|杂役弟子|外门弟子|内门弟子|"
+    r"核心弟子|执事|长老|护卫|侍卫|士兵|村民|掌柜|小二|书童|丫鬟|侍女|家丁|仆人)$"
+)
+_GENERIC_EPITHET_COMPOUND_RE = re.compile(
+    r"^(?:[黑白色灰青红蓝紫金银绿黄玄素锦粗布破旧]?[衣袍衫裙甲纱发须眉眼面]|"
+    r"高大|瘦高|矮胖|肥硕|枯瘦|年轻|年迈|中年|俊美|阴鸷|冷峻|独臂|独眼|蒙面|"
+    r"持剑|持刀|外门|内门|核心|杂役|执事|宗门|家族){1,3}"
+    r"(?:少年|少女|青年|男子|女子|男人|女人|老者|老人|老头|老妪|修士|弟子|长老|"
+    r"执事|公子|小姐|少爷|姑娘|大汉|护卫|侍卫|杀手|刺客|来人|身影|人影)$"
+)
+
+
+def is_generic_epithet(text: str) -> bool:
+    """判断名称是否为外观代称或泛指身份称谓（全仓唯一真源）。"""
+    cleaned = normalize_name(text).replace(" ", "")
+    if not cleaned:
+        return False
+    return bool(
+        _GENERIC_EPITHET_WORDS_RE.match(cleaned)
+        or _GENERIC_EPITHET_COMPOUND_RE.match(cleaned)
+    )
+
+
 
 def names_digest(names: Iterable[Any]) -> str:
     """只对 `confirmed=true` 的名称条目求摘要（未确认提案不触发章节 stale）。"""
@@ -205,7 +231,7 @@ def resolve_name(
     *,
     fuzzy_en_threshold: float = 0.90,
 ) -> Dict[str, Any]:
-    """解析名称到 active identity：exact norm 优先；中文不做自动 fuzzy，英文 >=0.90 仅建议。"""
+    """解析名称到 active identity：仅专属 canonical/alias 允许 exact 唯一命中；epithet 绝不 exact 命中。"""
     target_norm = normalize_name(text)
     if not target_norm:
         return {"status": "empty", "entity_id": None, "candidates": []}
@@ -215,6 +241,7 @@ def resolve_name(
         identities = registry.get("identities") or {}
 
     exact_hits: List[str] = []
+    epithet_hits: List[str] = []
     fuzzy_hits: List[Tuple[float, str]] = []
     is_ascii = all(ord(ch) < 128 for ch in target_norm)
 
@@ -224,28 +251,48 @@ def resolve_name(
             continue
         if kind and ident.get("kind") != kind:
             continue
+        matched_exact = False
+        matched_epithet = False
         for ne in ident.get("names") or []:
             nm = str(ne.get("text") if isinstance(ne, dict) else getattr(ne, "text", "") or "")
+            ne_kind = str(ne.get("kind") if isinstance(ne, dict) else getattr(ne, "kind", "") or "alias")
             n = normalize_name(nm)
             if not n:
                 continue
-            if n == target_norm:
-                if eid not in exact_hits:
-                    exact_hits.append(eid)
-                break
-            if is_ascii and all(ord(ch) < 128 for ch in n):
-                ratio = SequenceMatcher(None, target_norm, n).ratio()
-                if ratio >= fuzzy_en_threshold:
-                    fuzzy_hits.append((ratio, eid))
-        else:
-            canon_norm = normalize_name(str(ident.get("canonical_name") or ""))
-            if canon_norm == target_norm and eid not in exact_hits:
+            is_ep = ne_kind == "epithet" or is_generic_epithet(nm)
+            if is_ep:
+                if n == target_norm:
+                    matched_epithet = True
+                continue
+            if ne_kind in ("canonical", "alias"):
+                if n == target_norm:
+                    matched_exact = True
+                    break
+                if is_ascii and all(ord(ch) < 128 for ch in n):
+                    ratio = SequenceMatcher(None, target_norm, n).ratio()
+                    if ratio >= fuzzy_en_threshold:
+                        fuzzy_hits.append((ratio, eid))
+        if not matched_exact:
+            canonical = str(ident.get("canonical_name") or "")
+            canon_norm = normalize_name(canonical)
+            if canon_norm and canon_norm == target_norm:
+                if is_generic_epithet(canonical):
+                    matched_epithet = True
+                else:
+                    matched_exact = True
+        if matched_exact:
+            if eid not in exact_hits:
                 exact_hits.append(eid)
+        elif matched_epithet:
+            if eid not in epithet_hits:
+                epithet_hits.append(eid)
 
     if len(exact_hits) == 1:
         return {"status": "exact", "entity_id": exact_hits[0], "candidates": exact_hits}
     if len(exact_hits) > 1:
         return {"status": "ambiguous", "entity_id": None, "candidates": exact_hits}
+    if epithet_hits:
+        return {"status": "ambiguous_epithet", "entity_id": None, "candidates": epithet_hits}
 
     fuzzy_hits.sort(reverse=True)
     fuzzy_ids = []

@@ -904,14 +904,19 @@ def _clean_org_items(raw: Any) -> List[Dict[str, Any]]:
                 if not rank_key or rank_key in rank_keys:
                     continue
                 rank_keys.add(rank_key)
-                ranks.append({
+                rank_row: Dict[str, Any] = {
                     "rank": rank_name,
                     "palette": str(rank.get("palette") or "").strip(),
                     "fabric": str(rank.get("fabric") or "").strip(),
                     "silhouette": str(rank.get("silhouette") or "").strip(),
                     "accessories": str(rank.get("accessories") or "").strip(),
                     "evidence": str(rank.get("evidence") or "").strip(),
-                })
+                }
+                if rank.get("costume_entity_id"):
+                    rank_row["costume_entity_id"] = str(rank["costume_entity_id"])
+                if rank.get("costume_look_uid"):
+                    rank_row["costume_look_uid"] = str(rank["costume_look_uid"])
+                ranks.append(rank_row)
         seen.add(key)
         out.append({
             "name": name,
@@ -1206,14 +1211,18 @@ def _candidate_description(kind: str, candidate: Dict[str, Any]) -> str:
     return "；".join(part for part in parts if part)
 
 
-def _rank_uniform_description(candidate: Dict[str, Any], organizations: Any) -> str:
+_CASUAL_OR_DISGUISE_RE = re.compile(r"便服|便装|伪装|易容|乔装|夜行衣|潜入装|换装")
+
+
+def _rank_uniform_match(candidate: Dict[str, Any], organizations: Any) -> Tuple[str, Optional[str]]:
+    """仅当 membership_status == 'member' 时匹配宗门阶层制式，返回 (制服摘要, costume_look_uid)。"""
     affiliation = candidate.get("affiliation") or {}
-    if affiliation.get("membership_status") == "outsider":
-        return ""
+    if affiliation.get("membership_status") != "member":
+        return "", None
     org_name = norm_name(affiliation.get("org_name"))
     rank_name = norm_name(affiliation.get("rank"))
     if not org_name or not rank_name:
-        return ""
+        return "", None
     for org in _clean_org_items(organizations):
         names = {norm_name(org["name"]), *(norm_name(alias) for alias in org.get("aliases", []))}
         if org_name not in names:
@@ -1221,26 +1230,85 @@ def _rank_uniform_description(candidate: Dict[str, Any], organizations: Any) -> 
         uniform = next((item for item in org.get("rank_uniforms", [])
                         if norm_name(item.get("rank")) == rank_name), None)
         if uniform:
-            return "；".join(str(uniform.get(key) or "").strip() for key in (
+            desc = "；".join(str(uniform.get(key) or "").strip() for key in (
                 "palette", "fabric", "silhouette", "accessories",
             ) if str(uniform.get(key) or "").strip())
-    return ""
+            cos_uid = str(uniform.get("costume_look_uid") or "").strip() or None
+            return desc, cos_uid
+    return "", None
 
 
-def _name_index(reg: AssetRegistry) -> tuple[Dict[tuple[str, str], str], Dict[str, set[str]]]:
+def _rank_uniform_description(candidate: Dict[str, Any], organizations: Any) -> str:
+    return _rank_uniform_match(candidate, organizations)[0]
+
+
+def _is_casual_or_disguise(candidate: Dict[str, Any]) -> bool:
+    text = " ".join([
+        str(candidate.get("costume_canonical") or ""),
+        " ".join(str(x) for x in (candidate.get("transient_states") or [])),
+    ])
+    return bool(_CASUAL_OR_DISGUISE_RE.search(text))
+
+
+def _name_index(
+    reg: AssetRegistry,
+) -> tuple[
+    Dict[tuple[str, str], str],
+    Dict[tuple[str, str], List[str]],
+    Dict[tuple[str, str], List[str]],
+    Dict[str, set[str]],
+]:
+    """构建索引：exact（唯一真名/专属别名）、exact_all（同键全部候选）、epithet_index（泛指称谓）、cross。"""
     exact: Dict[tuple[str, str], str] = {}
+    exact_all: Dict[tuple[str, str], List[str]] = {}
+    epithet_index: Dict[tuple[str, str], List[str]] = {}
     cross: Dict[str, set[str]] = {}
-    for ident in sorted(reg.identities.values(), key=lambda item: item.base_code):
+    sorted_idents = sorted(reg.identities.values(), key=lambda item: item.base_code)
+    for ident in sorted_idents:
         if ident.status != "active" or ident.merged_into:
             continue
-        names = [ident.canonical_name] + [entry.text for entry in ident.names]
-        for text in names:
+        cn_text = str(ident.canonical_name or "").strip()
+        cn_key = asset_names.normalize_name(cn_text)
+        if cn_key:
+            cross.setdefault(cn_key, set()).add(ident.entity_id)
+            if ident.kind == "character" and asset_names.is_generic_epithet(cn_text):
+                ep_bucket = epithet_index.setdefault((ident.kind, cn_key), [])
+                if ident.entity_id not in ep_bucket:
+                    ep_bucket.append(ident.entity_id)
+            else:
+                exact.setdefault((ident.kind, cn_key), ident.entity_id)
+                all_bucket = exact_all.setdefault((ident.kind, cn_key), [])
+                if ident.entity_id not in all_bucket:
+                    all_bucket.append(ident.entity_id)
+        for entry in ident.names:
+            text = str(entry.text or "").strip()
             key = asset_names.normalize_name(text)
             if not key:
                 continue
-            exact.setdefault((ident.kind, key), ident.entity_id)
             cross.setdefault(key, set()).add(ident.entity_id)
-    return exact, cross
+            is_ep = entry.kind == "epithet" or (
+                ident.kind == "character" and asset_names.is_generic_epithet(text)
+            )
+            if is_ep:
+                ep_bucket = epithet_index.setdefault((ident.kind, key), [])
+                if ident.entity_id not in ep_bucket:
+                    ep_bucket.append(ident.entity_id)
+            elif entry.kind in ("canonical", "alias"):
+                exact.setdefault((ident.kind, key), ident.entity_id)
+                all_bucket = exact_all.setdefault((ident.kind, key), [])
+                if ident.entity_id not in all_bucket:
+                    all_bucket.append(ident.entity_id)
+    return exact, exact_all, epithet_index, cross
+
+
+def _is_real_name_bound(ident: Any) -> bool:
+    """判断身份是否已绑定过任意非泛指真名（canonical 或非泛指 alias）。"""
+    if not asset_names.is_generic_epithet(str(getattr(ident, "canonical_name", "") or "")):
+        return True
+    for entry in getattr(ident, "names", None) or ():
+        if entry.kind in ("canonical", "alias") and not asset_names.is_generic_epithet(entry.text):
+            return True
+    return False
 
 
 def _identity_chapters(reg: AssetRegistry, entity_id: str) -> set[int]:
@@ -1261,48 +1329,115 @@ def _find_extract_target(
     name: str,
     kind: str,
     exact: Dict[tuple[str, str], str],
+    exact_all: Dict[tuple[str, str], List[str]],
+    epithet_index: Dict[tuple[str, str], List[str]],
     cross: Dict[str, set[str]],
     aliases: Sequence[str] = (),
-) -> tuple[Optional[str], str]:
-    """返回 (目标 entity_id, 命中方式)。跨 kind 同名返回 (None, "cross_kind")。
+) -> tuple[Optional[str], str, List[str]]:
+    """返回 `(目标 entity_id, 命中方式, 冲突候选列表)`。
 
-    `aliases` 是**本次候选**的别名：第 1 章只有代称「黑衣人」，第 2 章真名「叶飞」
-    并以 `aliases=["黑衣人"]` 出现时，必须命中原身份，不能再发一张 CHR。
+    规则：
+    - A: `name` 为非泛指真名且唯一命中 `exact[(kind, normalized)]` → `(hit, "exact", [])`；
+    - B: `aliases` 跳过 `is_generic_epithet`；专属别名唯一命中且不冲突时 → `(hit, "alias", [])`，
+         若候选与目标均为不同非泛指真名或存在多个候选 → `(None, "ambiguous_alias", candidate_eids)`；
+    - C: `name` 为泛指称谓或 `aliases` 仅命中 `epithet_index` → 仅当满足四条安全转正条件时
+         返回 `(eid, "epithet_promote", [])`，否则返回 `(None, "epithet_collision", matched_eids)`，绝不静默合并。
     """
     normalized = asset_names.normalize_name(name)
     if not normalized:
-        return None, "empty"
-    hit = exact.get((kind, normalized))
-    if hit:
-        return hit, "exact"
+        return None, "empty", []
+    is_name_epithet = kind == "character" and asset_names.is_generic_epithet(name)
+
+    # 规则 A：非泛指真名优先查 exact
+    if not is_name_epithet:
+        hits = exact_all.get((kind, normalized)) or []
+        if len(hits) == 1:
+            return hits[0], "exact", []
+        if len(hits) > 1:
+            return None, "ambiguous_alias", list(hits)
+        hit = exact.get((kind, normalized))
+        if hit:
+            return hit, "exact", []
+
+    # 规则 B：仅专属别名（非泛指称谓）参与 alias 匹配
+    alias_hits: List[str] = []
     for alias in aliases or ():
+        if kind == "character" and asset_names.is_generic_epithet(alias):
+            continue
         alias_norm = asset_names.normalize_name(alias)
         if not alias_norm or alias_norm == normalized:
             continue
-        hit = exact.get((kind, alias_norm))
-        if hit:
-            return hit, "alias"
+        for eid in exact_all.get((kind, alias_norm)) or []:
+            if eid not in alias_hits:
+                alias_hits.append(eid)
+        if not exact_all.get((kind, alias_norm)):
+            hit = exact.get((kind, alias_norm))
+            if hit and hit not in alias_hits:
+                alias_hits.append(hit)
+    if alias_hits:
+        if len(alias_hits) == 1:
+            hit = alias_hits[0]
+            target_ident = reg.identities.get(hit)
+            if (
+                kind == "character"
+                and target_ident is not None
+                and not is_name_epithet
+                and not asset_names.is_generic_epithet(target_ident.canonical_name)
+                and asset_names.normalize_name(target_ident.canonical_name) != normalized
+            ):
+                return None, "ambiguous_alias", list(alias_hits)
+            return hit, "alias", []
+        return None, "ambiguous_alias", list(alias_hits)
+
+    # 规则 C：泛指称谓或仅命中 epithet_index 的别名
+    if is_name_epithet:
+        ep_hits = list(epithet_index.get((kind, normalized), []))
+        for alias in aliases or ():
+            alias_norm = asset_names.normalize_name(alias)
+            if not alias_norm:
+                continue
+            for eid in epithet_index.get((kind, alias_norm), []):
+                if eid not in ep_hits:
+                    ep_hits.append(eid)
+        if ep_hits:
+            return None, "epithet_collision", ep_hits
+        return None, "new", []
+
+    ep_hits = []
+    for alias in aliases or ():
+        alias_norm = asset_names.normalize_name(alias)
+        if not alias_norm:
+            continue
+        for eid in epithet_index.get((kind, alias_norm), []):
+            if eid not in ep_hits:
+                ep_hits.append(eid)
+    if ep_hits:
+        if len(ep_hits) == 1 and kind == "character":
+            cand_ident = reg.identities.get(ep_hits[0])
+            if (
+                cand_ident is not None
+                and asset_names.is_generic_epithet(cand_ident.canonical_name)
+                and not _is_real_name_bound(cand_ident)
+            ):
+                return ep_hits[0], "epithet_promote", []
+        return None, "epithet_collision", ep_hits
+
     if kind == "scene":
         family = _scene_family_base(name)
         if family != normalized:
             hit = exact.get(("scene", family))
             if hit:
-                return hit, "scene_family"
+                return hit, "scene_family", []
     other_ids = cross.get(normalized) or set()
     other_kinds = {reg.identities[eid].kind for eid in other_ids if eid in reg.identities}
     if other_kinds and kind not in other_kinds:
-        return None, "cross_kind"
-    return None, "new"
-
-
-_GENERIC_CHARACTER_NAME_RE = re.compile(
-    r"^(?:黑衣人|白衣人|蒙面人|神秘人|陌生人|少年|少女|老者|老人|男子|女子|大汉|"
-    r"中年人|青年人|来人|身影|人影|声音|路人|弟子|杂役弟子|护卫|侍卫|士兵|村民|掌柜)$")
+        return None, "cross_kind", []
+    return None, "new", []
 
 
 def _is_generic_character_name(name: str) -> bool:
     """没有揭示真名时的代称/身份标签，不应覆盖已经揭示的真名。"""
-    return bool(_GENERIC_CHARACTER_NAME_RE.match(norm_name(name)))
+    return asset_names.is_generic_epithet(name)
 
 
 def apply_extracted_assets(
@@ -1326,12 +1461,15 @@ def apply_extracted_assets(
     if reg.revision == 0 and not reg.identities:
         reg = asset_store.ensure_empty_v2(project)
 
-    exact, cross = _name_index(reg)
+    exact, exact_all, epithet_index, cross = _name_index(reg)
     ops: List[Dict[str, Any]] = []
     notes: List[str] = []
     created: List[Dict[str, Any]] = []
     removed: List[Dict[str, Any]] = []
     skipped: List[Dict[str, Any]] = []
+    pending_proposals: List[Proposal] = []
+    seen_proposal_keys: set[str] = set()
+    promoted_eids: set[str] = set()
     reserved_codes: set[str] = set()
     matched_eids: set[str] = set()
     processed: set[tuple[str, str]] = set()
@@ -1390,8 +1528,137 @@ def apply_extracted_assets(
             key = norm_name(alias)
             if key:
                 org_id_by_name[key] = org_id
-        ops.append({"op": "upsert_organization", "organization": pending_orgs[org_id]})
         notes.append("更新势力制式：%s（%s）" % (org_name, org_id))
+
+    # 为含有效制式描写的 OrganizationRankUniform 独立资产化生成 COS-NNN 并回填绑定
+    for org_id, org_obj in reg.organizations.items():
+        if org_id not in pending_orgs:
+            for u in org_obj.rank_uniforms:
+                desc_vals = [str(getattr(u, k, "") or "").strip() for k in ("palette", "fabric", "silhouette", "accessories")]
+                has_desc = sum(1 for v in desc_vals if v) >= 2 or any(len(v) >= 4 for v in desc_vals)
+                if has_desc and (not u.costume_entity_id or not u.costume_look_uid):
+                    pending_orgs[org_id] = org_obj.model_dump()
+                    break
+
+    costume_ops: List[Dict[str, Any]] = []
+    pending_costume_links: List[tuple[Dict[str, Any], str, str, str]] = []
+    planned_costume_by_norm: Dict[str, tuple[str, str]] = {}
+    if pending_orgs:
+        from studio_core import asset_prompt as _asset_prompt
+
+        for org_id, org_dict in pending_orgs.items():
+            org_insignia = str(org_dict.get("insignia") or "").strip()
+            for uniform in org_dict.get("rank_uniforms") or []:
+                if not isinstance(uniform, dict):
+                    continue
+                desc_vals = [
+                    str(uniform.get(k) or "").strip()
+                    for k in ("palette", "fabric", "silhouette", "accessories")
+                ]
+                if sum(1 for v in desc_vals if v) < 2 and not any(len(v) >= 4 for v in desc_vals):
+                    continue
+                if uniform.get("costume_entity_id") and uniform.get("costume_look_uid"):
+                    continue
+                rank_label = str(uniform.get("rank") or "").strip()
+                if not rank_label:
+                    continue
+                cos_name = f"{org_dict['name']}·{rank_label}制式"
+                cos_norm = asset_names.normalize_name(cos_name)
+                existing_eid = exact.get(("costume", cos_norm))
+                if existing_eid and existing_eid in reg.identities:
+                    base_cos_lk = next(
+                        (lk for lk in reg.looks.values()
+                         if lk.entity_id == existing_eid and lk.variant_type == "base" and lk.status == "active"),
+                        None,
+                    )
+                    if base_cos_lk is not None:
+                        uniform["costume_entity_id"] = existing_eid
+                        uniform["costume_look_uid"] = base_cos_lk.uid
+                        matched_eids.add(existing_eid)
+                        continue
+                if cos_norm in planned_costume_by_norm:
+                    planned_eid, planned_ref = planned_costume_by_norm[cos_norm]
+                    pending_costume_links.append((uniform, planned_eid, planned_ref, ""))
+                    continue
+
+                cos_base = _next_base_code_for_kind(reg, "costume", reserved_codes)
+                cos_eid = asset_codes.entity_id_for(cos_base)
+                cos_parts = [
+                    f"{lbl}：{uniform.get(k)}"
+                    for lbl, k in (
+                        ("配色", "palette"),
+                        ("面料", "fabric"),
+                        ("版型", "silhouette"),
+                        ("配饰", "accessories"),
+                    )
+                    if str(uniform.get(k) or "").strip()
+                ]
+                if org_insignia:
+                    cos_parts.append(f"徽记：{org_insignia}")
+                cos_design = "；".join(cos_parts)
+                cos_views = _asset_prompt.build_view_prompts_for_costume(
+                    cos_design, name=cos_name, project=project,
+                )
+                client_ref = f"cos_look:{cos_eid}"
+                costume_ops.append({
+                    "op": "add_identity",
+                    "entity_id": cos_eid,
+                    "base_code": cos_base,
+                    "kind": "costume",
+                    "canonical_name": cos_name,
+                    "names": [{
+                        "text": cos_name,
+                        "kind": "canonical",
+                        "source": "script",
+                        "chapter": target_chapter,
+                        "confirmed": True,
+                    }],
+                    "prompt_locks": {
+                        "outfit_form": cos_views["appearance"],
+                        "master_prompt": cos_views["appearance"],
+                        "view_prompts": cos_views,
+                        "prompt_version": "kernel-v2",
+                        "prompt_profile": "generic",
+                        "compile_status": "success",
+                        "fact_status": "script",
+                    },
+                })
+                costume_ops.append({
+                    "op": "add_look",
+                    "entity_id": cos_eid,
+                    "variant_type": "base",
+                    "label": "标准制式",
+                    "from": {"chapter": target_chapter, "segment": 1},
+                    "design_text": cos_design,
+                    "fact_status": "script",
+                    "client_ref": client_ref,
+                })
+                planned_costume_by_norm[cos_norm] = (cos_eid, client_ref)
+                pending_costume_links.append((uniform, cos_eid, client_ref, cos_base))
+                matched_eids.add(cos_eid)
+                created.append({"code": cos_base, "kind": "costume", "name": cos_name})
+                notes.append("新增制式服饰 %s %s" % (cos_base, cos_name))
+
+    if costume_ops:
+        cos_resp = asset_store.mutate_batch(
+            project,
+            expected_revision=reg.revision,
+            ops=costume_ops,
+            actor=actor,
+        )
+        uid_by_ref = {
+            str(row.get("client_ref")): str(row.get("look_uid"))
+            for row in (cos_resp.created or [])
+            if row.get("client_ref") and row.get("look_uid")
+        }
+        for uniform, cos_eid, client_ref, _cos_base in pending_costume_links:
+            uniform["costume_entity_id"] = cos_eid
+            uniform["costume_look_uid"] = uid_by_ref.get(client_ref)
+        reg = asset_store.load_registry(project, strict=False)
+        exact, exact_all, epithet_index, cross = _name_index(reg)
+
+    for org_id, org_dict in pending_orgs.items():
+        ops.append({"op": "upsert_organization", "organization": org_dict})
 
     scene_variant_seq: Dict[str, int] = {}
 
@@ -1597,9 +1864,11 @@ def apply_extracted_assets(
 
     candidates: List[Dict[str, Any]] = []
     batch_kinds: Dict[str, set[str]] = {}
-    all_organizations = [org.model_dump() for org in reg.organizations.values()] + list(
-        (extracted or {}).get("organizations") or []
-    )
+    all_organizations = list(pending_orgs.values()) + [
+        org.model_dump()
+        for org_id, org in reg.organizations.items()
+        if org_id not in pending_orgs
+    ]
     for kind, key in _GROUPS:
         raw_items = extracted.get(key) if isinstance(extracted, dict) else None
         if not isinstance(raw_items, list):
@@ -1611,10 +1880,13 @@ def apply_extracted_assets(
             if not name:
                 continue
             normalized = asset_names.normalize_name(name)
-            if not normalized or (kind, normalized) in processed:
+            is_ep_cand = kind == "character" and asset_names.is_generic_epithet(name)
+            if not normalized or (not is_ep_cand and (kind, normalized) in processed):
                 continue
-            processed.add((kind, normalized))
+            if not is_ep_cand:
+                processed.add((kind, normalized))
             source = str(item.get("source") or "rule").strip().lower() or "rule"
+            raw_evidence = str(item.get("evidence") or "").strip()
             cleaned_items = _clean_candidates([item], kind)
             if not cleaned_items:
                 continue
@@ -1622,22 +1894,37 @@ def apply_extracted_assets(
             name = item["name"]
             normalized = asset_names.normalize_name(name)
             aliases = list(item.get("aliases") or [])
-            target_eid, reason = _find_extract_target(
-                reg, name, kind, exact, cross, aliases=aliases)
+            target_eid, reason, collision_eids = _find_extract_target(
+                reg, name, kind, exact, exact_all, epithet_index, cross, aliases=aliases)
             if target_eid:
                 matched_eids.add(target_eid)
             description_item = dict(item)
+            costume_look_uid: Optional[str] = None
             if kind == "character":
-                uniform = _rank_uniform_description(item, all_organizations)
-                if uniform:
-                    description_item["costume_canonical"] = uniform
+                uniform_desc, matched_cos_uid = _rank_uniform_match(item, all_organizations)
+                if uniform_desc:
+                    personal_raw = str(item.get("costume_canonical") or "").strip()
+                    uniform_norm = norm_name(uniform_desc)
+                    extra_personal = [
+                        clause.strip()
+                        for clause in re.split(r"[；;，,]+", personal_raw)
+                        if clause.strip() and norm_name(clause.strip()) not in uniform_norm
+                    ]
+                    description_item["costume_canonical"] = (
+                        "；".join([uniform_desc, *extra_personal]) if extra_personal else uniform_desc
+                    )
+                if matched_cos_uid and not _is_casual_or_disguise(item):
+                    costume_look_uid = matched_cos_uid
             candidates.append({
                 "kind": kind,
                 "name": name,
                 "normalized": normalized,
                 "target_eid": target_eid,
                 "reason": reason,
+                "collision_eids": collision_eids,
+                "evidence": raw_evidence,
                 "aliases": aliases,
+                "costume_look_uid": costume_look_uid,
                 "description": _candidate_description(kind, description_item),
                 "state_cues": "；".join(item.get("transient_states") or []) if kind == "character" else "",
                 "prop_kind": item.get("prop_type", "") if kind == "prop" else "",
@@ -1708,21 +1995,27 @@ def apply_extracted_assets(
         if target_eid:
             ident = reg.identities[target_eid]
             canonical_norm = asset_names.normalize_name(ident.canonical_name)
-            # 第 1 章只有代称「黑衣人/少年」，本章真名「叶飞」并通过 aliases 带出旧代称：
-            # 同一身份内改名，旧代称降级别名；绝不新发 CHR 让同一人裂成两张卡。
+            # 仅当同时满足四条安全条件时才将旧泛指代称转正为真名：
+            # ① 原 canonical_name 为泛指称谓；② 新 name 非泛指称谓；
+            # ③ 代称在 epithet_index 中唯一命中（reason in ("alias", "epithet_promote")）；
+            # ④ 目标未被其他真名绑定。
             if (
                 kind == "character"
-                and candidate["reason"] == "alias"
+                and candidate["reason"] in ("alias", "epithet_promote")
                 and normalized != canonical_norm
-                and not _is_generic_character_name(name)
+                and not asset_names.is_generic_epithet(name)
+                and asset_names.is_generic_epithet(ident.canonical_name)
+                and target_eid not in promoted_eids
+                and not _is_real_name_bound(ident)
             ):
                 old_name = ident.canonical_name
+                old_kind = "epithet" if asset_names.is_generic_epithet(old_name) else "alias"
                 ops.append({
                     "op": "add_name",
                     "entity_id": target_eid,
                     "name": {
                         "text": old_name,
-                        "kind": "alias",
+                        "kind": old_kind,
                         "source": "script",
                         "chapter": target_chapter,
                         "confirmed": True,
@@ -1734,27 +2027,42 @@ def apply_extracted_assets(
                     "patch": {"canonical_name": name},
                 })
                 exact[(kind, normalized)] = target_eid
+                exact_all.setdefault((kind, normalized), []).append(target_eid)
                 cross.setdefault(normalized, set()).add(target_eid)
+                promoted_eids.add(target_eid)
                 canonical_norm = normalized
-                notes.append("角色改名：%s → %s（旧名保留为别名）" % (old_name, name))
+                notes.append("角色改名：%s → %s（旧名降级为 %s）" % (old_name, name, old_kind))
 
             aliases = [name] + list(candidate["aliases"])
             for alias in aliases:
                 alias_norm = asset_names.normalize_name(alias)
                 if not alias_norm or alias_norm == canonical_norm:
                     continue
+                alias_kind = (
+                    "epithet"
+                    if (kind == "character" and asset_names.is_generic_epithet(alias))
+                    else "alias"
+                )
                 ops.append({
                     "op": "add_name",
                     "entity_id": target_eid,
                     "name": {
                         "text": alias,
-                        "kind": "alias",
+                        "kind": alias_kind,
                         "source": "script",
                         "chapter": target_chapter,
                         "confirmed": False,
                     },
                 })
-                exact.setdefault((kind, alias_norm), target_eid)
+                if alias_kind == "epithet":
+                    ep_bucket = epithet_index.setdefault((kind, alias_norm), [])
+                    if target_eid not in ep_bucket:
+                        ep_bucket.append(target_eid)
+                else:
+                    exact.setdefault((kind, alias_norm), target_eid)
+                    all_bucket = exact_all.setdefault((kind, alias_norm), [])
+                    if target_eid not in all_bucket:
+                        all_bucket.append(target_eid)
                 cross.setdefault(alias_norm, set()).add(target_eid)
 
             ent_looks = [look for look in reg.looks.values() if look.entity_id == target_eid]
@@ -1764,7 +2072,7 @@ def apply_extracted_assets(
                 None,
             )
             if base_look is None:
-                ops.append({
+                add_lk_op: Dict[str, Any] = {
                     "op": "add_look",
                     "entity_id": target_eid,
                     "variant_type": "base",
@@ -1772,37 +2080,44 @@ def apply_extracted_assets(
                     "from": {"chapter": target_chapter, "segment": 1},
                     "design_text": candidate["description"],
                     "fact_status": "script",
-                })
+                }
+                if kind == "character" and candidate.get("costume_look_uid"):
+                    add_lk_op["costume_look_uid"] = candidate["costume_look_uid"]
+                ops.append(add_lk_op)
                 _look_label_set(target_eid).add(
                     asset_names.normalize_name("常服" if kind == "character"
                                                else ("主景" if kind == "scene" else "默认")))
-            elif candidate["description"] and (
-                force or not str(base_look.design_text or "").strip()
-            ) and base_look.fact_status != "confirmed":
-                ops.append({
-                    "op": "update_look",
-                    "look_uid": base_look.uid,
-                    "patch": {"design_text": candidate["description"]},
-                })
-                notes.append("刷新静态造型 %s：%s" % (target_eid, candidate["description"][:60]))
-            elif (
-                kind == "character"
-                and base_look is not None
-                and base_look.fact_status != "confirmed"
-                and candidate["description"]
-            ):
-                extra_clauses = _missing_appearance_clauses(str(base_look.design_text or ""), candidate["description"])
-                if extra_clauses:
+            else:
+                base_patch: Dict[str, Any] = {}
+                if candidate["description"] and (
+                    force or not str(base_look.design_text or "").strip()
+                ) and base_look.fact_status != "confirmed":
+                    base_patch["design_text"] = candidate["description"]
+                    notes.append("刷新静态造型 %s：%s" % (target_eid, candidate["description"][:60]))
+                elif (
+                    kind == "character"
+                    and base_look.fact_status != "confirmed"
+                    and candidate["description"]
+                ):
+                    extra_clauses = _missing_appearance_clauses(str(base_look.design_text or ""), candidate["description"])
+                    if extra_clauses:
+                        base_patch["design_text"] = _strip_transient_from_canonical(
+                            str(base_look.design_text or "").rstrip() + "；" + "；".join(extra_clauses)
+                        )
+                        notes.append("补写外观部位描写 %s：%s" % (target_eid, "；".join(extra_clauses)[:60]))
+                if (
+                    kind == "character"
+                    and candidate.get("costume_look_uid")
+                    and base_look.fact_status != "confirmed"
+                    and not getattr(base_look, "costume_look_uid", None)
+                ):
+                    base_patch["costume_look_uid"] = candidate["costume_look_uid"]
+                if base_patch:
                     ops.append({
                         "op": "update_look",
                         "look_uid": base_look.uid,
-                        "patch": {
-                            "design_text": _strip_transient_from_canonical(
-                                str(base_look.design_text or "").rstrip() + "；" + "；".join(extra_clauses)
-                            )
-                        },
+                        "patch": base_patch,
                     })
-                    notes.append("补写外观部位描写 %s：%s" % (target_eid, "；".join(extra_clauses)[:60]))
 
             if kind == "character":
                 affiliation = candidate.get("affiliation")
@@ -1859,9 +2174,14 @@ def apply_extracted_assets(
             "confirmed": True,
         }]
         if normalized != canonical_norm:
+            extra_kind = (
+                "epithet"
+                if (kind == "character" and asset_names.is_generic_epithet(name))
+                else "alias"
+            )
             names.append({
                 "text": name,
-                "kind": "alias",
+                "kind": extra_kind,
                 "source": "script",
                 "chapter": target_chapter,
                 "confirmed": False,
@@ -1869,9 +2189,14 @@ def apply_extracted_assets(
         for alias in candidate["aliases"]:
             alias_norm = asset_names.normalize_name(alias)
             if alias_norm and alias_norm != canonical_norm:
+                alias_kind = (
+                    "epithet"
+                    if (kind == "character" and asset_names.is_generic_epithet(alias))
+                    else "alias"
+                )
                 names.append({
                     "text": alias,
-                    "kind": "alias",
+                    "kind": alias_kind,
                     "source": "script",
                     "chapter": target_chapter,
                     "confirmed": False,
@@ -1898,7 +2223,7 @@ def apply_extracted_assets(
         elif kind == "scene" and candidate.get("scene_layout"):
             add_identity_payload["prompt_locks"] = {"scene_layout": candidate["scene_layout"]}
         ops.append(add_identity_payload)
-        ops.append({
+        new_base_look_op: Dict[str, Any] = {
             "op": "add_look",
             "entity_id": entity_id,
             "variant_type": "base",
@@ -1906,20 +2231,102 @@ def apply_extracted_assets(
             "from": {"chapter": target_chapter, "segment": 1},
             "design_text": candidate["description"],
             "fact_status": "script",
-        })
+        }
+        if kind == "character" and candidate.get("costume_look_uid"):
+            new_base_look_op["costume_look_uid"] = candidate["costume_look_uid"]
+        ops.append(new_base_look_op)
         if kind == "character":
             _emit_trait_ops(entity_id, candidate["traits"], target_chapter)
             _emit_mark_ops(entity_id, candidate["marks"], target_chapter)
         created.append({"code": base_code, "kind": kind, "name": canonical_name})
-        exact[(kind, canonical_norm)] = entity_id
-        exact.setdefault((kind, normalized), entity_id)
+
+        # 收集需要人工消歧的 merge Proposal（跨章冲突或同批新增间的泛指称谓/重名别名碰撞）
+        collision_eids = list(candidate.get("collision_eids") or [])
+        if kind == "character":
+            if asset_names.is_generic_epithet(canonical_name):
+                for prev_eid in epithet_index.get((kind, canonical_norm), []):
+                    if prev_eid != entity_id and prev_eid not in collision_eids:
+                        collision_eids.append(prev_eid)
+            for alias in candidate["aliases"]:
+                alias_norm = asset_names.normalize_name(alias)
+                if not alias_norm:
+                    continue
+                if asset_names.is_generic_epithet(alias):
+                    for prev_eid in epithet_index.get((kind, alias_norm), []):
+                        if prev_eid != entity_id and prev_eid not in collision_eids:
+                            collision_eids.append(prev_eid)
+                else:
+                    for prev_eid in exact_all.get((kind, alias_norm), []):
+                        if prev_eid != entity_id and prev_eid not in collision_eids:
+                            collision_eids.append(prev_eid)
+
+        if collision_eids:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            gid = compute_group_id("merge", target_chapter, canonical_name)
+            ev_text = str(candidate.get("evidence") or "").strip() or (
+                f"第 {target_chapter} 章「{canonical_name}」与已有角色存在同名别名/泛指称谓碰撞"
+            )
+            for other_eid in collision_eids:
+                other_ident = reg.identities.get(other_eid)
+                if other_ident and entity_id in (other_ident.distinct_from or []):
+                    continue
+                other_name = other_ident.canonical_name if other_ident else other_eid
+                prop_payload = {
+                    "source_entity_id": entity_id,
+                    "target_entity_id": other_eid,
+                    "cast_choice": "target",
+                    "canonical_name": f"{canonical_name} ⇄ {other_name}",
+                    "source_name": canonical_name,
+                    "target_name": other_name,
+                    "reason": candidate["reason"] if candidate["reason"] != "new" else "epithet_collision",
+                    "chapter": target_chapter,
+                }
+                pkey = compute_proposal_key(
+                    "merge", target_chapter, 1, f"{entity_id}->{other_eid}", None, prop_payload
+                )
+                if pkey in seen_proposal_keys:
+                    continue
+                seen_proposal_keys.add(pkey)
+                pending_proposals.append(
+                    Proposal(
+                        proposal_id=f"PROP-{pkey[3:]}",
+                        proposal_key=pkey,
+                        kind="merge",
+                        status="proposed",
+                        payload=prop_payload,
+                        evidence=ev_text,
+                        confidence=0.5,
+                        group_id=gid,
+                        created_at=now_iso,
+                    )
+                )
+
+        if kind == "character" and asset_names.is_generic_epithet(canonical_name):
+            ep_bucket = epithet_index.setdefault((kind, canonical_norm), [])
+            if entity_id not in ep_bucket:
+                ep_bucket.append(entity_id)
+        else:
+            exact[(kind, canonical_norm)] = entity_id
+            exact.setdefault((kind, normalized), entity_id)
+            all_bucket = exact_all.setdefault((kind, canonical_norm), [])
+            if entity_id not in all_bucket:
+                all_bucket.append(entity_id)
         cross.setdefault(canonical_norm, set()).add(entity_id)
         cross.setdefault(normalized, set()).add(entity_id)
         for alias in candidate["aliases"]:
             alias_norm = asset_names.normalize_name(alias)
-            if alias_norm:
+            if not alias_norm:
+                continue
+            if kind == "character" and asset_names.is_generic_epithet(alias):
+                ep_bucket = epithet_index.setdefault((kind, alias_norm), [])
+                if entity_id not in ep_bucket:
+                    ep_bucket.append(entity_id)
+            else:
                 exact.setdefault((kind, alias_norm), entity_id)
-                cross.setdefault(alias_norm, set()).add(entity_id)
+                all_bucket = exact_all.setdefault((kind, alias_norm), [])
+                if entity_id not in all_bucket:
+                    all_bucket.append(entity_id)
+            cross.setdefault(alias_norm, set()).add(entity_id)
         notes.append("新增 %s %s" % (base_code, canonical_name))
 
     revision = int(reg.revision)
@@ -1937,6 +2344,7 @@ def apply_extracted_assets(
         "removed": removed,
         "skipped": skipped,
         "notes": notes,
+        "pending_proposals": pending_proposals,
     }
 
 

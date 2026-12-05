@@ -16,7 +16,7 @@ import sys
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-from studio_core import asset_codes, asset_store, video_model
+from studio_core import asset_codes, asset_names, asset_store, video_model
 from studio_core.asset_manager import list_assets
 from studio_core.style_lock import parse_lock, read_style_block
 from studio_core.drama_format import MEDIA_SURFACE
@@ -567,10 +567,20 @@ def _speaker_aliases(item: Dict[str, Any]) -> List[str]:
     out: List[str] = []
     for alias in aliases:
         if isinstance(alias, dict):
+            if alias.get("kind") == "epithet":
+                continue
             alias = alias.get("text") or alias.get("name") or alias.get("alias")
+        else:
+            kind_attr = getattr(alias, "kind", None)
+            if kind_attr == "epithet":
+                continue
+            text_attr = getattr(alias, "text", None)
+            if text_attr is not None:
+                alias = text_attr
         text = str(alias or "").strip()
-        if text:
-            out.append(text)
+        if not text or asset_names.is_generic_epithet(text):
+            continue
+        out.append(text)
     return out
 
 
@@ -610,9 +620,13 @@ def _find_speaker_code(
     return ""
 
 
-def _speaker_name_matches(item: Dict[str, Any], normalized_name: str) -> bool:
-    names = [str(item.get("name") or ""), *_speaker_aliases(item)]
-    return any(_normalize_speaker_name(name) == normalized_name for name in names if name)
+def _speaker_name_matches(item: Dict[str, Any], normalized_name: str, *, include_epithets: bool = True) -> bool:
+    item_name = str(item.get("name") or "")
+    candidates: List[str] = []
+    if item_name and (include_epithets or not asset_names.is_generic_epithet(item_name)):
+        candidates.append(item_name)
+    candidates.extend(_speaker_aliases(item))
+    return any(_normalize_speaker_name(name) == normalized_name for name in candidates if name)
 
 
 def resolve_dialogue_speaker(
@@ -627,22 +641,47 @@ def resolve_dialogue_speaker(
 
     speaker_name = _normalize_speaker_name(dialogue.get("speaker") or "")
     if speaker_name:
+        subj_matches: List[str] = []
         for subject in subjects:
-            if isinstance(subject, dict) and _speaker_name_matches(subject, speaker_name):
-                code = _subject_code(subject)
-                if code:
-                    return code, None
+            if isinstance(subject, dict) and _speaker_name_matches(subject, speaker_name, include_epithets=True):
+                subj_code = _subject_code(subject)
+                if subj_code and subj_code not in subj_matches:
+                    subj_matches.append(subj_code)
+        if len(subj_matches) == 1:
+            return subj_matches[0], None
+        if len(subj_matches) > 1:
+            return "", "ambiguous"
+
+        if asset_names.is_generic_epithet(speaker_name):
+            return "", "ambiguous_epithet"
+
         entries = sorted(
             asset_map.items(),
             key=lambda item: 0 if _asset_kind(str(item[0]), item[1]) == "character" else 1,
         )
+        matched_codes: List[str] = []
+        matched_bases: set[str] = set()
         for key, entry in entries:
-            if not isinstance(entry, dict) or not _speaker_name_matches(entry, speaker_name):
+            if not isinstance(entry, dict):
                 continue
-            code = _subject_code({
+            if _asset_kind(str(key), entry) == "costume":
+                continue
+            if not _speaker_name_matches(entry, speaker_name, include_epithets=False):
+                continue
+            resolved_code = _subject_code({
                 "look_id": entry.get("look_id") or entry.get("code") or key,
             }) or str(key).strip().upper()
-            return code, None
+            try:
+                _eid, base, _vt, _n = asset_codes.normalize(resolved_code)
+            except ValueError:
+                base = resolved_code
+            matched_bases.add(base)
+            if resolved_code not in matched_codes:
+                matched_codes.append(resolved_code)
+        if len(matched_bases) == 1 and matched_codes:
+            return matched_codes[0], None
+        if len(matched_bases) > 1:
+            return "", "ambiguous"
     return "", "unparsed"
 
 
@@ -2621,32 +2660,133 @@ _BATCH_COVERAGE_RATIO = 0.75
 _SCENE_LINE_RE = re.compile(r"^【场景")
 
 
-def split_script_into_batches(script_content: str, max_scenes: int = 2, max_batches: int = 8) -> List[str]:
-    """按剧本【场景】行把整章剧本切成批次文本（C-BATCH@1 纯函数，R2）。
+def _split_oversized_scene_block(
+    scene_block: str,
+    *,
+    max_chars: int,
+    max_shots: int,
+) -> List[str]:
+    """当单个【场景】块超过 max_chars 或 max_shots 时，按【镜 N】边界切分并保留场景头行。"""
+    lines = scene_block.splitlines(keepends=True)
+    if not lines:
+        return [scene_block]
+    has_scene_header = bool(_SCENE_LINE_RE.match(lines[0].replace("*", "").strip()))
+    scene_header = lines[0] if has_scene_header else ""
+    body_lines = lines[1:] if has_scene_header else lines
+    shot_indices = [
+        i for i, ln in enumerate(body_lines)
+        if _BATCH_SHOT_LINE_RE.match(ln.replace("*", "").strip())
+    ]
+    if len(shot_indices) <= 1:
+        return [scene_block]
 
-    - 场次数 ≤ 4 → 整章单批返回 [script_content]（行为与不分批现状等价）；
-    - 场次数 > 4 → 每批 ≤ max_scenes 个场景、批数 ≤ max_batches，放不下的场景并入末批；
-    - 章头（「## 第 N 章」标题与首个场景行前的说明行）归第 1 批；
-    - 无场景行（含空剧本）视为 0 场次走单批分支，整篇作为一批返回。
+    # intro lines before first shot attach to the first shot unit
+    units: List[str] = []
+    first_start = 0
+    for idx, start in enumerate(shot_indices):
+        end = shot_indices[idx + 1] if idx + 1 < len(shot_indices) else len(body_lines)
+        unit_start = first_start if idx == 0 else start
+        units.append("".join(body_lines[unit_start:end]))
+
+    chunks: List[str] = []
+    cur_units: List[str] = []
+    cur_chars = len(scene_header)
+    for unit in units:
+        u_len = len(unit)
+        if cur_units and (len(cur_units) + 1 > max_shots or cur_chars + u_len > max_chars):
+            chunks.append(scene_header + "".join(cur_units))
+            cur_units = [unit]
+            cur_chars = len(scene_header) + u_len
+        else:
+            cur_units.append(unit)
+            cur_chars += u_len
+    if cur_units:
+        chunks.append(scene_header + "".join(cur_units))
+    return chunks or [scene_block]
+
+
+def split_script_into_batches(
+    script_content: str,
+    max_scenes: int = 2,
+    max_batches: int = 8,
+    max_chars: int = 2400,
+    max_shots: int = 18,
+) -> List[str]:
+    """按剧本【场景】行与【镜 N】边界把整章剧本切成批次文本（C-BATCH@1 纯函数，R2）。
+
+    - 小剧本（场次数 ≤ 4 且总字数 ≤ max_chars 且镜头数 ≤ max_shots）→ 整章单批返回；
+    - 超长单场或少场景剧本超过 max_chars / max_shots → 按【镜 N】边界安全切分并在每批保留所属【场景】行；
+    - 多场次（> 4）→ 每批 ≤ max_scenes 个场景、批数 ≤ max_batches，超长场景先按镜头切分。
     """
     text = script_content or ""
     lines = text.splitlines(keepends=True)
     scene_idx = [i for i, ln in enumerate(lines) if _SCENE_LINE_RE.match(ln.replace("*", "").strip())]
-    if len(scene_idx) <= 4:
+    shot_idx = [i for i, ln in enumerate(lines) if _BATCH_SHOT_LINE_RE.match(ln.replace("*", "").strip())]
+    mc = max(200, int(max_chars))
+    mshots = max(1, int(max_shots))
+    if len(scene_idx) <= 4 and len(text) <= mc and len(shot_idx) <= mshots:
         return [text]
-    head = "".join(lines[:scene_idx[0]])
-    bounds = scene_idx + [len(lines)]
-    blocks = ["".join(lines[bounds[k]:bounds[k + 1]]) for k in range(len(scene_idx))]
-    n = len(blocks)
-    ms, mb = max(1, max_scenes), max(1, max_batches)
-    n_batches = min((n + ms - 1) // ms, mb)
+
+    head = "".join(lines[:scene_idx[0]]) if scene_idx else ""
+    if scene_idx:
+        bounds = scene_idx + [len(lines)]
+        raw_blocks = ["".join(lines[bounds[k]:bounds[k + 1]]) for k in range(len(scene_idx))]
+    else:
+        raw_blocks = [text]
+
+    chunks: List[tuple[int, str]] = []
+    for scene_no, block in enumerate(raw_blocks):
+        b_shots = sum(
+            1 for ln in block.splitlines()
+            if _BATCH_SHOT_LINE_RE.match(ln.replace("*", "").strip())
+        )
+        if len(block) > mc or b_shots > mshots:
+            for sub in _split_oversized_scene_block(block, max_chars=mc, max_shots=mshots):
+                chunks.append((scene_no, sub))
+        else:
+            chunks.append((scene_no, block))
+
+    ms = max(1, int(max_scenes))
+    mb = max(1, int(max_batches))
     batches: List[str] = []
-    pos = 0
-    for b in range(n_batches):
-        take = (n - pos) if b == n_batches - 1 else ms
-        batches.append((head if b == 0 else "") + "".join(blocks[pos:pos + take]))
-        pos += take
-    return batches
+    cur_parts: List[str] = []
+    cur_scenes: set[int] = set()
+    cur_chars = len(head)
+    cur_shots = 0
+
+    for scene_no, chunk_text in chunks:
+        c_shots = sum(
+            1 for ln in chunk_text.splitlines()
+            if _BATCH_SHOT_LINE_RE.match(ln.replace("*", "").strip())
+        )
+        c_len = len(chunk_text)
+        next_scenes = cur_scenes | {scene_no}
+        would_exceed = (
+            bool(cur_parts)
+            and (
+                len(next_scenes) > ms
+                or cur_chars + c_len > mc
+                or cur_shots + c_shots > mshots
+                or (scene_no in cur_scenes)
+            )
+        )
+        if would_exceed and len(batches) + 1 < mb:
+            prefix = head if not batches else ""
+            batches.append(prefix + "".join(cur_parts))
+            cur_parts = [chunk_text]
+            cur_scenes = {scene_no}
+            cur_chars = c_len
+            cur_shots = c_shots
+        else:
+            cur_parts.append(chunk_text)
+            cur_scenes = next_scenes
+            cur_chars += c_len
+            cur_shots += c_shots
+
+    if cur_parts:
+        prefix = head if not batches else ""
+        batches.append(prefix + "".join(cur_parts))
+    return batches or [text]
 
 
 def batch_coverage_gate(data: Dict[str, Any], batch_script: str, project_dir: Optional[str] = None) -> List[Tuple[str, str]]:

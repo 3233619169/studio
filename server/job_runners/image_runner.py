@@ -85,6 +85,14 @@ def _first_reference_data_uri(
     return None
 
 
+def _dedup_uris(uris: Sequence[Optional[str]]) -> List[str]:
+    out: List[str] = []
+    for uri in uris:
+        if uri and uri not in out:
+            out.append(uri)
+    return out
+
+
 def _resolve_reference_data_uris(project_dir: str, look_uid: str, role: str, kind: str) -> List[str]:
     from studio_core import asset_media, asset_prompt, asset_store
 
@@ -95,6 +103,24 @@ def _resolve_reference_data_uris(project_dir: str, look_uid: str, role: str, kin
         return []
     hero_role = asset_prompt.hero_role_for_kind(kind)
 
+    costume_uris: List[str] = []
+    costume_uid = getattr(lk, "costume_look_uid", None)
+    if kind == "character" and costume_uid:
+        if role == "back":
+            cos_uri = _best_reference_data_uri(project_dir, idx, costume_uid, "back") or _best_reference_data_uri(
+                project_dir, idx, costume_uid, "appearance"
+            )
+        else:
+            cos_uri = _best_reference_data_uri(project_dir, idx, costume_uid, "appearance")
+        if cos_uri:
+            costume_uris.append(cos_uri)
+        else:
+            logger.info(
+                "角色造型 %s 绑定了制式服饰 %s，但该服饰尚无可用母图，本次仅用文本约束生成",
+                look_uid,
+                costume_uid,
+            )
+
     if kind == "character" and role in ("back", "side"):
         # 全身衍生视角统一双参考：半身母图锁脸，正面全身锁服制/衣摆/鞋履。
         # 半身图没有下半身，单参考时模型只能编造裤装与鞋——与 back 同源的信息量缺口。
@@ -104,7 +130,9 @@ def _resolve_reference_data_uris(project_dir: str, look_uid: str, role: str, kin
         full_body = _first_reference_data_uri(
             project_dir, idx, [look_uid, lk.parent_uid], "full_body_proportion",
         )
-        return [uri for uri in (appearance, full_body) if uri]
+        if not appearance or not full_body:
+            return [uri for uri in (appearance, full_body) if uri]
+        return _dedup_uris([appearance, full_body, *costume_uris])
 
     if kind == "character" and role == "full_body_proportion" and lk.variant_type != "base":
         appearance = _first_reference_data_uri(
@@ -113,20 +141,20 @@ def _resolve_reference_data_uris(project_dir: str, look_uid: str, role: str, kin
         parent_full_body = _first_reference_data_uri(
             project_dir, idx, [lk.parent_uid], "full_body_proportion",
         )
-        return [uri for uri in (appearance, parent_full_body) if uri]
+        return _dedup_uris([appearance, parent_full_body, *costume_uris])
 
     if role == hero_role:
         if lk.variant_type == "base":
-            return []
+            return list(costume_uris)
         uri = _first_reference_data_uri(
             project_dir, idx, [lk.face_ref_uid, lk.parent_uid], hero_role,
         )
-        return [uri] if uri else []
+        return _dedup_uris([uri, *costume_uris])
 
     uri = _first_reference_data_uri(
         project_dir, idx, [look_uid, lk.face_ref_uid, lk.parent_uid], hero_role,
     )
-    return [uri] if uri else []
+    return _dedup_uris([uri, *costume_uris])
 
 
 @register_handler("asset_image")

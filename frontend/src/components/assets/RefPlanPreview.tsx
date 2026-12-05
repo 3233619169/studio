@@ -47,6 +47,7 @@ export interface RefPlanPreviewSlot {
   look_id: string | null
   role: MediaRole
   lineage: "parent" | "face_ref" | null
+  costume_look_uid?: string | null
   media_id: string
   version: number
   video_ready: boolean
@@ -105,6 +106,7 @@ export function deriveRefPlanPreview(
             look_id: member.lookId,
             role,
             lineage: member.lineage,
+            costume_look_uid: look.costume_look_uid ?? null,
             media_id: entry.media_id,
             version: entry.version,
             video_ready: Boolean(entry.video_ready),
@@ -210,6 +212,11 @@ export function RefPlanPreview({
               {slot.lineage ? (
                 <Badge variant="info" size="sm">
                   {slot.lineage}
+                </Badge>
+              ) : null}
+              {slot.costume_look_uid ? (
+                <Badge variant="outline" size="sm" className="font-mono">
+                  {`服饰 ${slot.costume_look_uid}`}
                 </Badge>
               ) : null}
               <span className="font-mono text-muted-foreground">{`v${slot.version}`}</span>

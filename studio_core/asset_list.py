@@ -43,12 +43,12 @@ CODE_RE = re.compile(r"^(CHR|SCN|PRP|GRP)-(\d{3})(-S(\d+))?$")
 CODE_LIKE_RE = re.compile(r"^[A-Z]{2,5}-\d{1,4}(-S\d+)?$")
 # `GRP-` 是群像资产卡（家丁/弟子/侍卫队）：和角色一样「锁长相、跨段复用」，只是不指定个体。
 # 它必须进清单，否则接线单的 GRP 行迁移不进来、发号也接不上（asset-prompts.md §六 图号约定）。
-KIND_OF_PREFIX = {"CHR": "character", "SCN": "scene", "PRP": "prop", "GRP": "group"}
+KIND_OF_PREFIX = {"CHR": "character", "SCN": "scene", "PRP": "prop", "GRP": "group", "COS": "costume"}
 PREFIX_OF_KIND = {v: k for k, v in KIND_OF_PREFIX.items()}
 # 群像排在角色之后、场景之前：它是「人物类」资产（锁长相、按身份复用），
 # 与角色卡一起看更顺；scene/prop 之间的相对次序不变（1→2、2→3，不改变既有排序语义）。
-KIND_ORDER = {"character": 0, "group": 1, "scene": 2, "prop": 3}
-DEFAULT_PURPOSE = {"character": "角色", "scene": "场景", "prop": "道具", "group": "群像"}
+KIND_ORDER = {"character": 0, "group": 1, "costume": 2, "scene": 3, "prop": 4}
+DEFAULT_PURPOSE = {"character": "角色", "scene": "场景", "prop": "道具", "group": "群像", "costume": "服饰"}
 
 # 接线单「只控制什么 / 不控制什么」两列的按类型默认值（数据字段为空时兜底）。
 # 这是**投影默认值**，不是硬编码在渲染器里的常量：清单条目上的同名字段一旦有值就覆盖它。
@@ -57,12 +57,14 @@ DEFAULT_CONTROLS = {
     "scene": "空间结构、固定物件位置、光源方向",
     "prop": "外观、材质、颜色、尺寸",
     "group": "统一制式、人数上限、配色与年龄段",
+    "costume": "剪裁版型、配色、面料纹理、宗门徽记",
 }
 DEFAULT_NOT_CONTROLS = {
     "character": "姿态、表情、景别、光照",
     "scene": "人物、剧情动作、雾浓度与天气",
     "prop": "手持方式、光效、人物",
     "group": "个体长相、具体站位、表情动作",
+    "costume": "人物五官、发型、肤色、手脚、背景杂物",
 }
 ALLOWED_SOURCES = ("rule", "model", "manual")
 
@@ -425,6 +427,7 @@ def is_referenced(data: Mapping[str, Any], chapter: Any) -> bool:
 STALE_DIR = ".studio"
 STALE_FILENAME = "storyboard-stale.json"
 STALE_REASON_ASSETS = "assets_changed"
+STALE_REASON_SCRIPT = "script_updated"
 
 
 def _stale_path(project: str) -> str:
@@ -501,19 +504,55 @@ def _save_stale(project: str, entries: Dict[int, Dict[str, Any]]) -> None:
 
 
 def stale_view(project: str) -> Dict[str, Any]:
-    """接口用形状：只回仍在磁盘上真存在的分镜章，避免名单与文件脱节。"""
+    """接口用形状：只回仍在磁盘上真存在的分镜章（或脚本更新触发的资产失效章）。"""
     entries = load_stale(project)
     existing = set(_storyboard_chapters(project))
-    return {str(chapter): entry for chapter, entry in entries.items() if chapter in existing}
+    return {
+        str(chapter): entry
+        for chapter, entry in entries.items()
+        if chapter in existing or entry.get("reason") == STALE_REASON_SCRIPT
+    }
 
 
-def mark_stale(project: str, chapter: Any, revision: Any = 0) -> Optional[Dict[str, Any]]:
-    """本章已有分镜且资产内容变了 → 落失效标记并返回该条；没有分镜返回 None。"""
+def _has_chapter_asset_projection(project: str, chapter: int) -> bool:
+    path = asset_store.registry_path(project)
+    if not os.path.isfile(path):
+        return False
+    try:
+        reg = asset_store.load_registry(project, strict=False)
+    except Exception:
+        return False
+    if not reg.identities:
+        return False
+    for ident in reg.identities.values():
+        if ident.status != "active" or ident.merged_into:
+            continue
+        if any(int(n.chapter or 0) == chapter for n in ident.names):
+            return True
+    for lk in reg.looks.values():
+        if lk.status != "retired" and lk.from_point and int(lk.from_point.chapter or 0) == chapter:
+            return True
+    return False
+
+
+def mark_stale(
+    project: str,
+    chapter: Any,
+    revision: Any = 0,
+    *,
+    reason: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """本章已有分镜（或显式 reason 且存在资产投影）→ 落失效标记并返回该条；否则返回 None。"""
     n = _as_positive_int(chapter)
-    if n is None or n not in _storyboard_chapters(project):
+    if n is None:
         return None
-    entry = {"shots": storyboard_shot_count(project, n),
-             "reason": STALE_REASON_ASSETS,
+    has_storyboard = n in _storyboard_chapters(project)
+    if not has_storyboard:
+        if reason is None or not _has_chapter_asset_projection(project, n):
+            return None
+    resolved_reason = str(reason or "").strip() or STALE_REASON_ASSETS
+    entry = {"shots": storyboard_shot_count(project, n) if has_storyboard else 0,
+             "reason": resolved_reason,
              "asset_revision": int(revision or 0),
              "marked_at": datetime.now().isoformat(timespec="seconds")}
     entries = load_stale(project)

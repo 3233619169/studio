@@ -918,6 +918,33 @@ def _storyboard_character_asset_context(project_dir: Optional[str]) -> str:
     )
 
 
+def _prev_batch_tail_anchor(prev_data: Optional[Dict[str, Any]]) -> str:
+    """提取上一批最后一个镜头的紧凑承接摘要（≤ 120 字），防止跨批动作与空间轴线断裂。"""
+    if not isinstance(prev_data, dict):
+        return ""
+    segments = [s for s in (prev_data.get("segments") or []) if isinstance(s, dict)]
+    if not segments:
+        return ""
+    last_seg = segments[-1]
+    shots = [sh for sh in (last_seg.get("shots") or []) if isinstance(sh, dict)]
+    if not shots:
+        return ""
+    last_shot = shots[-1]
+    size = str(last_shot.get("size") or "").strip() or "中景"
+    move = str(last_shot.get("move") or "").strip() or "固定"
+    subjects = "、".join(
+        str(s.get("name") or "").strip()
+        for s in (last_seg.get("subjects") or [])
+        if isinstance(s, dict) and str(s.get("name") or "").strip()
+    )
+    action = str(last_shot.get("script_action") or last_shot.get("action") or "").strip()
+    emotion = str(last_shot.get("emotion") or last_seg.get("summary_cn") or "").strip()
+    body = f"{size}/{move}｜角色:{subjects or '见上段'}｜落点:{action}｜情绪:{emotion}"
+    prefix = "【上批尾镜承接】"
+    max_body = 120 - len(prefix)
+    return prefix + body[:max_body]
+
+
 async def run_storyboard_batches(
     batches: List[str],
     sys_prompt: str,
@@ -960,10 +987,12 @@ async def run_storyboard_batches(
     for i, batch_text in enumerate(batches, 1):
         validate_fn.batch_is_final = (i == total)
         yield ("batch", {"index": i, "total": total, "message": f"第 {i}/{total} 批分镜生成中"})
+        tail_anchor = _prev_batch_tail_anchor(batch_data_list[-1]) if i >= 2 and batch_data_list else ""
         prompt = "\n\n".join(
             part for part in (
                 asset_context,
                 base_prompt,
+                tail_anchor,
                 f"【本批剧本（共 {total} 批之第 {i} 批）】\n{batch_text}",
             ) if part
         )

@@ -2,7 +2,7 @@ import * as React from "react"
 import { Building2, ChevronDown, ChevronUp, Film, Layers, Pencil, Plus, Sparkles, User } from "lucide-react"
 import { toast } from "@/components/ui/sonner"
 
-import { api } from "@/api/actions"
+import { api, mediaObjectUrl } from "@/api/actions"
 import { IdentityEditorDialog } from "@/components/assets/IdentityEditorDialog"
 import { LookEditorDialog } from "@/components/assets/LookEditorDialog"
 import { MediaGrid } from "@/components/assets/MediaGrid"
@@ -139,12 +139,113 @@ export function AssetRegistryTabs({
   const [organizationEditorOpen, setOrganizationEditorOpen] = React.useState(false)
   const [organizationForm, setOrganizationForm] = React.useState<OrganizationFormState>(EMPTY_ORGANIZATION_FORM)
   const [organizationBusy, setOrganizationBusy] = React.useState(false)
+  const [kindFilter, setKindFilter] = React.useState<"all" | RegistryIdentity["kind"]>("all")
+  const [bindingUniformKey, setBindingUniformKey] = React.useState<string | null>(null)
+
+  const filteredIdentities = React.useMemo(
+    () =>
+      kindFilter === "all"
+        ? identities
+        : identities.filter((id) => id.kind === kindFilter),
+    [identities, kindFilter],
+  )
 
   const selectedIdentity = React.useMemo(
     () =>
-      identities.find((id) => id.entity_id === selectedEntityId) || identities[0] || null,
-    [identities, selectedEntityId],
+      filteredIdentities.find((id) => id.entity_id === selectedEntityId) ||
+      filteredIdentities[0] ||
+      identities.find((id) => id.entity_id === selectedEntityId) ||
+      identities[0] ||
+      null,
+    [filteredIdentities, identities, selectedEntityId],
   )
+
+  const identityById = React.useMemo(
+    () => new Map(identities.map((id) => [id.entity_id, id])),
+    [identities],
+  )
+
+  const lookByUid = React.useMemo(
+    () => new Map(looks.map((lk) => [lk.uid, lk])),
+    [looks],
+  )
+
+  const createAndBindCostume = async (
+    organization: RegistryOrganization,
+    uniform: RegistryOrganizationRankUniform,
+  ) => {
+    const key = `${organization.org_id}:${uniform.rank}`
+    setBindingUniformKey(key)
+    try {
+      const maxNo = identities.reduce((max, id) => {
+        const m = /^COS-(\d+)$/.exec(id.base_code)
+        return m ? Math.max(max, Number(m[1])) : max
+      }, 0)
+      const cosCode = `COS-${String(maxNo + 1).padStart(3, "0")}`
+      const cosEntityId = `ENT-${cosCode}`
+      const cosName = `${organization.name}·${uniform.rank}制式`
+      const cosDesign = [
+        uniform.palette ? `配色：${uniform.palette}` : "",
+        uniform.fabric ? `面料：${uniform.fabric}` : "",
+        uniform.silhouette ? `版型：${uniform.silhouette}` : "",
+        uniform.accessories ? `配饰：${uniform.accessories}` : "",
+        organization.insignia ? `徽记：${organization.insignia}` : "",
+      ]
+        .filter(Boolean)
+        .join("；")
+      const createdRes = await api.mutateAssets(project, {
+        expected_revision: revision,
+        ops: [
+          {
+            op: "add_identity",
+            entity_id: cosEntityId,
+            base_code: cosCode,
+            kind: "costume",
+            canonical_name: cosName,
+          },
+          {
+            op: "add_look",
+            entity_id: cosEntityId,
+            variant_type: "base",
+            label: "标准制式",
+            from: { chapter: 1, segment: 1 },
+            design_text: cosDesign,
+            fact_status: "script",
+          },
+        ],
+      })
+      const rawLookUid = (createdRes.created ?? []).find((item) => typeof item.look_uid === "string")?.look_uid
+      const createdLookUid: string | null = typeof rawLookUid === "string" ? rawLookUid : null
+      await api.mutateAssets(project, {
+        expected_revision: createdRes.revision,
+        ops: [
+          {
+            op: "upsert_organization",
+            organization: {
+              ...organization,
+              rank_uniforms: (organization.rank_uniforms ?? []).map((row) =>
+                row.rank === uniform.rank
+                  ? {
+                      ...row,
+                      costume_entity_id: cosEntityId,
+                      costume_look_uid: createdLookUid,
+                    }
+                  : row,
+              ),
+            },
+          },
+        ],
+      })
+      toast.success(`已创建并绑定服饰资产 ${cosCode}（${cosName}）`)
+      setKindFilter("all")
+      setSelectedEntityId(cosEntityId)
+      await onRefresh?.()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "生成/绑定服饰资产失败")
+    } finally {
+      setBindingUniformKey(null)
+    }
+  }
 
   const looksByEntity = React.useMemo(() => {
     const map = new Map<string, RegistryLook[]>()
@@ -302,7 +403,29 @@ export function AssetRegistryTabs({
       {/* Tab 1: 身份 + 详情（含 names / marks / looks）+ 既有的章节图库 */}
       <TabsContent value="identities" className="flex flex-col flex-1 min-h-0 mt-0">
         {expanded ? (
-          <div className="flex items-center justify-end px-4 pt-3 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 shrink-0">
+            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="身份类型筛选">
+              {(
+                [
+                  { value: "all", label: "全部" },
+                  { value: "character", label: "角色" },
+                  { value: "costume", label: "服饰 (costume)" },
+                  { value: "scene", label: "场景" },
+                  { value: "prop", label: "道具" },
+                  { value: "group", label: "群像" },
+                ] as const
+              ).map((tab) => (
+                <Button
+                  key={tab.value}
+                  size="xs"
+                  variant={kindFilter === tab.value ? "default" : "outline"}
+                  onClick={() => setKindFilter(tab.value)}
+                  className="h-6 cursor-pointer"
+                >
+                  {tab.label}
+                </Button>
+              ))}
+            </div>
             <Button
               size="xs"
               variant="outline"
@@ -346,15 +469,70 @@ export function AssetRegistryTabs({
                     <div className="text-muted-foreground">徽记：{organization.insignia || "—"}</div>
                     <div className="text-muted-foreground">外来者排异：{organization.outsider_contrast_rule || "—"}</div>
                     <div className="space-y-1">
-                      {(organization.rank_uniforms ?? []).map((uniform) => (
-                        <div key={uniform.rank} className="rounded border border-border/40 bg-muted/20 px-1.5 py-1">
-                          <span className="font-medium text-foreground">{uniform.rank}</span>
-                          <span className="text-muted-foreground">
-                            {` · ${uniform.palette || "—"} · ${uniform.fabric || "—"} · ${uniform.silhouette || "—"}`}
-                          </span>
-                          {uniform.accessories ? <span className="text-muted-foreground">{` · 配饰 ${uniform.accessories}`}</span> : null}
-                        </div>
-                      ))}
+                      {(organization.rank_uniforms ?? []).map((uniform) => {
+                        const cosIdent = uniform.costume_entity_id
+                          ? identityById.get(uniform.costume_entity_id)
+                          : undefined
+                        const cosLook = uniform.costume_look_uid
+                          ? lookByUid.get(uniform.costume_look_uid)
+                          : undefined
+                        const cosMediaList = cosLook
+                          ? mediaIndex[cosLook.uid]?.appearance ?? []
+                          : []
+                        const cosMedia =
+                          cosMediaList.find((m) => m.is_hero && m.integrity === "ok") ||
+                          cosMediaList.find((m) => m.integrity === "ok")
+                        const bindKey = `${organization.org_id}:${uniform.rank}`
+                        return (
+                          <div
+                            key={uniform.rank}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded border border-border/40 bg-muted/20 px-1.5 py-1"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-medium text-foreground">{uniform.rank}</span>
+                              <span className="text-muted-foreground">
+                                {` · ${uniform.palette || "—"} · ${uniform.fabric || "—"} · ${uniform.silhouette || "—"}`}
+                              </span>
+                              {uniform.accessories ? (
+                                <span className="text-muted-foreground">{` · 配饰 ${uniform.accessories}`}</span>
+                              ) : null}
+                            </div>
+                            {cosIdent ? (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {cosMedia ? (
+                                  <img
+                                    src={mediaObjectUrl(project, cosMedia.object_id)}
+                                    alt={cosIdent.canonical_name}
+                                    className="size-6 rounded object-cover border border-border/50"
+                                  />
+                                ) : null}
+                                <Button
+                                  size="xs"
+                                  variant="secondary"
+                                  onClick={() => {
+                                    setKindFilter("all")
+                                    setSelectedEntityId(cosIdent.entity_id)
+                                  }}
+                                  className="h-6 font-mono cursor-pointer"
+                                >
+                                  {cosIdent.base_code}
+                                </Button>
+                              </div>
+                            ) : (
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                disabled={bindingUniformKey === bindKey}
+                                onClick={() => void createAndBindCostume(organization, uniform)}
+                                className="h-6 shrink-0 cursor-pointer"
+                              >
+                                {bindingUniformKey === bindKey ? <Spinner className="size-3" /> : null}
+                                生成/绑定服饰资产
+                              </Button>
+                            )}
+                          </div>
+                        )
+                      })}
                     </div>
                   </div>
                 ))}
@@ -411,7 +589,7 @@ export function AssetRegistryTabs({
         {expanded && identities.length > 0 && selectedIdentity ? (
           <div className="px-4 py-3 border-b border-border/50 bg-muted/10 grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-3 shrink-0">
             <div className="flex flex-wrap lg:flex-col gap-1.5 max-h-40 overflow-y-auto pr-1">
-              {identities.map((id) => {
+              {filteredIdentities.map((id) => {
                 const active = id.entity_id === selectedIdentity.entity_id
                 return (
                   <button
@@ -677,6 +855,8 @@ export function AssetRegistryTabs({
         identity={editingLook?.identity ?? null}
         look={editingLook?.look ?? null}
         entityLooks={editingLook ? looksByEntity.get(editingLook.identity.entity_id) || [] : []}
+        allLooks={looks}
+        identities={identities}
         onOpenChange={(isOpen) => {
           if (!isOpen) setEditingLook(null)
         }}

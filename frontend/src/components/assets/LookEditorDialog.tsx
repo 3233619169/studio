@@ -49,6 +49,8 @@ export interface LookEditorDialogProps {
   identity: RegistryIdentity | null
   look: RegistryLook | null
   entityLooks: RegistryLook[]
+  allLooks?: RegistryLook[]
+  identities?: RegistryIdentity[]
   onOpenChange: (open: boolean) => void
   onSaved?: (newRevision: number) => Promise<void> | void
 }
@@ -63,6 +65,8 @@ export function LookEditorDialog({
   identity,
   look,
   entityLooks,
+  allLooks = [],
+  identities = [],
   onOpenChange,
   onSaved,
 }: LookEditorDialogProps) {
@@ -73,6 +77,7 @@ export function LookEditorDialog({
   const [label, setLabel] = React.useState("")
   const [parentUid, setParentUid] = React.useState<string>("__none__")
   const [faceRefUid, setFaceRefUid] = React.useState<string>("__none__")
+  const [costumeLookUid, setCostumeLookUid] = React.useState<string>("__none__")
   const [fromChapter, setFromChapter] = React.useState<number>(1)
   const [fromSegment, setFromSegment] = React.useState<string>("")
   const [designText, setDesignText] = React.useState("")
@@ -89,6 +94,7 @@ export function LookEditorDialog({
       setLabel(look.label || "")
       setParentUid(look.parent_uid || "__none__")
       setFaceRefUid(look.face_ref_uid || "__none__")
+      setCostumeLookUid(look.costume_look_uid || "__none__")
       setFromChapter(look.from?.chapter ?? 1)
       setFromSegment(look.from?.segment != null ? String(look.from.segment) : "")
       setDesignText(look.design_text || "")
@@ -100,6 +106,7 @@ export function LookEditorDialog({
       setLabel("")
       setParentUid(baseLook ? baseLook.uid : "__none__")
       setFaceRefUid(baseLook ? baseLook.uid : "__none__")
+      setCostumeLookUid("__none__")
       setFromChapter(1)
       setFromSegment("1")
       setDesignText(baseLook?.design_text || "")
@@ -113,6 +120,24 @@ export function LookEditorDialog({
     [entityLooks, look],
   )
 
+  const costumeOptions = React.useMemo(() => {
+    const costumeEntityIds = new Set(
+      identities.filter((id) => id.kind === "costume" && id.status !== "retired").map((id) => id.entity_id),
+    )
+    const identityById = new Map(identities.map((id) => [id.entity_id, id]))
+    const pool = allLooks.length > 0 ? allLooks : entityLooks
+    return pool
+      .filter(
+        (l) =>
+          l.status !== "retired" &&
+          (costumeEntityIds.has(l.entity_id) || l.look_id.startsWith("COS-")),
+      )
+      .map((l) => ({
+        uid: l.uid,
+        label: `${l.look_id} · ${identityById.get(l.entity_id)?.canonical_name ?? l.label}`,
+      }))
+  }, [allLooks, entityLooks, identities])
+
   const handleSave = async () => {
     if (!identity) return
     const trimmedLabel = label.trim()
@@ -125,6 +150,7 @@ export function LookEditorDialog({
     const nextEra = era === "__none__" ? null : (era as RegistryLook["era"])
     const nextParent = variantType === "base" ? null : parentUid === "__none__" ? null : parentUid
     const nextFaceRef = variantType === "base" ? null : faceRefUid === "__none__" ? null : faceRefUid
+    const nextCostume = costumeLookUid === "__none__" ? null : costumeLookUid
 
     setSaving(true)
     setErrorMsg("")
@@ -140,6 +166,7 @@ export function LookEditorDialog({
                   label: trimmedLabel,
                   parent_uid: nextParent,
                   face_ref_uid: nextFaceRef,
+                  costume_look_uid: nextCostume,
                   from: { chapter: ch, segment: segNum },
                   design_text: designText,
                   variation_text: variationText,
@@ -155,6 +182,7 @@ export function LookEditorDialog({
                 label: trimmedLabel,
                 parent_uid: nextParent,
                 face_ref_uid: nextFaceRef,
+                costume_look_uid: nextCostume,
                 from: { chapter: ch, segment: segNum },
                 design_text: designText,
                 variation_text: variationText,
@@ -296,6 +324,27 @@ export function LookEditorDialog({
                 </SelectContent>
               </Select>
             </div>
+          </div>
+
+          <div className="space-y-1">
+            <Label htmlFor="look-costume">绑定制式服饰 (costume_look_uid)</Label>
+            <Select
+              value={costumeLookUid}
+              disabled={identity?.kind === "costume"}
+              onValueChange={setCostumeLookUid}
+            >
+              <SelectTrigger id="look-costume">
+                <SelectValue placeholder="不绑定（独立服饰）" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">不绑定（独立服饰）</SelectItem>
+                {costumeOptions.map((opt) => (
+                  <SelectItem key={opt.uid} value={opt.uid}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
           <div className="space-y-1">

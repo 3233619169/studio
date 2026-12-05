@@ -299,7 +299,7 @@ def _translate_store_error(exc: Exception) -> HTTPException:
 
 def _sync_asset_projections(project_dir: str) -> None:
     registry = asset_store.load_registry(project_dir, strict=False)
-    for kind in ("character", "scene", "prop", "group"):
+    for kind in ("character", "scene", "prop", "group", "costume"):
         asset_render.render_prompt_md(project_dir, kind, registry=registry, write=True)
     asset_render.render_wiring_projection(project_dir, registry=registry, write=True)
 
@@ -472,7 +472,7 @@ async def export_asset_prompts(
         targets = asset_prompt.prompt_targets(target_dir, data, chapter, force=False)
         for batch_key, kinds in (
             (asset_prompt.PROMPT_BATCH_CHARACTER, ("character", "group")),
-            (asset_prompt.PROMPT_BATCH_SCENE_PROP, ("scene", "prop")),
+            (asset_prompt.PROMPT_BATCH_SCENE_PROP, ("scene", "prop", "costume")),
         ):
             selected = [item for item in targets if item["kind"] in kinds]
             size = asset_prompt.PROMPT_BATCH_CHUNK_SIZE
@@ -856,9 +856,12 @@ async def update_asset_prompt(req: UpdateAssetPromptRequest):
     """把生成正文 upsert 到 `## 角色：X` 里的提示词小节（不再追加 `### CHR-`）。"""
     target_dir = get_active_project_dir(req.project or req.drama)
     info = _asset_kind_and_name(target_dir, req.code)
+    up_code = req.code.upper()
     kind = (req.kind or info.get("kind")
-            or ("scene" if req.code.upper().startswith("SCN") else
-                "prop" if req.code.upper().startswith(("PRP", "PROP")) else "character")).lower()
+            or ("scene" if up_code.startswith("SCN") else
+                "prop" if up_code.startswith(("PRP", "PROP")) else
+                "group" if up_code.startswith("GRP") else
+                "costume" if up_code.startswith("COS") else "character")).lower()
     name = req.name or info.get("name") or req.code
     body = (req.prompt or req.master_prompt or req.four_panel_prompt or
             req.character_spec_prompt or "").strip()

@@ -22,6 +22,7 @@ from pydantic import ValidationError
 from studio_core import asset_codes, asset_names, fsio, hashutil
 from studio_core.helpers import now_iso as _now_iso
 from studio_core.contracts import (
+    AddDistinctFromOp,
     AddIdentityOp,
     AddLookOp,
     AddMarkOp,
@@ -44,6 +45,7 @@ from studio_core.contracts import (
     Proposal,
     RekeyLookOp,
     RekindIdentityOp,
+    RemoveDistinctFromOp,
     RemoveTraitOp,
     RetireLookOp,
     SetProposalOp,
@@ -322,10 +324,14 @@ def _check_registry_invariants(reg: AssetRegistry) -> None:
                 code="asset.identity.cardinality",
             )
 
-        # I2: active + confirmed canonical/alias norm 在同 kind 内唯一（distinct_from 除外）
+        # I2: active + confirmed canonical/alias norm 在同 kind 内唯一（distinct_from 与泛指称谓除外）
         if ident.status == "active" and not ident.merged_into:
             for ne in ident.names:
-                if ne.confirmed and ne.kind in ("canonical", "alias"):
+                if (
+                    ne.confirmed
+                    and ne.kind in ("canonical", "alias")
+                    and not (ident.kind == "character" and asset_names.is_generic_epithet(ne.text))
+                ):
                     key = (ident.kind, asset_names.normalize_name(ne.text))
                     prev_eid = confirmed_names.get(key)
                     if prev_eid and prev_eid != eid:
@@ -359,6 +365,10 @@ def _check_registry_invariants(reg: AssetRegistry) -> None:
             for lk in ent_looks:
                 if lk.variant_type in ("disguise", "form"):
                     raise AssetValidationError(f"群像 {eid} 不允许 {lk.variant_type} look", code="asset.identity.cardinality")
+        if ident.kind == "costume":
+            for lk in ent_looks:
+                if lk.variant_type in ("outfit", "disguise", "form"):
+                    raise AssetValidationError(f"服饰 {eid} 不允许 {lk.variant_type} look", code="asset.identity.cardinality")
 
         # Mark 连续性（C2）
         mark_ids = {m.mark_id for m in ident.marks}
@@ -433,6 +443,24 @@ def _check_registry_invariants(reg: AssetRegistry) -> None:
             missing_marks = (add_set | conc_set) - mark_ids
             if missing_marks:
                 raise AssetValidationError(f"look {lk.uid} 引用不存在的 mark: {sorted(missing_marks)}", code="asset.continuity.marks")
+            if lk.costume_look_uid:
+                if lk.costume_look_uid == lk.uid:
+                    raise AssetValidationError(
+                        f"look {lk.uid} 的 costume_look_uid 不能引用自身",
+                        code="asset.look.valid",
+                    )
+                cos_lk = reg.looks.get(lk.costume_look_uid)
+                if cos_lk is None:
+                    raise AssetValidationError(
+                        f"look {lk.uid} 引用不存在的 costume_look_uid: {lk.costume_look_uid}",
+                        code="asset.look.valid",
+                    )
+                cos_ident = reg.identities.get(cos_lk.entity_id)
+                if cos_ident is None or cos_ident.kind != "costume":
+                    raise AssetValidationError(
+                        f"look {lk.uid} 的 costume_look_uid ({lk.costume_look_uid}) 必须指向 kind='costume' 资产",
+                        code="asset.look.valid",
+                    )
 
 
 def _apply_merge_on_registry(
@@ -833,6 +861,7 @@ def _apply_single_op(
             from_point=op_obj.from_point,
             parent_uid=parent_uid,
             face_ref_uid=op_obj.face_ref_uid,
+            costume_look_uid=op_obj.costume_look_uid,
             marks_added=list(op_obj.marks_added),
             concealed_marks=list(op_obj.concealed_marks),
             conceal=op_obj.conceal,
@@ -853,7 +882,7 @@ def _apply_single_op(
             raise AssetValidationError(f"未知 look_uid: {op_obj.look_uid}", code="asset.look.valid")
         allowed = {
             "label", "design_text", "variation_text", "from", "from_point",
-            "parent_uid", "face_ref_uid", "marks_added", "concealed_marks",
+            "parent_uid", "face_ref_uid", "costume_look_uid", "marks_added", "concealed_marks",
             "conceal", "era", "fact_status", "status", "retired_at_chapter", "master_prompt", "view_prompts", "updated_at",
         }
         bad = set(op_obj.patch.keys()) - allowed
@@ -1035,6 +1064,42 @@ def _apply_single_op(
         if op_obj.resolved_identity_ref is not None:
             prop.resolved_identity_ref = op_obj.resolved_identity_ref
         return "proposal.resolve"
+
+    if isinstance(op_obj, AddDistinctFromOp):
+        if op_obj.entity_id == op_obj.other_entity_id:
+            raise AssetValidationError("entity_id 与 other_entity_id 不能相同", code="asset.identity.cardinality")
+        ident_a = working.identities.get(op_obj.entity_id)
+        ident_b = working.identities.get(op_obj.other_entity_id)
+        if not ident_a or not ident_b:
+            raise AssetValidationError(
+                f"未知 entity_id: {op_obj.entity_id} / {op_obj.other_entity_id}",
+                code="asset.identity.cardinality",
+            )
+        if op_obj.other_entity_id not in ident_a.distinct_from:
+            ident_a.distinct_from.append(op_obj.other_entity_id)
+        if op_obj.entity_id not in ident_b.distinct_from:
+            ident_b.distinct_from.append(op_obj.entity_id)
+        now_iso = _now_iso()
+        ident_a.updated_at = now_iso
+        ident_b.updated_at = now_iso
+        return "identity.distinct_add"
+
+    if isinstance(op_obj, RemoveDistinctFromOp):
+        ident_a = working.identities.get(op_obj.entity_id)
+        ident_b = working.identities.get(op_obj.other_entity_id)
+        if not ident_a or not ident_b:
+            raise AssetValidationError(
+                f"未知 entity_id: {op_obj.entity_id} / {op_obj.other_entity_id}",
+                code="asset.identity.cardinality",
+            )
+        if op_obj.other_entity_id in ident_a.distinct_from:
+            ident_a.distinct_from = [x for x in ident_a.distinct_from if x != op_obj.other_entity_id]
+        if op_obj.entity_id in ident_b.distinct_from:
+            ident_b.distinct_from = [x for x in ident_b.distinct_from if x != op_obj.entity_id]
+        now_iso = _now_iso()
+        ident_a.updated_at = now_iso
+        ident_b.updated_at = now_iso
+        return "identity.distinct_remove"
 
     raise AssetValidationError(f"未知 op: {op_obj!r}")
 

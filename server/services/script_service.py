@@ -98,7 +98,7 @@ def record_chapter_ledger(project_dir: str, chapter: int) -> None:
     try:
         plan_item = _load_chapter_plan_item(project_dir, chapter)
         if not plan_item:
-            return
+            plan_item = {"chapter": int(chapter), "title": f"第 {int(chapter)} 章"}
         draft_text = ""
         draft_path = continuity_ledger.draft_path(project_dir, chapter)
         if os.path.isfile(draft_path):
@@ -112,8 +112,61 @@ def record_chapter_ledger(project_dir: str, chapter: int) -> None:
         logger.warning("continuity_ledger 入账失败（不阻断剧本主链路）: %s", exc)
 
 
+def _asset_roster_context(project_dir: str, limit: int = 1500) -> str:
+    """从 registry v2 构建已建档核心资产名表（人物/场景/势力，≤ 1500 字），无资产时返回空串。"""
+    from studio_core import asset_names, asset_store
+
+    try:
+        reg = asset_store.load_registry(project_dir, strict=False)
+    except Exception:
+        return ""
+    if not reg.identities and not reg.organizations:
+        return ""
+
+    char_lines: List[str] = []
+    scene_lines: List[str] = []
+    for ident in sorted(reg.identities.values(), key=lambda item: item.base_code):
+        if ident.status != "active" or ident.merged_into:
+            continue
+        aliases = [
+            n.text
+            for n in ident.names
+            if n.kind == "alias"
+            and n.text != ident.canonical_name
+            and not asset_names.is_generic_epithet(n.text)
+        ]
+        alias_txt = f"（别名：{'、'.join(aliases[:4])}）" if aliases else ""
+        if ident.kind == "character":
+            org_txt = ""
+            if ident.affiliation is not None:
+                org = reg.organizations.get(ident.affiliation.org_id or "")
+                org_name = ident.affiliation.org_name or (org.name if org else "")
+                rank = ident.affiliation.rank or ""
+                if org_name or rank:
+                    org_txt = f"｜{org_name}/{rank}".rstrip("/")
+            char_lines.append(f"- {ident.base_code} {ident.canonical_name}{alias_txt}{org_txt}")
+        elif ident.kind == "scene":
+            scene_lines.append(f"- {ident.base_code} {ident.canonical_name}{alias_txt}")
+
+    org_lines: List[str] = []
+    for org in sorted(reg.organizations.values(), key=lambda item: item.org_id):
+        org_lines.append(f"- {org.org_id} {org.name}")
+
+    sections: List[str] = []
+    if char_lines:
+        sections.append("角色：" + "；".join(char_lines))
+    if scene_lines:
+        sections.append("场景：" + "；".join(scene_lines))
+    if org_lines:
+        sections.append("势力：" + "；".join(org_lines))
+    if not sections:
+        return ""
+    text = "【已建档核心资产名表（写人名/地名必须严格沿用以下规范名）】\n" + "\n".join(sections)
+    return text[:limit]
+
+
 def story_prompt_context(project_dir: str, chapter: int) -> str:
-    """Render prior-chapter continuity context for the script prompt."""
+    """Render prior-chapter continuity context and registered asset roster for the script prompt."""
     if not project_dir:
         return ""
     parts: List[str] = []
@@ -123,6 +176,9 @@ def story_prompt_context(project_dir: str, chapter: int) -> str:
             parts.append("【前情账】\n" + context_text)
     except Exception as exc:
         logger.warning("story_context 前情账读取失败（回退空，不阻断）: %s", exc)
+    roster_text = _asset_roster_context(project_dir)
+    if roster_text:
+        parts.append(roster_text)
     if not parts:
         return ""
     return "\n\n".join(parts) + "\n\n"

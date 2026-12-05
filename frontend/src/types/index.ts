@@ -82,10 +82,10 @@ export type AssetState = 'pending' | 'ready' | 'inherited'
 export interface AssetListItem {
   code: string
   /**
-   * `character` 人物（CHR-）/ `group` 群像（GRP-）/ `scene` 场景（SCN-）/ `prop` 道具（PRP-）。
+   * `character` 人物（CHR-）/ `group` 群像（GRP-）/ `costume` 服饰（COS-）/ `scene` 场景（SCN-）/ `prop` 道具（PRP-）。
    * 群像卡是「一群长得一样的人」的 16:9 横拼板，归人物类（后端与 character 同批处理）。
    */
-  kind: 'character' | 'group' | 'scene' | 'prop'
+  kind: 'character' | 'group' | 'scene' | 'prop' | 'costume'
   name: string
   aliases: string[]
   purpose: string

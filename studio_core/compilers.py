@@ -117,6 +117,19 @@ def _segment_force_full_body(
     return False
 
 
+def _attach_costume_metadata(plan: Dict[str, Any], reg: Any) -> Dict[str, Any]:
+    """为角色槽位附带绑定的 costume_look_uid 元数据（不额外占用视频模型主参考槽位）。"""
+    looks = getattr(reg, "looks", None) or {}
+    for slot in plan.get("slots") or ():
+        if not isinstance(slot, dict):
+            continue
+        lk = looks.get(slot.get("look_uid") or "")
+        cos_uid = getattr(lk, "costume_look_uid", None) if lk is not None else None
+        if cos_uid:
+            slot["costume_look_uid"] = str(cos_uid)
+    return plan
+
+
 def ensure_chapter_ref_plans(
     project_dir: str,
     data: Dict[str, Any],
@@ -161,9 +174,12 @@ def ensure_chapter_ref_plans(
                     registry=reg,
                     media_index=media_idx,
                 )
-                plan = plan_obj.model_dump(by_alias=True, mode="json")
+                plan = _attach_costume_metadata(
+                    plan_obj.model_dump(by_alias=True, mode="json"),
+                    reg,
+                )
                 if write:
-                    asset_media.write_ref_plan(project_dir, plan_obj)
+                    asset_media.write_ref_plan(project_dir, plan)
             RefPlan.model_validate(plan)
             out[feed_model][seg_id] = plan
     return out
@@ -214,9 +230,13 @@ def resolve_segment_ref_plan(
                 registry=reg,
                 media_index=media_idx,
             )
+            plan = _attach_costume_metadata(
+                plan_obj.model_dump(by_alias=True, mode="json"),
+                reg,
+            )
             if persist:
-                asset_media.write_ref_plan(project_dir, plan_obj)
-            return plan_obj.model_dump(by_alias=True, mode="json")
+                asset_media.write_ref_plan(project_dir, plan)
+            return plan
 
     cached = asset_media.load_ref_plan(project_dir, chapter, segment_id, model_key)
     if cached:
