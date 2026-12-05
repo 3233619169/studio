@@ -19,7 +19,7 @@ import { toast } from "sonner"
 import { api } from "@/api/actions"
 import { useAuthMe, useLogout } from "@/api/auth"
 import { isAbortError } from "@/api/http"
-import type { NovelUiState } from "@/App"
+import type { NovelUiState, OneClickView } from "@/lib/studioNav/types"
 import { TaskCenterModal } from "@/components/modals/TaskCenterModal"
 import { RestartServiceDialog } from "@/components/common/RestartServiceDialog"
 import { Button } from "@/components/ui/button"
@@ -50,12 +50,6 @@ import { projectKeyOf, taskBelongsToProject, taskCancelIdOf, taskStopRequestOf, 
 import { DEFAULT_SCRIPT_VIEW } from "@/lib/novelScriptView"
 import { useWorkspaceState } from "@/lib/workspaceSession"
 import type { DramaInfo, PipelineNumbers, StudioTask, StudioTaskListResponse, StyleModel } from "@/types"
-
-/**
- * 页面路径：我的剧目（模块）→ 剧目内的章节工作台，以及独立的指令与词典中心。
- * 章节工作台不是一级导航，只在剧目容器内部出现。
- */
-export type OneClickView = "pick" | "novel" | "prompts"
 
 /**
  * 三个一级页面各自独立分包：外壳（顶栏 / 任务坞 / 侧栏）保持静态导入，

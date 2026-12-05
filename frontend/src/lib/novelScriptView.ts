@@ -1,4 +1,4 @@
-import type { NovelScriptView } from "@/App"
+import type { NovelScriptView } from "@/lib/studioNav/types"
 
 /**
  * 剧本创作的默认视图：对照（左原著 / 右正稿）。

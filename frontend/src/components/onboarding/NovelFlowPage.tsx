@@ -69,7 +69,7 @@ import { FLOW_SKILLS, failureTitleOf, initialFlowState, isPromptStatus, issuesOf
 import { assetStatsOf, storyboardRestoredEpsOf } from "@/lib/novelFlow/storyboard"
 import type { ImportSummary } from "@/lib/novelImport"
 import { DEFAULT_SCRIPT_VIEW } from "@/lib/novelScriptView"
-import type { NovelDetailTab, NovelUiState } from "@/App"
+import type { NovelDetailTab, NovelUiState } from "@/lib/studioNav/types"
 
 import {
   DEFAULT_VIDEO_MODEL,

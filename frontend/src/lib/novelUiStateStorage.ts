@@ -1,4 +1,4 @@
-import type { NovelDetailTab, NovelScriptView, NovelUiState } from "@/App"
+import type { NovelDetailTab, NovelScriptView, NovelUiState } from "@/lib/studioNav/types"
 import { DEFAULT_SCRIPT_VIEW } from "@/lib/novelScriptView"
 
 /**

@@ -10,12 +10,13 @@ import {
 } from '@tanstack/react-router'
 import * as React from 'react'
 
-import App, {
-  type NovelDetailTab,
-  type NovelScriptView,
-  type StudioLocation,
-  type StudioNavigate,
-} from './App'
+import App from './App'
+import type {
+  NovelDetailTab,
+  NovelScriptView,
+  StudioLocation,
+  StudioNavigate,
+} from "@/lib/studioNav/types"
 import { AdminRoute } from './components/admin/AdminRoute'
 import { AuthGate } from './components/auth/AuthGate'
 import { readLastNovelState, resolveNovelUiState } from './lib/novelUiStateStorage'
