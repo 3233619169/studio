@@ -1,12 +1,22 @@
 #!/usr/bin/env node
 /**
- * 覆盖率水位棘轮（A1′ 护栏）。
+ * 覆盖率水位棘轮（A1′ 护栏，covered 计数版）。
  *
  * 背景：覆盖率口径扩到 `src/**` 后，aggregate 必然低于旧的 lib-only 70/60；
  * 全局硬阈值会一上来就红，因此硬阻断只保留在 per-glob（vitest.config.ts），
- * 整体水位由本脚本对照提交进仓库的 `coverage-baseline.json` 守住：
- * 任一桶（total / perDir）任一指标（lines / statements / functions / branches）
- * 低于基线即退出 1，并打印对比表。水位只许水涨船高，不许靠改基线掩盖倒退。
+ * 整体水位由本脚本对照提交进仓库的 `coverage-baseline.json` 守住。
+ *
+ * 双指标护栏（根因修复）：
+ * - 百分比（pct）：任一桶任一指标的 pct 低于基线 → 阻断；
+ * - 覆盖绝对数（covered）：任一桶任一指标的 covered 低于基线 → 阻断。
+ *   只看 pct 会被"新增未覆盖代码稀释百分比"骗过：绝对覆盖数没降、pct 被
+ *   拉低，旧脚本允许 `--update` 下调基线 0.03~0.05pct，语义上就是靠改基线
+ *   让门禁变绿。covered 计数守住"已覆盖的代码一行都不能少"。
+ *
+ * `--update` 刷新规则：
+ * - 先逐桶逐指标校验 covered 不低于旧基线；任一退化即拒绝写入并 exit 1；
+ * - covered 全不减时才允许刷新 pct（新增代码稀释百分比属于允许范围）；
+ * - 旧基线为 pct-only 历史格式时，covered 校验跳过，按迁移处理。
  *
  * 用法：
  *   node scripts/check-coverage-ratchet.mjs              # 门禁：对照基线校验
@@ -50,19 +60,28 @@ function bucketOf(relPath) {
 }
 
 function emptyBucket() {
-  return { lines: { total: 0, covered: 0 }, statements: { total: 0, covered: 0 }, functions: { total: 0, covered: 0 }, branches: { total: 0, covered: 0 } }
+  return {
+    lines: { total: 0, covered: 0 },
+    statements: { total: 0, covered: 0 },
+    functions: { total: 0, covered: 0 },
+    branches: { total: 0, covered: 0 },
+  }
 }
 
-function pctOf(bucket) {
+function packBucket(bucket) {
   const out = {}
   for (const metric of METRICS) {
     const { total, covered } = bucket[metric]
-    out[metric] = total === 0 ? null : Number(((covered / total) * 100).toFixed(2))
+    out[metric] = {
+      total,
+      covered,
+      pct: total === 0 ? null : Number(((covered / total) * 100).toFixed(2)),
+    }
   }
   return out
 }
 
-/** 从 coverage-summary.json 计算 total 与 perDir 的 pct 快照。 */
+/** 从 coverage-summary.json 计算 total 与 perDir 的 pct + covered 快照。 */
 function snapshotFromSummary(summary) {
   const total = emptyBucket()
   const perDir = Object.fromEntries(BUCKETS.map((b) => [b, emptyBucket()]))
@@ -82,7 +101,21 @@ function snapshotFromSummary(summary) {
     }
   }
 
-  return { total: pctOf(total), perDir: Object.fromEntries(BUCKETS.map((b) => [b, pctOf(perDir[b])])) }
+  return {
+    total: packBucket(total),
+    perDir: Object.fromEntries(BUCKETS.map((b) => [b, packBucket(perDir[b])])),
+  }
+}
+
+/** 兼容历史 pct-only 基线：数字当作 pct，covered/total 缺省为 null。 */
+function normEntry(value) {
+  if (value === null || value === undefined) return { pct: null, covered: null, total: null }
+  if (typeof value === 'number') return { pct: value, covered: null, total: null }
+  return {
+    pct: typeof value.pct === 'number' ? value.pct : null,
+    covered: typeof value.covered === 'number' ? value.covered : null,
+    total: typeof value.total === 'number' ? value.total : null,
+  }
 }
 
 function currentCommit() {
@@ -95,17 +128,80 @@ function currentCommit() {
   }
 }
 
-function fmt(value) {
+function fmtPct(value) {
   return value === null || value === undefined ? '  n/a' : value.toFixed(2).padStart(7)
 }
 
-function compareRow(scope, metric, baseline, current) {
-  const base = baseline?.[metric] ?? null
-  const cur = current?.[metric] ?? null
-  if (base === null) return { scope, metric, base, cur, delta: null, ok: true, note: 'baseline-missing' }
-  if (cur === null) return { scope, metric, base, cur, delta: null, ok: false, note: 'current-empty' }
-  const delta = Number((cur - base).toFixed(2))
-  return { scope, metric, base, cur, delta, ok: cur + EPSILON >= base, note: '' }
+function fmtCov(value) {
+  return value === null || value === undefined ? '   n/a' : String(value).padStart(6)
+}
+
+function compareRow(scope, metric, baselineRaw, currentRaw) {
+  const base = normEntry(baselineRaw)
+  const cur = normEntry(currentRaw)
+
+  let pctOk = true
+  let pctNote = ''
+  if (base.pct !== null && cur.pct !== null) {
+    pctOk = cur.pct + EPSILON >= base.pct
+  } else if (base.pct !== null) {
+    pctOk = false
+    pctNote = 'current-empty'
+  }
+
+  let covOk = true
+  let covNote = ''
+  if (base.covered !== null && cur.covered !== null) {
+    covOk = cur.covered >= base.covered
+  } else if (base.covered !== null) {
+    covOk = false
+    covNote = 'current-empty'
+  }
+
+  const deltaPct = base.pct !== null && cur.pct !== null ? Number((cur.pct - base.pct).toFixed(2)) : null
+  const deltaCov = base.covered !== null && cur.covered !== null ? cur.covered - base.covered : null
+
+  return {
+    scope,
+    metric,
+    basePct: base.pct,
+    curPct: cur.pct,
+    baseCov: base.covered,
+    curCov: cur.covered,
+    deltaPct,
+    deltaCov,
+    ok: pctOk && covOk,
+    note: [pctNote, covNote].filter(Boolean).join(','),
+  }
+}
+
+function collectRows(baseline, snapshot) {
+  const rows = []
+  for (const metric of METRICS) {
+    rows.push(compareRow('total', metric, baseline?.total?.[metric], snapshot.total[metric]))
+  }
+  for (const dir of BUCKETS) {
+    for (const metric of METRICS) {
+      rows.push(compareRow(dir, metric, baseline?.perDir?.[dir]?.[metric], snapshot.perDir[dir][metric]))
+    }
+  }
+  return rows
+}
+
+function printRows(rows) {
+  console.log('[ratchet] 覆盖率基线对比（pct + covered，当前 vs 基线）')
+  console.log('─'.repeat(96))
+  for (const row of rows) {
+    const mark = row.ok ? 'OK ' : 'RED'
+    const dp = row.deltaPct === null ? '   n/a' : `${row.deltaPct >= 0 ? '+' : ''}${row.deltaPct.toFixed(2)}`
+    const dc = row.deltaCov === null ? '   n/a' : `${row.deltaCov >= 0 ? '+' : ''}${row.deltaCov}`
+    console.log(
+      `${mark} ${row.scope.padEnd(14)} ${row.metric.padEnd(11)} ` +
+        `pct base=${fmtPct(row.basePct)} cur=${fmtPct(row.curPct)} Δ=${dp}  ` +
+        `cov base=${fmtCov(row.baseCov)} cur=${fmtCov(row.curCov)} Δ=${dc}`,
+    )
+  }
+  console.log('─'.repeat(96))
 }
 
 function writeBaseline(snapshot) {
@@ -131,8 +227,30 @@ function main() {
   const snapshot = snapshotFromSummary(readJson(summaryPath))
 
   if (update) {
+    let legacy = false
+    let oldBaseline = null
+    if (existsSync(baselinePath)) {
+      oldBaseline = readJson(baselinePath)
+      const rows = collectRows(oldBaseline, snapshot)
+      const coveredRows = rows.filter((r) => r.baseCov !== null)
+      legacy = coveredRows.length === 0
+
+      if (!legacy) {
+        const regressions = rows.filter((r) => r.baseCov !== null && r.curCov !== null && r.curCov < r.baseCov)
+        if (regressions.length > 0) {
+          printRows(rows)
+          console.error(`[ratchet] 拒绝更新：${regressions.length} 项 covered 绝对数低于旧基线，不允许刷新基线。`)
+          for (const f of regressions) {
+            console.error(`  - ${f.scope} ${f.metric}: covered baseline=${f.baseCov} current=${f.curCov}`)
+          }
+          process.exit(1)
+        }
+      }
+    }
+
     const baseline = writeBaseline(snapshot)
     console.log(`[ratchet] 基线已更新：${baselinePath}`)
+    if (legacy) console.log('[ratchet] 旧基线为 pct-only 历史格式：本轮迁移到 covered 计数口径。')
     console.log(`[ratchet] commit=${baseline.commit} total=`, snapshot.total)
     return 0
   }
@@ -143,36 +261,23 @@ function main() {
   }
 
   const baseline = readJson(baselinePath)
-  const rows = []
-  for (const metric of METRICS) {
-    rows.push(compareRow('total', metric, baseline.total, snapshot.total))
-  }
-  for (const dir of BUCKETS) {
-    for (const metric of METRICS) {
-      rows.push(compareRow(dir, metric, baseline.perDir?.[dir], snapshot.perDir[dir]))
-    }
-  }
-
+  const rows = collectRows(baseline, snapshot)
   const failures = rows.filter((r) => !r.ok)
 
-  console.log('[ratchet] 覆盖率基线对比（pct，当前 vs 基线）')
-  console.log('─'.repeat(64))
-  for (const row of rows) {
-    const mark = row.ok ? 'OK ' : 'RED'
-    const delta = row.delta === null ? '   n/a' : `${row.delta >= 0 ? '+' : ''}${row.delta.toFixed(2)}`
-    console.log(`${mark} ${row.scope.padEnd(14)} ${row.metric.padEnd(11)} base=${fmt(row.base)} cur=${fmt(row.cur)} Δ=${delta}`)
-  }
-  console.log('─'.repeat(64))
+  printRows(rows)
 
   if (failures.length > 0) {
     console.error(`[ratchet] 未通过：${failures.length} 项指标低于基线。`)
     for (const f of failures) {
-      console.error(`  - ${f.scope} ${f.metric}: baseline=${f.base} current=${f.cur} (${f.note})`)
+      console.error(
+        `  - ${f.scope} ${f.metric}: pct baseline=${f.basePct} current=${f.curPct}; ` +
+          `covered baseline=${f.baseCov} current=${f.curCov} (${f.note || 'pct/covered 退化'})`,
+      )
     }
     process.exit(1)
   }
 
-  console.log('[ratchet] 通过：所有桶指标均不低于基线。')
+  console.log('[ratchet] 通过：所有桶 pct 与 covered 均不低于基线。')
   return 0
 }
 
