@@ -442,9 +442,9 @@ async def export_asset_prompts(
     else:
         data = asset_list._project_registry(target_dir)
         batches: List[Dict[str, Any]] = []
-        source_text = asset_prompt._load_chapter_source_text(target_dir, chapter)
-        script_text = load_extraction_sources(target_dir, chapter)["script"]
-        targets = asset_prompt.prompt_targets(target_dir, data, chapter, force=False)
+        source_text = asset_prompt._load_chapter_source_text(target_dir, resolved_chapter)
+        script_text = load_extraction_sources(target_dir, resolved_chapter)["script"]
+        targets = asset_prompt.prompt_targets(target_dir, data, resolved_chapter, force=False)
         for batch_key, kinds in (
             (asset_prompt.PROMPT_BATCH_CHARACTER, ("character", "group")),
             (asset_prompt.PROMPT_BATCH_SCENE_PROP, ("scene", "prop", "costume")),
@@ -455,7 +455,7 @@ async def export_asset_prompts(
                 items = selected[start:start + size]
                 batches.append({
                     "batch": batch_key, "items": items,
-                    "messages": build_messages(target_dir, chapter, batch_key, items, data),
+                    "messages": build_messages(target_dir, resolved_chapter, batch_key, items, data),
                 })
     for batch in batches:
         batch["chars"] = sum(len(str(message.get("content") or "")) for message in batch["messages"])

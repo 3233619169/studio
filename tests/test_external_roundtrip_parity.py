@@ -122,6 +122,41 @@ def test_asset_export_extract_includes_hints_and_chapter_slice(tmp_path):
     assert extract_user == listing_user
 
 
+def test_asset_export_prompt_stage_uses_ep_alias_for_target_chapter(tmp_path):
+    """prompt 分支只传 ep=2 时也必须读第 2 章切片，不能回退默认的第 1 章。"""
+    proj = _make_project(tmp_path, "prompt_ep")
+    chapter_one = "第一章 叶飞入塔，旧文标记只在此处。"
+    chapter_two = "第二章 叶飞立于山门，剑鞘有一道裂纹。"
+    (proj / "chapters" / "ch-001.txt").write_text(chapter_one, encoding="utf-8")
+    (proj / "chapters" / "ch-002.txt").write_text(chapter_two, encoding="utf-8")
+    (proj / "00-原著全文.txt").write_text(
+        "简介：混沌古神\n" + chapter_one, encoding="utf-8",
+    )
+    asset_store.ensure_empty_v2(str(proj))
+    # 造一个待填提示词的资产，让 prompt 阶段真的产出批次消息
+    asset_store.mutate_batch(str(proj), expected_revision=0, ops=[
+        {"op": "add_identity", "entity_id": "ENT-CHR-001", "base_code": "CHR-001",
+         "kind": "character", "canonical_name": "叶飞", "prompt_locks": {}},
+        {"op": "add_look", "entity_id": "ENT-CHR-001", "variant_type": "base",
+         "label": "默认", "from": {"chapter": 1}, "design_text": "叶飞"},
+    ])
+
+    with TestClient(create_app()) as client:
+        resp = client.get(
+            "/api/assets/prompts/export",
+            params={"project": str(proj), "ep": 2, "stage": "prompt"},
+        )
+
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert payload["chapter"] == 2
+    # 章节切片长度按第 2 章原文计算，而不是默认第 1 章
+    assert payload["source_chars"] == len(chapter_two)
+    combined = _user_messages(payload)
+    assert "第二章" in combined
+    assert "旧文标记" not in combined
+
+
 def test_asset_import_extract_parity_with_disambiguation_and_costume(tmp_path):
     proj = _make_project(tmp_path, "parity")
     (proj / "chapters" / "ch-001.txt").write_text(

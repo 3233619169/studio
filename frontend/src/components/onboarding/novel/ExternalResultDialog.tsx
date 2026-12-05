@@ -391,7 +391,7 @@ export function ExternalResultDialog({
               </div>
             ) : null}
 
-            {kind === "asset" && assetStage === "list" && assetExport?.messages ? (
+            {kind === "asset" && assetStage === "list" && assetExport?.messages && !(assetExport.batches && assetExport.batches.length > 1) ? (
               <div className="space-y-2">
                 <div className="text-ui-label text-muted-foreground">
                   {`system ${assetExport.chars?.system ?? 0} 字 · user ${assetExport.chars?.user ?? 0} 字 · 合计 ${assetExport.chars?.total ?? 0} 字`}
@@ -416,27 +416,32 @@ export function ExternalResultDialog({
 
             {kind === "asset" && assetStage === "list" && assetExport?.batches && assetExport.batches.length > 1 ? (
               <div className="space-y-3">
-                {assetExport.batches.map((batch) => (
-                  <div key={batch.batch} className="space-y-2 rounded-md border border-border p-3">
-                    <div className="text-ui-label text-muted-foreground">
-                      {`${batch.batch} · 合计 ${batch.chars.total} 字`}
+                {assetExport.batches.map((batch, idx) => {
+                  const batchKey = `${batch.batch}-${batch.chunk_index ?? idx + 1}`
+                  const totalChars = typeof batch.chars === "number" ? batch.chars : batch.chars.total
+                  const chunkTotal = batch.chunk_total ?? assetExport?.batches?.length ?? idx + 1
+                  return (
+                    <div key={batchKey} className="space-y-2 rounded-md border border-border p-3">
+                      <div className="text-ui-label text-muted-foreground">
+                        {`${batch.batch} · 第 ${batch.chunk_index ?? idx + 1}/${chunkTotal} 块 · 合计 ${totalChars} 字`}
+                      </div>
+                      <div className="max-h-[30dvh] overflow-y-auto rounded-md bg-muted/30 p-2">
+                        {batch.messages.map((message, index) => (
+                          <pre
+                            key={`${message.role}-${index}`}
+                            className="whitespace-pre-wrap break-words font-mono text-ui-label"
+                          >
+                            {message.content}
+                          </pre>
+                        ))}
+                      </div>
+                      <Button size="sm" onClick={() => void copy(messagesText(batch.messages), batchKey)}>
+                        <ClipboardCopy className="mr-1" />
+                        {copied === batchKey ? "已复制" : "复制这一批"}
+                      </Button>
                     </div>
-                    <div className="max-h-[30dvh] overflow-y-auto rounded-md bg-muted/30 p-2">
-                      {batch.messages.map((message, index) => (
-                        <pre
-                          key={`${message.role}-${index}`}
-                          className="whitespace-pre-wrap break-words font-mono text-ui-label"
-                        >
-                          {message.content}
-                        </pre>
-                      ))}
-                    </div>
-                    <Button size="sm" onClick={() => void copy(messagesText(batch.messages), batch.batch)}>
-                      <ClipboardCopy className="mr-1" />
-                      {copied === batch.batch ? "已复制" : "复制这一批"}
-                    </Button>
-                  </div>
-                ))}
+                  )
+                })}
                 {(assetExport.notes || []).map((note) => (
                   <div key={note} className="text-ui-label text-muted-foreground">{note}</div>
                 ))}
@@ -448,7 +453,7 @@ export function ExternalResultDialog({
                 {assetExport.batches.map((batch) => (
                   <div key={batch.batch} className="space-y-2 rounded-md border border-border p-3">
                     <div className="text-ui-label text-muted-foreground">
-                      {`${batch.batch} · ${batch.codes.join("、")} · 合计 ${batch.chars.total} 字`}
+                      {`${batch.batch} · ${batch.codes.join("、")} · 合计 ${typeof batch.chars === "number" ? batch.chars : batch.chars.total} 字`}
                     </div>
                     <div className="max-h-[30dvh] overflow-y-auto rounded-md bg-muted/30 p-2">
                       {batch.messages.map((message, index) => (

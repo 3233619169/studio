@@ -70,7 +70,10 @@ export interface ExternalPromptBatch {
   batch: string
   codes: string[]
   messages: ExternalPromptMessage[]
-  chars: { system: number; user: number; total: number }
+  /** 提示词阶段是 system/user/total 对象；提取阶段后端直接给整批字符总数 */
+  chars: number | { system?: number; user?: number; total: number }
+  chunk_index?: number
+  chunk_total?: number
 }
 
 /** 资产导出：清单阶段单条 messages，提示词阶段按批次 */
